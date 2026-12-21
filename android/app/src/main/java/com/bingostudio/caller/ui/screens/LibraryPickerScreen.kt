@@ -73,8 +73,9 @@ fun NativeCastButton(modifier: Modifier = Modifier) {
     AndroidView(
         modifier = modifier.size(44.dp),
         factory = { ctx ->
-            MediaRouteButton(ContextThemeWrapper(ctx, R.style.Theme_BingoStudioCaller)).apply {
-                runCatching { CastButtonFactory.setUpMediaRouteButton(ctx.applicationContext, this) }
+            val themedCtx = ContextThemeWrapper(ctx, R.style.Theme_BingoStudioCaller)
+            MediaRouteButton(themedCtx).apply {
+                runCatching { CastButtonFactory.setUpMediaRouteButton(ctx, this) }
             }
         }
     )

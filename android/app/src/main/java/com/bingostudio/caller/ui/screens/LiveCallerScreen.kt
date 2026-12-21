@@ -784,12 +784,49 @@ fun LiveCallerScreen(
                     }
                 }
 
-                val pct = (ds.boardFontScale * 100).roundToInt()
-                Text("Flashboard Font Size: $pct%", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = BingoColors.Muted)
+                var sliderScale by remember(ds.boardFontScale) {
+                    mutableStateOf(ds.boardFontScale.toFloat().coerceIn(0.5f, 2.0f))
+                }
+                val pct = (sliderScale * 100).roundToInt()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Flashboard Font Size: $pct%", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = BingoColors.Muted)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                val next = ((sliderScale - 0.10f).coerceIn(0.5f, 2.0f) * 20).roundToInt() / 20.0
+                                sliderScale = next.toFloat()
+                                onUpdateDisplaySettings { it.copy(boardFontScale = next) }
+                            },
+                            shape = RoundedCornerShape(8.dp)
+                        ) { Text("−") }
+                        OutlinedButton(
+                            onClick = {
+                                sliderScale = 1.0f
+                                onUpdateDisplaySettings { it.copy(boardFontScale = 1.0) }
+                            },
+                            shape = RoundedCornerShape(8.dp)
+                        ) { Text("100%") }
+                        OutlinedButton(
+                            onClick = {
+                                val next = ((sliderScale + 0.10f).coerceIn(0.5f, 2.0f) * 20).roundToInt() / 20.0
+                                sliderScale = next.toFloat()
+                                onUpdateDisplaySettings { it.copy(boardFontScale = next) }
+                            },
+                            shape = RoundedCornerShape(8.dp)
+                        ) { Text("+") }
+                    }
+                }
                 Slider(
-                    value = ds.boardFontScale.toFloat().coerceIn(0.5f, 2.0f),
+                    value = sliderScale,
                     onValueChange = { v ->
-                        val snapped = (v * 20).roundToInt() / 20.0
+                        sliderScale = ((v * 20).roundToInt() / 20f).coerceIn(0.5f, 2.0f)
+                    },
+                    onValueChangeFinished = {
+                        val snapped = (sliderScale * 20).roundToInt() / 20.0
                         onUpdateDisplaySettings { it.copy(boardFontScale = snapped) }
                     },
                     valueRange = 0.5f..2.0f

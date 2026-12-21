@@ -27,8 +27,19 @@ class TokenStore(context: Context) {
         return runCatching { json.decodeFromString<List<String>>(raw) }.getOrDefault(emptyList())
     }
 
+    fun saveLastCrash(trace: String) {
+        prefs.edit().putString(KEY_LAST_CRASH, trace.take(3000)).commit()
+    }
+
+    fun consumeLastCrash(): String? {
+        val raw = prefs.getString(KEY_LAST_CRASH, null)
+        if (raw != null) prefs.edit().remove(KEY_LAST_CRASH).apply()
+        return raw
+    }
+
     companion object {
         private const val KEY_TOKEN = "bearer_api_token"
         private const val KEY_DRAWS_PREFIX = "local_draws_"
+        private const val KEY_LAST_CRASH = "last_uncaught_crash"
     }
 }

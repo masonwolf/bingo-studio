@@ -530,8 +530,20 @@
     }
 
     if (msg.type === 'DISPLAY_SETTINGS') {
+      const prevInclude = state.displaySettings.includeCurrentInHistory;
+      const prevFit = state.displaySettings.imageFit;
+      const prevShowNum = state.displaySettings.showNumberOnOverlay;
       state.displaySettings = Object.assign({}, state.displaySettings, p);
-      renderAll();
+      applyTheme(state.displaySettings.theme || 'dark');
+      fitBoardText();
+      renderResultOverlay();
+      if (
+        state.displaySettings.includeCurrentInHistory !== prevInclude ||
+        state.displaySettings.imageFit !== prevFit ||
+        state.displaySettings.showNumberOnOverlay !== prevShowNum
+      ) {
+        renderAll();
+      }
       return;
     }
   }

@@ -1,5 +1,8 @@
 package com.bingostudio.caller
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.os.Bundle
 import android.view.WindowManager
 import android.widget.Toast
@@ -9,14 +12,22 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.sp
+import com.bingostudio.caller.data.TokenStore
 import com.bingostudio.caller.ui.AppScreen
 import com.bingostudio.caller.ui.CallerViewModel
 import com.bingostudio.caller.ui.screens.AuthScreen
@@ -32,11 +43,39 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        val store = TokenStore(applicationContext)
+        val prevHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            runCatching { store.saveLastCrash(throwable.stackTraceToString()) }
+            prevHandler?.uncaughtException(thread, throwable)
+        }
+        val initialCrash = store.consumeLastCrash()
+
         setContent {
             BingoStudioTheme {
                 val ui by vm.ui.collectAsState()
                 val cast by vm.castState.collectAsState()
                 val ctx = LocalContext.current
+                var crashTrace by remember { mutableStateOf(initialCrash) }
+
+                crashTrace?.let { trace ->
+                    AlertDialog(
+                        onDismissRequest = { crashTrace = null },
+                        title = { Text("Previous Crash Log") },
+                        text = { Text(trace.take(900), fontSize = 11.sp) },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                cm?.setPrimaryClip(ClipData.newPlainText("Bingo Crash Log", trace))
+                                Toast.makeText(ctx, "Copied crash log!", Toast.LENGTH_SHORT).show()
+                                crashTrace = null
+                            }) { Text("Copy") }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { crashTrace = null }) { Text("Dismiss") }
+                        }
+                    )
+                }
 
                 // Keep screen awake automatically while on the Live Caller screen
                 DisposableEffect(ui.screen) {
