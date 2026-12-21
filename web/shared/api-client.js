@@ -41,10 +41,33 @@
     return data;
   }
 
+  async function uploadFormData(route, formData) {
+    const headers = {};
+    if (csrfToken) {
+      headers['X-CSRF-Token'] = csrfToken;
+    }
+    const resp = await fetch(API_BASE + route, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: headers,
+      body: formData
+    });
+    const data = await resp.json().catch(function () {
+      return { ok: false, error: 'Server returned invalid upload response (HTTP ' + resp.status + ').' };
+    });
+    if (!resp.ok || !data.ok) {
+      const err = new Error((data && data.error) || ('Upload failed (HTTP ' + resp.status + ')'));
+      err.status = resp.status;
+      throw err;
+    }
+    return data;
+  }
+
   global.BingoApi = {
     API_BASE: API_BASE,
     setCsrfToken: setCsrfToken,
     getCsrfToken: getCsrfToken,
-    request: request
+    request: request,
+    uploadFormData: uploadFormData
   };
 })(window);

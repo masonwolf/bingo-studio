@@ -39,9 +39,30 @@
     activeVerifiedSeed: null,
     previewSeed: 482917,
     lastGeneratedSeeds: [],
+    pendingRowUploadIdx: null,
     saveTimer: null,
     displaySaveTimer: null
   };
+
+  function isOwnerUser() {
+    return Boolean(state.user && state.user.role === 'owner');
+  }
+
+  function isAllowedImageRef(val) {
+    const s = String(val || '').trim();
+    if (!s) return true;
+    if (/^https:\/\//i.test(s)) return true;
+    if (/^assets\/curated\/[a-zA-Z0-9_-]+\/[a-zA-Z0-9._-]+\.(?:jpe?g|png|webp|gif)$/i.test(s)) return true;
+    return false;
+  }
+
+  function resolveAssetUrl(ref) {
+    const s = String(ref || '').trim();
+    if (!s) return '';
+    if (/^https?:\/\//i.test(s) || /^data:/i.test(s) || s.startsWith('/')) return s;
+    if (s.startsWith('assets/')) return '../' + s;
+    return s;
+  }
 
   function toast(msg, kind) {
     const el = document.createElement('div');
@@ -137,7 +158,7 @@
         number: current.number,
         label: current.label,
         column: part.columnByKey.get(currentKey) || 1,
-        imageDataUrl: current.imageRef || ''
+        imageDataUrl: resolveAssetUrl(current.imageRef || '')
       } : null,
       allItems: part.sorted.map((it) => {
         const k = Core.getItemKey(it);
@@ -277,7 +298,9 @@
     $('btnDupLib').disabled = !hasLib;
     $('btnRenameLib').disabled = !hasLib;
     $('btnDeleteLib').disabled = !hasLib;
-    $('btnPublishCatalog').style.display = (hasLib && state.user && state.user.role === 'owner') ? 'inline-flex' : 'none';
+    $('btnPublishCatalog').style.display = (hasLib && isOwnerUser()) ? 'inline-flex' : 'none';
+    $('btnOwnerUploadSingleImg').style.display = (hasLib && isOwnerUser()) ? 'inline-flex' : 'none';
+    $('btnOwnerBatchUpload').style.display = (hasLib && isOwnerUser()) ? 'inline-flex' : 'none';
 
     if (!lib) {
       $('libraryStatusBanner').className = 'status-banner info';
@@ -441,18 +464,18 @@
       if (it.imageRef) {
         const th = document.createElement('img');
         th.className = 'mini-thumb';
-        th.src = it.imageRef;
-        th.onerror = () => { th.style.opacity = '0.25'; th.title = 'Image URL failed to load — will fall back to column gradient'; };
+        th.src = resolveAssetUrl(it.imageRef);
+        th.onerror = () => { th.style.opacity = '0.25'; th.title = 'Image failed to load — will fall back to column gradient'; };
         imgWrap.appendChild(th);
       }
       const inUrl = document.createElement('input');
       inUrl.className = 'input';
-      inUrl.type = 'url';
-      inUrl.placeholder = 'https://… (optional)';
+      inUrl.type = 'text';
+      inUrl.placeholder = isOwnerUser() ? 'https://… or upload' : 'https://… (optional)';
       inUrl.value = it.imageRef || '';
       inUrl.addEventListener('change', () => {
         const valUrl = inUrl.value.trim();
-        if (valUrl && !/^https:\/\//i.test(valUrl)) {
+        if (valUrl && !isAllowedImageRef(valUrl)) {
           toast('Image URLs must start with https://', 'err');
           inUrl.value = it.imageRef || '';
           return;
@@ -462,6 +485,18 @@
         renderLibraryTab();
       });
       imgWrap.appendChild(inUrl);
+      if (isOwnerUser()) {
+        const btnRowUp = document.createElement('button');
+        btnRowUp.type = 'button';
+        btnRowUp.className = 'btn btn-sm btn-warn';
+        btnRowUp.textContent = '📤';
+        btnRowUp.title = 'Upload curated image for this item';
+        btnRowUp.addEventListener('click', () => {
+          state.pendingRowUploadIdx = origIdx;
+          $('ownerRowImgInput').click();
+        });
+        imgWrap.appendChild(btnRowUp);
+      }
       tdImg.appendChild(imgWrap);
 
       const tdAct = document.createElement('td');
@@ -558,7 +593,7 @@
       number: it.number,
       label: it.label,
       column: it.column,
-      imageDataUrl: it.imageRef || ''
+      imageDataUrl: resolveAssetUrl(it.imageRef || '')
     }));
     const card = Core.generateCardFromSeed(items, state.previewSeed, Boolean(lib.hasFreeSpace));
     const scale = 96;
@@ -574,7 +609,7 @@
       number: it.number,
       label: it.label,
       column: it.column,
-      imageDataUrl: it.imageRef || ''
+      imageDataUrl: resolveAssetUrl(it.imageRef || '')
     }));
     const needed = lib.hasFreeSpace ? 24 : 25;
     if (items.length < needed) {
@@ -735,7 +770,7 @@
         previewLabel.style.color = '';
         previewLabel.style.textShadow = '';
         previewImg.onerror = () => applyGradientPreview(cIdx);
-        previewImg.src = current.imageRef;
+        previewImg.src = resolveAssetUrl(current.imageRef);
         previewImg.style.display = 'block';
       } else {
         previewImg.onerror = null;
@@ -1278,13 +1313,13 @@
     }
   });
 
-  // Live HTTPS URL thumbnail preview on Add Item
-  $('addImageUrl').addEventListener('input', () => {
+  // Live URL / Curated Asset thumbnail preview on Add Item
+  function updateAddImgPreview() {
     const url = $('addImageUrl').value.trim();
     const wrap = $('addImgPreviewWrap');
     if (!url) { wrap.style.display = 'none'; return; }
     wrap.style.display = 'flex';
-    if (!/^https:\/\//i.test(url)) {
+    if (!isAllowedImageRef(url)) {
       $('addImgPreview').style.display = 'none';
       $('addImgPreviewStatus').textContent = 'Must start with https://';
       return;
@@ -1293,8 +1328,132 @@
     const img = $('addImgPreview');
     img.style.display = 'block';
     img.onload = () => { $('addImgPreviewStatus').textContent = '✓ Image loaded'; };
-    img.onerror = () => { $('addImgPreviewStatus').textContent = '⚠ URL could not load (will fall back to gradient)'; };
-    img.src = url;
+    img.onerror = () => { $('addImgPreviewStatus').textContent = '⚠ Image could not load (will fall back to gradient)'; };
+    img.src = resolveAssetUrl(url);
+  }
+  $('addImageUrl').addEventListener('input', updateAddImgPreview);
+
+  async function uploadCuratedFiles(filesList) {
+    const lib = getActiveLib();
+    const folder = (lib && lib.slug) ? lib.slug : 'curated';
+    const allUploaded = [];
+    const arr = Array.from(filesList || []);
+    const chunkSize = 15;
+    for (let i = 0; i < arr.length; i += chunkSize) {
+      const fd = new FormData();
+      fd.append('folder', folder);
+      arr.slice(i, i + chunkSize).forEach((f) => fd.append('files[]', f));
+      const res = await Api.uploadFormData('/curated/upload', fd);
+      if (Array.isArray(res.uploaded)) {
+        allUploaded.push.apply(allUploaded, res.uploaded);
+      }
+    }
+    return allUploaded;
+  }
+
+  $('btnOwnerUploadSingleImg').addEventListener('click', () => $('ownerSingleImgInput').click());
+  $('ownerSingleImgInput').addEventListener('change', async (e) => {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    const btn = $('btnOwnerUploadSingleImg');
+    btn.disabled = true;
+    btn.textContent = 'Uploading…';
+    try {
+      const up = await uploadCuratedFiles([file]);
+      if (up[0]) {
+        $('addImageUrl').value = up[0].imageRef;
+        updateAddImgPreview();
+        toast('Uploaded ' + up[0].filename, 'ok');
+      }
+    } catch (err) {
+      toast(err.message, 'err');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '📤 Upload';
+    }
+  });
+
+  $('ownerRowImgInput').addEventListener('change', async (e) => {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = '';
+    const idx = state.pendingRowUploadIdx;
+    state.pendingRowUploadIdx = null;
+    const lib = getActiveLib();
+    if (!file || !lib || idx === null || !lib.items[idx]) return;
+    try {
+      toast('Uploading ' + file.name + '…');
+      const up = await uploadCuratedFiles([file]);
+      if (up[0]) {
+        lib.items[idx].imageRef = up[0].imageRef;
+        scheduleLibrarySave(false);
+        renderLibraryTab();
+        toast('Attached ' + up[0].filename + ' to "' + lib.items[idx].label + '"', 'ok');
+      }
+    } catch (err) {
+      toast(err.message, 'err');
+    }
+  });
+
+  $('btnOwnerBatchUpload').addEventListener('click', () => $('ownerBatchImgInput').click());
+  $('ownerBatchImgInput').addEventListener('change', async (e) => {
+    const files = e.target.files;
+    e.target.value = '';
+    const lib = getActiveLib();
+    if (!files || files.length === 0 || !lib) return;
+    const btn = $('btnOwnerBatchUpload');
+    btn.disabled = true;
+    btn.textContent = 'Uploading ' + files.length + '…';
+    try {
+      const uploaded = await uploadCuratedFiles(files);
+      const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+      const byExact = new Map();
+      const byBase = new Map();
+      uploaded.forEach((u) => {
+        byExact.set(u.originalName.toLowerCase(), u.imageRef);
+        byExact.set(u.filename.toLowerCase(), u.imageRef);
+        const base = u.originalName.replace(/\.[^.]+$/, '');
+        byBase.set(norm(base), u.imageRef);
+      });
+
+      let matched = 0;
+      let created = 0;
+      if ((lib.items || []).length === 0) {
+        uploaded.forEach((u, i) => {
+          const base = u.originalName.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
+          const numMatch = base.match(/(\d+)/);
+          const num = numMatch ? parseInt(numMatch[1], 10) : (i + 1);
+          lib.items.push({ number: num, label: base || ('Item ' + (i + 1)), column: null, imageRef: u.imageRef });
+          created++;
+        });
+      } else {
+        lib.items.forEach((it) => {
+          const pending = it._csvImageHint ? String(it._csvImageHint).toLowerCase() : '';
+          const pendingBase = pending ? norm(pending.replace(/^.*[\\/]/, '').replace(/\.[^.]+$/, '')) : '';
+          const lblNorm = norm(it.label);
+          const hit = (pending && byExact.get(pending.replace(/^.*[\\/]/, '')))
+            || (pendingBase && byBase.get(pendingBase))
+            || byBase.get(lblNorm)
+            || byBase.get(norm(it.label + String(it.number)))
+            || byBase.get(norm(String(it.number)));
+          if (hit) {
+            it.imageRef = hit;
+            matched++;
+          }
+        });
+      }
+
+      scheduleLibrarySave(created > 0);
+      renderLibraryTab();
+      toast(created > 0
+        ? ('Uploaded ' + uploaded.length + ' image(s) & created ' + created + ' items!')
+        : ('Uploaded ' + uploaded.length + ' image(s) & matched ' + matched + ' item(s)!'), 'ok');
+    } catch (err) {
+      toast(err.message, 'err');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '📤 Batch Upload Images';
+    }
   });
 
   $('addItemForm').addEventListener('submit', (e) => {
@@ -1306,7 +1465,7 @@
     const col = $('addCol').value ? parseInt($('addCol').value, 10) : null;
     const url = $('addImageUrl').value.trim();
     if (!Number.isFinite(num) || !lbl) return;
-    if (url && !/^https:\/\//i.test(url)) return toast('Image URL must start with https://', 'err');
+    if (url && !isAllowedImageRef(url)) return toast('Image URL must start with https://', 'err');
     if (!confirmSeedInvalidationIfNeeded('Adding a new item')) return;
 
     lib.items.push({ number: num, label: lbl, column: col, imageRef: url });
@@ -1355,15 +1514,20 @@
       if (idx === 0 && /label/i.test(cols.join(','))) return;
       const num = parseInt(cols[0], 10);
       const lbl = cols[1] || cols[0] || '';
-      const imgUrl = (cols[2] && /^https:\/\//i.test(cols[2])) ? cols[2] : '';
+      const rawImg = cols[2] || '';
+      const imgUrl = isAllowedImageRef(rawImg) ? rawImg : '';
       const pinned = cols[3] ? parseInt(cols[3], 10) : null;
       if (lbl) {
-        lib.items.push({
+        const entry = {
           number: Number.isFinite(num) ? num : (lib.items.length + 1),
           label: lbl,
           column: (pinned >= 1 && pinned <= 5) ? pinned : null,
           imageRef: imgUrl
-        });
+        };
+        if (!imgUrl && rawImg && isOwnerUser()) {
+          entry._csvImageHint = rawImg;
+        }
+        lib.items.push(entry);
         added++;
       }
     });

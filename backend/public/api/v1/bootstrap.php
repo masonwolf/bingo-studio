@@ -19,3 +19,4 @@ require_once $srcDir . '/AdminRepo.php';
 require_once $srcDir . '/LibraryValidation.php';
 require_once $srcDir . '/LibraryRepo.php';
 require_once $srcDir . '/CatalogRepo.php';
+require_once $srcDir . '/CuratedMedia.php';

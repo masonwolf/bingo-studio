@@ -48,10 +48,10 @@ final class LibraryValidation
             }
             return $val;
         }
-        if ($allowCuratedRelative && preg_match('/^[a-zA-Z0-9_\/.\-]+$/', $val) && !str_contains($val, '..') && !str_starts_with($val, '/')) {
+        if ($allowCuratedRelative && preg_match('/^assets\/curated\/[a-zA-Z0-9_-]+\/[a-zA-Z0-9._-]+\.(?:jpe?g|png|webp|gif)$/i', $val) && !str_contains($val, '..')) {
             return $val;
         }
-        Http::json(400, ['ok' => false, 'error' => 'Custom images must be public https:// URLs (file uploads are disabled).']);
+        Http::json(400, ['ok' => false, 'error' => 'Custom images must be public https:// URLs (file uploads are restricted to the platform Owner).']);
     }
 
     /**

@@ -12,6 +12,7 @@ require_once __DIR__ . '/bootstrap.php';
 use BingoStudio\AdminRepo;
 use BingoStudio\Auth;
 use BingoStudio\CatalogRepo;
+use BingoStudio\CuratedMedia;
 use BingoStudio\Database;
 use BingoStudio\Http;
 use BingoStudio\LibraryRepo;
@@ -256,6 +257,24 @@ try {
         $owner = Auth::requireOwner($pdo, true);
         $created = CatalogRepo::seedStarterPacks($pdo, (int)$owner['id']);
         Http::json(200, ['ok' => true, 'created' => $created, 'packs' => CatalogRepo::listPacks($pdo, true)]);
+    }
+
+    // ==================== OWNER-ONLY CURATED IMAGE UPLOADS ====================
+    if ($route === '/curated/upload' && $method === 'POST') {
+        $owner = Auth::requireOwner($pdo, true);
+        $folder = (string)($_POST['folder'] ?? ($_GET['folder'] ?? 'curated'));
+        $uploaded = CuratedMedia::handleUpload($folder);
+        AdminRepo::logAction($pdo, (int)$owner['id'], 'curated_media_upload', null, [
+            'folder' => $folder,
+            'count' => count($uploaded),
+        ]);
+        Http::json(201, ['ok' => true, 'uploaded' => $uploaded]);
+    }
+
+    if ($route === '/curated/list' && $method === 'GET') {
+        Auth::requireOwner($pdo, false);
+        $folder = (string)($_GET['folder'] ?? '');
+        Http::json(200, ['ok' => true, 'images' => CuratedMedia::listImages($folder)]);
     }
 
     // ==================== USER-OWNED LIBRARIES ====================
