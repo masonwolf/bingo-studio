@@ -100,11 +100,15 @@
     const base = Renderer.getDefaultTemplate();
     const raw = (lib && lib.template && typeof lib.template === 'object') ? lib.template : {};
     const merged = Object.assign({}, base, raw);
+    // Apply theme preset if library saved only themeId (e.g., freshly imported from Shared Catalog!)
+    if (raw.themeId && !raw.cardBgColor && Themes && Themes.getThemeById) {
+      Object.assign(merged, Themes.getThemeById(raw.themeId).template);
+    }
     merged.templateImages = [];
     merged.freeSpace = lib ? Boolean(lib.hasFreeSpace) : true;
     merged.columnLabels = getResolvedColLabels(lib);
     merged.columnColors = getResolvedColColors(lib);
-    if (!merged.headerTitle && lib) merged.headerTitle = lib.name.toUpperCase();
+    if (!raw.headerTitle && lib) merged.headerTitle = lib.name.toUpperCase();
     return merged;
   }
 
@@ -568,13 +572,13 @@
     $('tplFreeBg').value = t.freeBgColor || '#dbeafe';
     $('tplFreeColor').value = t.freeTextColor || '#1e3a8a';
     $('tplHeaderTitle').value = t.headerTitle || (lib ? lib.name.toUpperCase() : 'BINGO');
-    $('tplSubtitle').value = t.subtitle || '';
+    $('tplSubtitle').value = t.headerSubtitle || '';
     $('tplFontFamily').value = t.fontFamily || '"Segoe UI", system-ui, -apple-system, sans-serif';
     $('tplCellMode').value = t.cellContentMode || 'label';
-    $('tplBgColor').value = t.bgColor || '#ffffff';
+    $('tplBgColor').value = t.cardBgColor || '#ffffff';
     $('tplHeaderColor').value = t.headerColor || '#1e3a8a';
     $('tplColBg').value = t.columnHeaderBg || '#1e3a8a';
-    $('tplColText').value = t.columnHeaderColor || '#ffffff';
+    $('tplColText').value = t.columnHeaderText || '#ffffff';
     $('tplCellBg').value = t.cellBgColor || '#ffffff';
     $('tplTextColor').value = t.textColor || '#0f172a';
     $('tplGridBorderColor').value = t.gridBorderColor || '#1e293b';
@@ -592,11 +596,12 @@
   async function renderDesignerPreview() {
     const lib = getActiveLib();
     const canvas = $('cardPreviewCanvas');
-    if (!lib) return;
+    if (!lib || !canvas) return;
     const t = getEffectiveTemplate(lib);
-    const layout = Renderer.computeSheetLayout(t);
+    const layout = Renderer.computePageLayout(t);
+    const slot0 = (layout.slots && layout.slots[0]) ? layout.slots[0] : { wIn: 7.5, hIn: 5.0 };
     const cpp = Number(t.cardsPerPage) === 1 ? 1 : 2;
-    $('layoutSummaryText').textContent = 'Sheet: ' + layout.pageWIn.toFixed(1) + '" × ' + layout.pageHIn.toFixed(1) + '" · ' + cpp + ' card' + (cpp === 1 ? '' : 's') + ' per page';
+    $('layoutSummaryText').textContent = 'Sheet: ' + layout.pageWIn.toFixed(1) + '" × ' + layout.pageHIn.toFixed(1) + '" · Card: ' + slot0.wIn.toFixed(2) + '" × ' + slot0.hIn.toFixed(2) + '" (' + cpp + ' per page)';
     $('previewSeedBadge').textContent = 'Seed #' + state.previewSeed;
 
     const items = (lib.items || []).map((it) => ({
@@ -605,11 +610,32 @@
       column: it.column,
       imageDataUrl: resolveAssetUrl(it.imageRef || '')
     }));
-    const card = Core.generateCardFromSeed(items, state.previewSeed, Boolean(lib.hasFreeSpace));
-    const scale = 96;
-    canvas.width = Math.round(layout.cardWIn * scale);
-    canvas.height = Math.round(layout.cardHIn * scale);
-    await Renderer.renderCardToCanvas(canvas, card, t, { showDesignGuides: false });
+
+    const needed = lib.hasFreeSpace ? 24 : 25;
+    const val = Core.validateColumnCounts(items, Boolean(lib.hasFreeSpace));
+    const maxPreviewW = 680;
+    const aspect = slot0.hIn / Math.max(0.1, slot0.wIn);
+    canvas.width = maxPreviewW;
+    canvas.height = Math.round(maxPreviewW * aspect);
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    if (items.length < needed || !val.valid) {
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = '600 18px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('Add at least ' + needed + ' valid items (min 5 per column) to preview cards.', canvas.width / 2, canvas.height / 2);
+      return;
+    }
+
+    const card = Core.generateCardFromSeed(items, state.previewSeed, {
+      freeSpace: Boolean(lib.hasFreeSpace),
+      freeText: t.freeText || 'FREE'
+    });
+    await Renderer.renderCard(ctx, card, t, 0, 0, canvas.width, canvas.height, { showDesignGuides: false });
   }
 
   async function handleGeneratePdf() {
@@ -635,9 +661,6 @@
     const t = getEffectiveTemplate(lib);
     const cardCount = Math.max(1, Math.min(500, parseInt($('pdfCardCount').value, 10) || 20));
     t.cardCount = cardCount;
-    const layout = Renderer.computeSheetLayout(t);
-    const cpp = Number(t.cardsPerPage) === 1 ? 1 : 2;
-    const pageCount = Math.ceil(cardCount / cpp);
 
     const btn = $('btnGeneratePdf');
     btn.disabled = true;
@@ -646,45 +669,20 @@
     $('pdfProgressText').textContent = 'Generating ' + cardCount + ' unique cards…';
 
     try {
-      const seeds = Core.generateUniqueSeeds(cardCount, new Set(lib.paperSeeds || []));
-      const dpi = 150;
-      const cardWpx = Math.round(layout.cardWIn * dpi);
-      const cardHpx = Math.round(layout.cardHIn * dpi);
-      const pageWpt = layout.pageWIn * 72;
-      const pageHpt = layout.pageHIn * 72;
-      const marginPt = layout.marginIn * 72;
-      const gapPt = layout.gapIn * 72;
-      const cardWpt = layout.cardWIn * 72;
-      const cardHpt = layout.cardHIn * 72;
+      const cards = Core.generateUniqueCardBatch(items, cardCount, {
+        freeSpace: Boolean(lib.hasFreeSpace),
+        freeText: t.freeText || 'FREE'
+      });
+      const seeds = cards.map((c) => c.seed);
 
-      const off = document.createElement('canvas');
-      off.width = cardWpx;
-      off.height = cardHpx;
+      const res = await PDF.generateCardsPdf(cards, t, (done, total, msg) => {
+        const pct = total > 0 ? Math.max(8, Math.round((done / total) * 90)) : 50;
+        $('pdfProgressFill').style.width = pct + '%';
+        $('pdfProgressText').textContent = msg || ('Rendering page ' + done + ' of ' + total + '…');
+      });
 
-      const pdf = PDF.createBuilder();
-      for (let p = 0; p < pageCount; p++) {
-        const placements = [];
-        for (let slot = 0; slot < cpp; slot++) {
-          const idx = p * cpp + slot;
-          if (idx >= seeds.length) break;
-          const card = Core.generateCardFromSeed(items, seeds[idx], Boolean(lib.hasFreeSpace));
-          await Renderer.renderCardToCanvas(off, card, t, { showDesignGuides: false });
-          const jpegBytes = PDF.canvasToJpegBytes(off, 0.9);
-          const xPt = cpp === 1 ? marginPt : (layout.sideBySide ? (marginPt + slot * (cardWpt + gapPt)) : marginPt);
-          const yPt = cpp === 1 ? marginPt : (layout.sideBySide ? marginPt : (marginPt + slot * (cardHpt + gapPt)));
-          placements.push({ jpegBytes, widthPx: cardWpx, heightPx: cardHpx, xPt, yPt, wPt: cardWpt, hPt: cardHpt });
-
-          const pct = Math.round(((idx + 1) / cardCount) * 90);
-          $('pdfProgressFill').style.width = pct + '%';
-          $('pdfProgressText').textContent = 'Rendered card ' + (idx + 1) + ' of ' + cardCount + '…';
-          if (idx % 4 === 0) await new Promise((r) => setTimeout(r, 0));
-        }
-        pdf.addPage(pageWpt, pageHpt, placements);
-      }
-
-      const blob = pdf.buildBlob();
       const filename = (lib.slug || 'bingo') + '-' + cardCount + 'cards.pdf';
-      const url = URL.createObjectURL(blob);
+      const url = URL.createObjectURL(res.blob);
       const a = document.createElement('a');
       a.href = url;
       a.download = filename;
@@ -706,7 +704,7 @@
       lib.paperSeedCount = lib.paperSeeds.length;
       updatePaperSeedIndicators();
       $('pdfProgressText').textContent = 'Done! Downloaded ' + filename + ' & registered ' + seeds.length + ' paper seeds.';
-      toast('Generated ' + cardCount + ' cards & registered paper seeds!', 'ok');
+      toast('Generated ' + cardCount + ' cards (' + res.pageCount + ' pages) & registered paper seeds!', 'ok');
     } catch (err) {
       toast('PDF generation failed: ' + err.message, 'err');
     } finally {
@@ -893,8 +891,11 @@
     const hasLedger = regSeeds.size > 0;
     const isRegistered = !hasLedger || regSeeds.has(seed);
 
-    const card = Core.generateCardFromSeed(items, seed, Boolean(lib.hasFreeSpace));
-    const check = Core.verifyCardBingo(card, new Set(state.drawnKeys));
+    const check = Core.verifyCardBingo(items, seed, new Set(state.drawnKeys), {
+      freeSpace: Boolean(lib.hasFreeSpace),
+      freeText: (lib.template && lib.template.freeText) || 'FREE'
+    });
+    const card = check.card;
     const validWin = check.hasBingo && isRegistered;
 
     const verdict = $('verifyVerdict');
@@ -1683,13 +1684,13 @@
   bindTemplateField('tplFreeBg', 'freeBgColor');
   bindTemplateField('tplFreeColor', 'freeTextColor');
   bindTemplateField('tplHeaderTitle', 'headerTitle');
-  bindTemplateField('tplSubtitle', 'subtitle');
+  bindTemplateField('tplSubtitle', 'headerSubtitle');
   bindTemplateField('tplFontFamily', 'fontFamily');
   bindTemplateField('tplCellMode', 'cellContentMode');
-  bindTemplateField('tplBgColor', 'bgColor');
+  bindTemplateField('tplBgColor', 'cardBgColor');
   bindTemplateField('tplHeaderColor', 'headerColor');
   bindTemplateField('tplColBg', 'columnHeaderBg');
-  bindTemplateField('tplColText', 'columnHeaderColor');
+  bindTemplateField('tplColText', 'columnHeaderText');
   bindTemplateField('tplCellBg', 'cellBgColor');
   bindTemplateField('tplTextColor', 'textColor');
   bindTemplateField('tplGridBorderColor', 'gridBorderColor');
