@@ -25,6 +25,9 @@ return [
     // 256-bit random hex signing/pepper key: php -r "echo bin2hex(random_bytes(32));"
     'app_secret' => 'REPLACE_WITH_64_HEX_CHARACTER_RANDOM_SECRET',
 
+    // Optional Google Cast Custom Web Receiver Application ID (from cast.google.com/publish)
+    'cast_app_id' => '',
+
     // Optional SMTP settings (for password reset emails in Milestone 1+)
     'mail_from' => '',
     'smtp_host' => '',

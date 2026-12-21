@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Bingo Studio — Cast TV Display</title>
+  <link rel="stylesheet" href="receiver.css?v=1" />
+</head>
+<body class="theme-dark">
+  <!-- Standby Splash (shown on boot before sender connects or on STANDBY message) -->
+  <div id="standbyScreen" class="standby-screen">
+    <div class="standby-card">
+      <div class="standby-emblem">B</div>
+      <h1 id="standbyTitle" class="standby-title">Bingo Studio</h1>
+      <p id="standbySub" class="standby-sub">Connected to TV · Waiting for the caller to start a game…</p>
+      <div id="standbyStatusPill" class="standby-pill">Ready for Next Game</div>
+    </div>
+  </div>
+
+  <!-- Main 10-Foot TV Audience Display (50/50 Split + 5 Recent Calls Footer) -->
+  <div id="tvShell" class="tv-shell" style="display:none;">
+    <header class="tv-header">
+      <h1 id="tvTitle" class="tv-title">BINGO STUDIO</h1>
+      <div id="tvGameCodeBadge" class="tv-game-code" style="display:none;">
+        <span id="tvJoinUrl" class="tv-code-url"></span>
+        <span class="tv-code-label">Game Code:</span>
+        <span id="tvGameCodeVal" class="tv-code-val">---</span>
+      </div>
+      <div class="tv-header-right">
+        <div id="tvCounter" class="tv-counter">0 called</div>
+      </div>
+    </header>
+
+    <main class="tv-grid">
+      <!-- Left 50%: Pre-Game QR Code OR Current Drawn Image / Column Gradient -->
+      <section id="stageBox" class="stage-box" aria-label="Current Drawn Item">
+        <div id="stageWaiting" class="stage-waiting">
+          <div id="stageWaitingDefault" class="stage-waiting-default">
+            <div class="waiting-emblem">B</div>
+            <h2>Ready to Play</h2>
+            <p>Waiting for the caller to draw the first item…</p>
+          </div>
+          <div id="stageJoinQrWrap" class="stage-waiting-qr" style="display:none;">
+            <div class="stage-qr-heading">Ready to Play</div>
+            <div id="stageJoinQrBox" class="stage-qr-frame" aria-label="Scan QR code to join game"></div>
+            <div class="stage-qr-cta">Scan to Get Your Bingo Card</div>
+            <div class="stage-qr-meta">
+              <span id="stageJoinQrUrl" class="stage-qr-url"></span>
+              <span id="stageJoinQrCode" class="stage-qr-code-pill">---</span>
+            </div>
+          </div>
+        </div>
+
+        <div id="stageBackdrop" class="stage-backdrop" style="display:none;"></div>
+        <div id="stageImageWrap" class="stage-image-wrap" style="display:none;">
+          <img id="stageImage" class="stage-image" alt="" />
+        </div>
+        <div id="stageOverlay" class="stage-overlay" style="display:none;">
+          <div class="stage-top-row">
+            <span id="stageColumnBadge" class="stage-column-badge">B</span>
+            <span id="stageNumberBadge" class="stage-number-badge">#1</span>
+          </div>
+          <div class="stage-label-wrap">
+            <h2 id="stageLabel" class="stage-label"></h2>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right 50%: 5-Column Rainbow Pastel Flashboard -->
+      <section class="board-panel" aria-label="All Bingo Labels Flashboard">
+        <div id="boardColumns" class="board-columns">
+          <div class="board-empty">Waiting for bingo library…</div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Bottom Bar: 5 Most Recent Calls (newest on far left) -->
+    <footer class="recent-bar" aria-label="5 Most Recent Calls">
+      <div class="recent-bar-title">Recent Calls</div>
+      <div id="recentCallsTrack" class="recent-track">
+        <div class="recent-slot empty"><span class="recent-empty-dash">—</span></div>
+        <div class="recent-slot empty"><span class="recent-empty-dash">—</span></div>
+        <div class="recent-slot empty"><span class="recent-empty-dash">—</span></div>
+        <div class="recent-slot empty"><span class="recent-empty-dash">—</span></div>
+        <div class="recent-slot empty"><span class="recent-empty-dash">—</span></div>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Full-Screen Flashing BINGO / No-Bingo Overlay -->
+  <div id="resultOverlay" class="result-overlay" style="display:none;" role="alertdialog" aria-live="assertive">
+    <div class="result-overlay-inner">
+      <div id="resultOverlayTitle" class="result-overlay-title">BINGO</div>
+      <div id="resultOverlayDetail" class="result-overlay-detail"></div>
+    </div>
+  </div>
+
+  <!-- Google Cast CAF v3 Receiver SDK -->
+  <script src="https://www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js"></script>
+  <script src="../shared/prng.js?v=1"></script>
+  <script src="../shared/qr.js?v=1"></script>
+  <script src="receiver.js?v=1"></script>
+</body>
+</html>

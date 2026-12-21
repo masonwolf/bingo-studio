@@ -20,8 +20,8 @@ DirectoryIndex play.html index.html
   RewriteRule ^index\.html$ %1/studio/ [R=301,L]
 
   # Ensure trailing slash on real app subdirectories so relative asset/API paths resolve cleanly
-  RewriteCond %{REQUEST_URI} ^(.*)/(studio|admin|display)$
-  RewriteRule ^(studio|admin|display)$ %1/$1/ [R=301,L]
+  RewriteCond %{REQUEST_URI} ^(.*)/(studio|admin|display|cast-receiver)$
+  RewriteRule ^(studio|admin|display|cast-receiver)$ %1/$1/ [R=301,L]
 
   # Short player join links: /bingo/play/ABC or /bingo/ABC -> /bingo/?code=ABC
   RewriteCond %{REQUEST_URI} ^(.*)/play/([A-Za-z]{3})/?$

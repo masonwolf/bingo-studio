@@ -264,6 +264,9 @@ final class Auth
         $maxCards = isset($in['maxCardsPerPlayer']) ? (int)$in['maxCardsPerPlayer'] : 1;
         $maxCards = max(1, min(20, $maxCards));
 
+        $rawCastId = isset($in['castAppId']) ? strtoupper(preg_replace('/[^A-Za-z0-9]/', '', (string)$in['castAppId']) ?? '') : '';
+        $castAppId = (strlen($rawCastId) >= 6 && strlen($rawCastId) <= 16) ? $rawCastId : '';
+
         return [
             'theme' => $theme,
             'imageFit' => $imageFit,
@@ -278,6 +281,7 @@ final class Auth
             'noBingoColor' => $hexColor($in['noBingoColor'] ?? null, '#f87171'),
             'cardPriceCents' => $priceCents,
             'maxCardsPerPlayer' => $maxCards,
+            'castAppId' => $castAppId,
         ];
     }
 

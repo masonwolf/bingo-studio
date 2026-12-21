@@ -14,10 +14,12 @@
   const PDF = window.BingoPDF;
   const Sync = window.BingoSync;
   const QR = window.BingoQR;
+  const Cast = window.BingoCastSender;
   const $ = (id) => document.getElementById(id);
 
   const state = {
     user: null,
+    defaultCastAppId: '',
     libraries: [],
     activeLibId: null,
     catalogPacks: [],
@@ -35,7 +37,8 @@
       noBingoMessage: 'No Bingo',
       noBingoColor: '#f87171',
       cardPriceCents: 0,
-      maxCardsPerPlayer: 1
+      maxCardsPerPlayer: 1,
+      castAppId: ''
     },
     drawnKeys: [],
     overlayState: null,
@@ -266,8 +269,95 @@
     };
   }
 
+  function getCastReceiverUrl() {
+    try {
+      return new URL('../cast-receiver/', window.location.href).href;
+    } catch (e) {
+      return '../cast-receiver/';
+    }
+  }
+
+  function getEffectiveCastAppId() {
+    const userVal = String((state.displayConfig && state.displayConfig.castAppId) || '').trim().toUpperCase();
+    if (userVal) return userVal;
+    return String(state.defaultCastAppId || '').trim().toUpperCase();
+  }
+
+  function buildCastStateSyncPayload() {
+    const lib = getActiveLib();
+    const items = lib ? (lib.items || []) : [];
+    const part = Core.partitionLibraryIntoColumns(items);
+    const byKey = new Map();
+    items.forEach((it) => byKey.set(Core.getItemKey(it), it));
+    const drawnItems = state.drawnKeys.map((k) => byKey.get(k)).filter(Boolean);
+    const current = drawnItems.length > 0 ? drawnItems[drawnItems.length - 1] : null;
+    const activeCode = (state.activeSession && lib && state.activeSession.libraryId === lib.id)
+      ? state.activeSession.code
+      : null;
+
+    return {
+      libraryName: lib ? lib.name : 'BINGO STUDIO',
+      hasFreeSpace: lib ? Boolean(lib.hasFreeSpace) : true,
+      columnLabels: getResolvedColLabels(lib),
+      columnFullNames: getResolvedColFullNames(lib),
+      columnColors: getResolvedColColors(lib),
+      // Keep items lean (under Cast 64 KB limit); send currentImageUrl separately for the active call
+      items: part.sorted.map((it) => {
+        const k = Core.getItemKey(it);
+        return {
+          key: k,
+          number: it.number,
+          label: it.label,
+          column: part.columnByKey.get(k) || 1
+        };
+      }),
+      drawnKeys: state.drawnKeys.slice(),
+      currentImageUrl: current ? resolveAssetUrl(current.imageRef || '') : '',
+      gameCode: activeCode,
+      joinUrl: activeCode ? buildJoinUrlFull(activeCode) : null,
+      joinUrlShort: activeCode ? buildJoinUrlShort() : null,
+      displaySettings: Object.assign({}, state.displayConfig),
+      overlayState: state.overlayState ? {
+        status: state.overlayState.type,
+        seed: state.overlayState.seed,
+        linesText: state.overlayState.linesText || '',
+        detailText: state.overlayState.detailText || ''
+      } : null
+    };
+  }
+
+  function updateCastButtonUi(info) {
+    const btn = $('btnCastToTv');
+    if (!btn) return;
+    if (info && info.connected) {
+      btn.className = 'btn btn-success';
+      btn.textContent = '📺 Casting: ' + (info.deviceName || 'TV');
+    } else if (info && info.status === 'connecting') {
+      btn.className = 'btn btn-warn';
+      btn.textContent = '📺 Connecting…';
+    } else {
+      btn.className = 'btn btn-warn';
+      btn.textContent = '📺 Cast to TV';
+    }
+  }
+
+  function configureCastSender() {
+    if (!Cast) return;
+    const appId = getEffectiveCastAppId();
+    Cast.configure(appId, {
+      onStateChange: updateCastButtonUi,
+      onReadyForSync: () => {
+        Cast.sendMessage('STATE_SYNC', buildCastStateSyncPayload());
+      },
+      onError: (msg) => toast(msg, 'err')
+    });
+  }
+
   function broadcastDisplayState() {
     sync.send('STATE_UPDATE', buildDisplayPayload());
+    if (Cast && Cast.isConnected()) {
+      Cast.sendMessage('STATE_SYNC', buildCastStateSyncPayload());
+    }
   }
 
   // ==================== PERSISTENCE (MySQL API) ====================
@@ -1589,6 +1679,8 @@
     const clampedPrice = (pCents > 0 && pCents < MIN_PAID_PRICE_CENTS) ? MIN_PAID_PRICE_CENTS : pCents;
     $('gameCardPrice').value = (clampedPrice / 100).toFixed(2);
     $('gameMaxCardsPerPlayer').value = String(Math.max(1, Math.min(20, Number(d.maxCardsPerPlayer) || 1)));
+    $('dispCastAppId').value = d.castAppId || state.defaultCastAppId || '';
+    $('dispCastReceiverUrl').value = getCastReceiverUrl();
     updatePricingSummaryHint();
   }
 
@@ -1637,6 +1729,7 @@
       state.displayConfig = Object.assign(state.displayConfig, state.user.displaySettings);
     }
     syncDisplaySettingsUI();
+    configureCastSender();
 
     const res = await Api.request('/libraries');
     state.libraries = res.libraries || [];
@@ -1672,6 +1765,7 @@
     try {
       const me = await Api.request('/auth/me');
       Api.setCsrfToken(me.csrfToken || null);
+      state.defaultCastAppId = me.defaultCastAppId || '';
       if (me.authenticated && me.user) {
         state.user = me.user;
         await enterStudio();
@@ -2334,6 +2428,16 @@
   });
 
   // Caller controls
+  $('btnCastToTv').addEventListener('click', () => {
+    if (!getEffectiveCastAppId()) {
+      toast('Enter your Google Cast Receiver App ID in ⚙️ Settings first.', 'err');
+      switchTab('settings');
+      const inp = $('dispCastAppId');
+      if (inp) setTimeout(() => inp.focus(), 60);
+      return;
+    }
+    if (Cast) Cast.toggleCast();
+  });
   $('btnLaunchDisplay').addEventListener('click', () => {
     const w = window.open('../display/', 'BingoStudioDisplay', 'width=1280,height=760');
     if (w) sync.registerPeerWindow(w);
@@ -2452,6 +2556,7 @@
   $('btnResetBoardFontScale').addEventListener('click', () => {
     state.displayConfig.boardFontScale = 1.0;
     syncDisplaySettingsUI();
+    configureCastSender();
     scheduleDisplaySettingsSave();
     broadcastDisplayState();
   });
@@ -2463,6 +2568,14 @@
   bindDisplayCtrl('dispBingoColor', 'bingoColor');
   bindDisplayCtrl('dispNoBingoMsg', 'noBingoMessage');
   bindDisplayCtrl('dispNoBingoColor', 'noBingoColor');
+  $('dispCastAppId').addEventListener('change', () => {
+    const clean = $('dispCastAppId').value.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 16);
+    $('dispCastAppId').value = clean;
+    state.displayConfig.castAppId = clean;
+    scheduleDisplaySettingsSave();
+    configureCastSender();
+    if (clean) toast('Saved Cast Receiver App ID: ' + clean, 'ok');
+  });
 
   $('btnRefreshTokens').addEventListener('click', loadApiTokens);
   $('changePwForm').addEventListener('submit', async (e) => {

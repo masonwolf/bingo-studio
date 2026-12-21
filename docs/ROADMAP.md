@@ -24,8 +24,8 @@
   - Catalog Pack publishing & user Import (choosing `has_free_space`), My Libraries CRUD, external HTTPS image URL previews with gradient fallback, streamlined Card Designer (5 built-in themes, zero template image uploads) + PDF generator, per-library paper seed tracking & invalidation warnings
 - [x] **Milestone 3 — MySQL Game Sessions, Resume/End & Mobile Player Cards**
   - Transactional `issue_card` (`SELECT ... FOR UPDATE`), live `drawn_keys` persistence, cross-device Resume/End banners, New Code rollover, stateless `play` client, isolated v2 sync channel & legacy URL redirects
-- [ ] **Milestone 4 — Google Cast Custom Web Receiver (`web/cast-receiver/`)**
-  - CAF Receiver SDK on `urn:x-cast:com.custombingo.game`, 50/50 split display, rainbow flashboard, pre-game QR code, flashing BINGO/No Bingo overlay, 3 stage themes, live flashboard font scale
+- [x] **Milestone 4 — Google Cast Custom Web Receiver (`web/cast-receiver/`)**
+  - CAF Receiver SDK v3 on `urn:x-cast:com.custombingo.game`, TV overscan-safe 50/50 split display, rainbow flashboard, pre-game QR code, flashing BINGO/No Bingo overlay, 3 stage themes, live flashboard font scale, plus Chrome Web Cast Sender integration in Studio (`cast-sender.js`)
 - [ ] **Milestone 5 — Native Android Caller App (`android/`)**
   - Kotlin + Jetpack Compose + Material 3 + Google Cast SDK (`MediaRouteButton`), Sign In, Library Picker + Shared Catalog 1-tap import, Live Caller Console (collapsible Flashboard & Drawn History, wake-lock, haptics, full-screen QR Sheet), Kotlin port of deterministic PRNG verified against JS fixtures
 - [ ] **Milestone 6 — Starter Themes, Polish & Play Store Launch Prep**

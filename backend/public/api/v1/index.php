@@ -12,6 +12,7 @@ require_once __DIR__ . '/bootstrap.php';
 use BingoStudio\AdminRepo;
 use BingoStudio\Auth;
 use BingoStudio\CatalogRepo;
+use BingoStudio\Config;
 use BingoStudio\CuratedMedia;
 use BingoStudio\Database;
 use BingoStudio\Http;
@@ -49,6 +50,7 @@ try {
             'needsOwnerSetup' => Auth::needsOwnerSetup($pdo),
             'user' => $ctx['user'],
             'csrfToken' => $csrf,
+            'defaultCastAppId' => (string)Config::get('cast_app_id', ''),
         ]);
     }
 

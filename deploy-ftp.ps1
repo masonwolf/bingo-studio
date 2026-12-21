@@ -26,6 +26,7 @@ $mappings = @(
     @{ Local = 'web\shared'; Remote = 'shared' },
     @{ Local = 'web\studio'; Remote = 'studio' },
     @{ Local = 'web\display'; Remote = 'display' },
+    @{ Local = 'web\cast-receiver'; Remote = 'cast-receiver' },
     @{ Local = 'web\admin'; Remote = 'admin' }
 )
 $singleFiles = @(

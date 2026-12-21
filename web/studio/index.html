@@ -412,10 +412,13 @@
         <!-- 2-Screen Display Banner (Desktop Only) -->
         <div class="screen-banner caller-desktop-only" style="margin-bottom:18px;">
           <div>
-            <strong style="font-size:15.5px;">2-Screen Audience Display</strong>
-            <div class="card-desc">Open the Audience Display on a second monitor or projector. Title automatically matches your active library.</div>
+            <strong style="font-size:15.5px;">2-Screen Audience Display &amp; Chromecast</strong>
+            <div class="card-desc">Open on a second monitor/projector or cast straight to a Chromecast / Google TV on your network.</div>
           </div>
-          <button id="btnLaunchDisplay" class="btn btn-primary" type="button">🖥️ Launch Audience Display</button>
+          <div class="toolbar-group">
+            <button id="btnCastToTv" class="btn btn-warn" type="button" title="Cast Audience Display to a Chromecast or Google TV">📺 Cast to TV</button>
+            <button id="btnLaunchDisplay" class="btn btn-primary" type="button">🖥️ Launch Audience Display</button>
+          </div>
         </div>
 
         <!-- Active MySQL Session Resume / Switch Banner -->
@@ -645,6 +648,21 @@
                 <input id="dispNoBingoColor" type="color" value="#f87171" />
               </div>
             </div>
+
+            <div class="section-label">📺 Google Cast / Chromecast Receiver</div>
+            <div class="form-grid-2">
+              <div class="field">
+                <label for="dispCastAppId">Cast Receiver App ID</label>
+                <input id="dispCastAppId" class="input" type="text" maxlength="16" placeholder="e.g. A1B2C3D4" style="font-family:ui-monospace,Consolas,monospace; text-transform:uppercase;" />
+              </div>
+              <div class="field">
+                <label>Receiver URL (for Cast Developer Console)</label>
+                <input id="dispCastReceiverUrl" class="input" type="text" readonly style="font-family:ui-monospace,Consolas,monospace; opacity:0.85;" />
+              </div>
+            </div>
+            <div id="castSettingsHint" class="card-desc" style="margin-top:6px;">
+              Register the Receiver URL above at <strong>cast.google.com/publish</strong>, paste your 8-character Application ID here, and use <strong>📺 Cast to TV</strong> in Live Caller.
+            </div>
           </div>
 
           <div id="settingsPricingCard" class="card">
@@ -784,6 +802,7 @@
   <script src="../shared/pdf-builder.js?v=1"></script>
   <script src="../shared/qr.js?v=1"></script>
   <script src="../shared/sync.js?v=2"></script>
-  <script src="studio.js?v=11"></script>
+  <script src="../shared/cast-sender.js?v=1"></script>
+  <script src="studio.js?v=12"></script>
 </body>
 </html>
