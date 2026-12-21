@@ -1443,79 +1443,27 @@
   }
 
   /**
-   * Smart multi-signal matcher: links uploaded/server curated images to library items
-   * by exact CSV hint, normalized filename containment, label-word overlap, or unique item number.
+   * Strict filename matcher (Owner curated uploads):
+   * Links an uploaded/server image ONLY when its filename strictly matches
+   * the item's CSV image filename (case-insensitive exact leaf match).
+   * No fuzzy number or substring guessing.
    */
   function matchCuratedImagesToLibrary(lib, mediaEntries) {
-    const norm = (s) => String(s || '').toLowerCase().replace(/&/g, 'and').replace(/[^a-z0-9]/g, '');
-    const wordsOf = (s) => String(s || '').toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').trim().split(/\s+/).filter((w) => w.length >= 2);
-    const numsOf = (s) => (String(s || '').match(/\d+/g) || []).map((n) => parseInt(n, 10)).filter((n) => Number.isFinite(n));
-
-    const candidates = (mediaEntries || []).map((u) => {
-      const orig = String(u.originalName || u.filename || '');
-      const fname = String(u.filename || orig);
-      const base = orig.replace(/\.[^.]+$/, '');
-      const fBase = fname.replace(/\.[^.]+$/, '');
-      return {
-        imageRef: u.imageRef,
-        origLower: orig.toLowerCase(),
-        fnameLower: fname.toLowerCase(),
-        baseNorm: norm(base),
-        fBaseNorm: norm(fBase),
-        words: new Set(wordsOf(base + ' ' + fBase)),
-        nums: new Set(numsOf(base + ' ' + fBase))
-      };
-    });
-
-    // Index numbers that appear in exactly ONE candidate image for unambiguous numeric matching
-    const byNum = new Map();
-    candidates.forEach((c) => {
-      c.nums.forEach((n) => {
-        if (!byNum.has(n)) byNum.set(n, []);
-        byNum.get(n).push(c);
-      });
+    const byExact = new Map();
+    (mediaEntries || []).forEach((u) => {
+      const orig = String(u.originalName || '').replace(/^.*[\\/]/, '').toLowerCase();
+      const fname = String(u.filename || '').replace(/^.*[\\/]/, '').toLowerCase();
+      if (orig) byExact.set(orig, u.imageRef);
+      if (fname) byExact.set(fname, u.imageRef);
     });
 
     let matched = 0;
     (lib.items || []).forEach((it) => {
-      let hit = null;
-
-      // 1. Exact/normalized match on CSV image filename hint
-      if (it._csvImageHint) {
-        const leaf = String(it._csvImageHint).replace(/^.*[\\/]/, '').toLowerCase();
-        const leafBaseNorm = norm(leaf.replace(/\.[^.]+$/, ''));
-        hit = candidates.find((c) => c.origLower === leaf || c.fnameLower === leaf || c.baseNorm === leafBaseNorm || c.fBaseNorm === leafBaseNorm);
-      }
-
-      // 2. Number + label overlap (e.g. #160 "Love To Ride" -> bikeparty-160-love-to-ride.jpg, or #29 "Costa Mesa Lodge #29" -> CostaMesa29.jpg)
-      const itNum = Number(it.number);
-      const lblNorm = norm(it.label);
-      const lblWords = wordsOf(it.label);
-
-      if (!hit && Number.isFinite(itNum)) {
-        const numHits = byNum.get(itNum) || [];
-        if (numHits.length === 1) {
-          hit = numHits[0];
-        } else if (numHits.length > 1) {
-          let best = null;
-          let bestScore = 0;
-          numHits.forEach((c) => {
-            let score = 0;
-            if (lblNorm && (c.baseNorm.includes(lblNorm) || c.fBaseNorm.includes(lblNorm))) score += 100;
-            lblWords.forEach((w) => { if (c.words.has(w) || c.baseNorm.includes(w)) score += 10; });
-            if (score > bestScore) { bestScore = score; best = c; }
-          });
-          if (best) hit = best;
-        }
-      }
-
-      // 3. Full normalized label containment (even without number in filename)
-      if (!hit && lblNorm.length >= 4) {
-        hit = candidates.find((c) => c.baseNorm === lblNorm || c.fBaseNorm === lblNorm || c.baseNorm.includes(lblNorm) || c.fBaseNorm.includes(lblNorm));
-      }
-
+      const hint = it._csvImageHint ? String(it._csvImageHint).replace(/^.*[\\/]/, '').toLowerCase() : '';
+      if (!hint) return;
+      const hit = byExact.get(hint);
       if (hit) {
-        it.imageRef = hit.imageRef;
+        it.imageRef = hit;
         matched++;
       }
     });
