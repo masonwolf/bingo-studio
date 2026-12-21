@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b1020" />
+  <title>Play Bingo Studio</title>
+  <link rel="stylesheet" href="play/play.css?v=1" />
+</head>
+<body>
+  <!-- ==================== VIEW 1: ENTER GAME CODE ==================== -->
+  <main id="joinView" class="join-view">
+    <div class="join-card">
+      <div class="join-emblem">B</div>
+      <h1 class="join-title">Bingo Studio</h1>
+      <p class="join-sub">Enter the 3-letter Game Code shown on the main screen to get your digital bingo card.</p>
+
+      <form id="joinForm" class="join-form" autocomplete="off">
+        <label for="joinCodeInput" class="sr-only">Game Code</label>
+        <input
+          id="joinCodeInput"
+          class="join-input"
+          type="text"
+          maxlength="3"
+          placeholder="ABC"
+          autocapitalize="characters"
+          autocomplete="off"
+          autocorrect="off"
+          spellcheck="false"
+          required
+        />
+
+        <button id="btnJoinGame" class="btn-join" type="submit">Get My Bingo Card</button>
+      </form>
+
+      <div id="joinError" class="join-error" style="display:none;" role="alert"></div>
+
+      <div id="joinStartedBox" class="join-started" style="display:none;" role="status">
+        <div class="join-started-icon">⏳</div>
+        <div id="joinStartedText" class="join-started-text">This game has started, please be patient until the next round is ready to begin.</div>
+        <button id="btnRetryJoin" class="btn-retry" type="button">↻ Refresh &amp; Try Again</button>
+      </div>
+
+      <div id="resumeBox" class="resume-box" style="display:none;">
+        <div class="resume-label">Saved cards on this device:</div>
+        <button id="btnResumeCard" class="btn-resume" type="button"></button>
+      </div>
+    </div>
+  </main>
+
+  <!-- ==================== VIEW 1B: BUY DIGITAL BINGO CARDS ==================== -->
+  <main id="buyView" class="join-view" style="display:none;">
+    <div class="join-card buy-card">
+      <div class="buy-meta-row">
+        <span id="buyCodeBadge" class="code-pill">GAME ---</span>
+        <span id="buyPricePill" class="buy-price-pill">$0.00 / card</span>
+      </div>
+      <h1 id="buyGameTitle" class="join-title" style="font-size:23px;">Bingo Studio</h1>
+      <p id="buySubtitle" class="join-sub" style="margin-bottom:16px;">Choose how many digital bingo cards you would like to purchase for this round.</p>
+
+      <div id="buyExistingNote" class="buy-existing-note" style="display:none;"></div>
+
+      <div class="buy-qty-box">
+        <div class="buy-qty-label">Number of Cards</div>
+        <div class="buy-qty-controls">
+          <button id="btnQtyMinus" class="qty-btn" type="button" aria-label="Decrease card quantity">−</button>
+          <div class="qty-val-wrap">
+            <span id="buyQtyValue" class="qty-val">1</span>
+            <span id="buyQtyUnit" class="qty-unit">card</span>
+          </div>
+          <button id="btnQtyPlus" class="qty-btn" type="button" aria-label="Increase card quantity">+</button>
+        </div>
+        <div id="buyQtyMaxHint" class="buy-qty-hint">Up to 1 card per player</div>
+      </div>
+
+      <div class="buy-summary">
+        <span id="buyTotalFormula" class="buy-summary-formula">1 card × $0.00</span>
+        <strong id="buyTotalAmount" class="buy-summary-total">$0.00</strong>
+      </div>
+
+      <button id="btnPayCheckout" class="btn-pay" type="button">💳 Pay $0.00</button>
+
+      <div id="buyPaymentNotice" class="buy-notice" role="status">
+        Payment processing is not connected yet — this checkout button is a placeholder.
+      </div>
+
+      <button id="btnBuyBack" class="btn-back-link" type="button">← Back</button>
+    </div>
+  </main>
+
+  <!-- ==================== VIEW 2: INTERACTIVE MOBILE BINGO CARD(S) ==================== -->
+  <div id="playView" class="play-view" style="display:none;">
+    <header class="play-topbar">
+      <div class="play-top-left">
+        <span id="playCodePill" class="code-pill">CODE</span>
+        <div class="dauber-palette" role="group" aria-label="Dauber ink color">
+          <button class="dauber-dot active" type="button" data-color="rgba(225, 29, 72, 0.42)" data-ring="#e11d48" style="--dot:#e11d48;" title="Red dauber" aria-label="Red dauber"></button>
+          <button class="dauber-dot" type="button" data-color="rgba(147, 51, 234, 0.42)" data-ring="#9333ea" style="--dot:#9333ea;" title="Purple dauber" aria-label="Purple dauber"></button>
+          <button class="dauber-dot" type="button" data-color="rgba(37, 99, 235, 0.42)" data-ring="#2563eb" style="--dot:#2563eb;" title="Blue dauber" aria-label="Blue dauber"></button>
+          <button class="dauber-dot" type="button" data-color="rgba(5, 150, 105, 0.42)" data-ring="#059669" style="--dot:#059669;" title="Green dauber" aria-label="Green dauber"></button>
+          <button class="dauber-dot" type="button" data-color="rgba(234, 88, 12, 0.44)" data-ring="#ea580c" style="--dot:#ea580c;" title="Orange dauber" aria-label="Orange dauber"></button>
+        </div>
+      </div>
+
+      <div class="play-top-actions">
+        <div id="cardPagerGroup" class="card-pager-group" style="display:none;" role="group" aria-label="Switch active card">
+          <button id="btnPrevCard" class="top-btn pager-btn" type="button" title="Previous card">◀ Prev</button>
+          <span id="cardPagerText" class="pager-count">1 / 2</span>
+          <button id="btnNextCard" class="top-btn pager-btn" type="button" title="Next card">Next ▶</button>
+        </div>
+        <button id="btnToggleMultiCardView" class="top-btn" type="button" style="display:none;" title="Switch between Stacked Vertical (scroll all cards) and Landscape 1-at-a-Time">⇅ Stack All</button>
+        <button id="btnBuyMoreCards" class="top-btn top-btn-emerald" type="button" style="display:none;" title="Purchase additional cards for this round">+ Buy More</button>
+        <button id="btnLockLandscape" class="top-btn" type="button" title="Lock screen in landscape fullscreen">⛶ Landscape</button>
+        <button id="btnClearDaubs" class="top-btn" type="button" title="Clear all marks for a new round">Clear</button>
+        <button id="btnLeaveGame" class="top-btn top-btn-ghost" type="button" title="Enter a different Game Code">Exit</button>
+      </div>
+    </header>
+
+    <main id="cardViewport" class="card-viewport">
+      <div id="cardsStage" class="cards-stage"></div>
+    </main>
+
+    <footer class="play-footer">
+      <div class="card-num-box">
+        <span id="playerSeedLabel" class="card-num-label">Your Card #</span>
+        <span id="playerSeedValue" class="card-num-value">------</span>
+      </div>
+      <div class="play-rule-hint">Tap spaces to mark. Call out <strong>BINGO</strong> &amp; read your card # to verify!</div>
+    </footer>
+  </div>
+
+  <script src="shared/prng.js?v=1"></script>
+  <script src="shared/themes.js?v=2"></script>
+  <script src="shared/card-renderer.js?v=1"></script>
+  <script src="play/play.js?v=1"></script>
+</body>
+</html>

@@ -71,12 +71,7 @@
   })();
 
   function readLocalStorageGameCode() {
-    try {
-      const raw = (window.localStorage.getItem('custom-bingo-active-game-code') || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
-      return (raw.length >= 3 && raw.length <= 10) ? raw : null;
-    } catch (e) {
-      return null;
-    }
+    return null;
   }
 
   // Standalone 1-screen local cache (loaded from IndexedDB)
@@ -86,19 +81,6 @@
   let localFreeSpace = true;
   let localOverlayState = null;
   let localPublishedGame = null;
-  let displayCsrfToken = null;
-
-  // Fetch CSRF token silently (shares browser session cookie with Studio) for standalone mode
-  (function initDisplayAuthToken() {
-    try {
-      fetch('api.php?action=auth_status', { credentials: 'same-origin', cache: 'no-store' })
-        .then(function (r) { return r.json(); })
-        .then(function (d) {
-          if (d && d.ok && d.csrfToken) displayCsrfToken = d.csrfToken;
-        })
-        .catch(function () {});
-    } catch (e) {}
-  })();
 
   function isCallerConnected() {
     return (Date.now() - lastCallerContactTs) < 8500;
@@ -404,16 +386,16 @@
 
   function buildFallbackJoinUrl(code) {
     try {
-      const base = new URL('./', window.location.href);
+      const base = new URL('../', window.location.href);
       if (base.protocol === 'http:' || base.protocol === 'https:') {
         if (code) base.searchParams.set('code', code);
         return base.toString();
       }
-      const u = new URL('play.html', window.location.href);
+      const u = new URL('../play.html', window.location.href);
       if (code) u.searchParams.set('code', code);
       return u.toString();
     } catch (e) {
-      return code ? ('play.html?code=' + encodeURIComponent(code)) : 'play.html';
+      return code ? ('../?code=' + encodeURIComponent(code)) : '../';
     }
   }
 

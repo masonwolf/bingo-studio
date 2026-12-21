@@ -8,8 +8,8 @@
 (function (global) {
   'use strict';
 
-  const CHANNEL_NAME = 'custom-bingo-studio-sync-v1';
-  const STORAGE_KEY = 'custom-bingo-studio-last-msg';
+  const CHANNEL_NAME = 'bingo-studio-v2-sync';
+  const STORAGE_KEY = 'bingo-studio-v2-last-msg';
 
   function createSyncNode(role, onMessage) {
     let channel = null;

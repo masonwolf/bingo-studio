@@ -16,6 +16,7 @@ use BingoStudio\CuratedMedia;
 use BingoStudio\Database;
 use BingoStudio\Http;
 use BingoStudio\LibraryRepo;
+use BingoStudio\SessionRepo;
 
 Http::sendSecurityHeaders();
 
@@ -336,6 +337,7 @@ try {
             $seeds,
             isset($body['batchLabel']) ? (string)$body['batchLabel'] : null
         );
+        SessionRepo::syncPaperSeedsToActiveSessions($pdo, (int)$user['id'], $libId, $res['paperSeeds']);
         Http::json(200, array_merge(['ok' => true], $res));
     }
 
@@ -348,6 +350,61 @@ try {
         }
         $cleared = LibraryRepo::clearPaperSeeds($pdo, (int)$user['id'], $libId);
         Http::json(200, ['ok' => true, 'clearedCount' => $cleared]);
+    }
+
+    // ==================== LIVE GAME SESSIONS (HOST AUTHENTICATED) ====================
+    if ($route === '/sessions' && $method === 'GET') {
+        $user = Auth::requireUser($pdo, false);
+        $libId = isset($_GET['libraryId']) ? (int)$_GET['libraryId'] : null;
+        Http::json(200, ['ok' => true, 'sessions' => SessionRepo::listForHost($pdo, (int)$user['id'], $libId)]);
+    }
+
+    if ($route === '/sessions/publish' && $method === 'POST') {
+        $user = Auth::requireUser($pdo, true);
+        $body = Http::readJsonBody();
+        $session = SessionRepo::publish($pdo, (int)$user['id'], $body);
+        Http::json(200, ['ok' => true, 'session' => $session]);
+    }
+
+    if ($route === '/sessions/progress' && $method === 'POST') {
+        $user = Auth::requireUser($pdo, true);
+        $body = Http::readJsonBody();
+        $code = (string)($body['code'] ?? '');
+        $drawn = is_array($body['drawnKeys'] ?? null) ? $body['drawnKeys'] : [];
+        $res = SessionRepo::updateProgress($pdo, (int)$user['id'], $code, $drawn);
+        Http::json(200, array_merge(['ok' => true], $res));
+    }
+
+    if (preg_match('#^/sessions/([A-Za-z0-9]{3,10})/ledger$#', $route, $m) && $method === 'GET') {
+        $user = Auth::requireUser($pdo, false);
+        $ledger = SessionRepo::getLedger($pdo, (int)$user['id'], $m[1]);
+        Http::json(200, array_merge(['ok' => true], $ledger));
+    }
+
+    if ($route === '/sessions/end' && $method === 'POST') {
+        $user = Auth::requireUser($pdo, true);
+        $body = Http::readJsonBody();
+        SessionRepo::endForHost($pdo, (int)$user['id'], (string)($body['code'] ?? ''));
+        Http::json(200, ['ok' => true]);
+    }
+
+    // ==================== PUBLIC PLAYER ENDPOINTS (NO AUTH REQUIRED) ====================
+    if ($route === '/play/info' && $method === 'GET') {
+        $code = (string)($_GET['code'] ?? '');
+        Http::json(200, ['ok' => true, 'info' => SessionRepo::publicGameInfo($pdo, $code)]);
+    }
+
+    if ($route === '/play/issue-card' && $method === 'POST') {
+        $body = Http::readJsonBody();
+        $code = (string)($body['code'] ?? ($_GET['code'] ?? ''));
+        $existing = [];
+        if (isset($body['existingSeeds']) && is_array($body['existingSeeds'])) {
+            $existing = $body['existingSeeds'];
+        } elseif (isset($body['existingSeed']) && (int)$body['existingSeed'] > 0) {
+            $existing = [(int)$body['existingSeed']];
+        }
+        $res = SessionRepo::publicIssueCard($pdo, $code, $existing);
+        Http::json(200, $res);
     }
 
     // ==================== OWNER ADMIN ENDPOINTS (role === 'owner') ====================

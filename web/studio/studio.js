@@ -13,6 +13,7 @@
   const Renderer = window.BingoRenderer;
   const PDF = window.BingoPDF;
   const Sync = window.BingoSync;
+  const QR = window.BingoQR;
   const $ = (id) => document.getElementById(id);
 
   const state = {
@@ -40,6 +41,11 @@
     previewSeed: 482917,
     lastGeneratedSeeds: [],
     pendingRowUploadIdx: null,
+    hostSessions: [],
+    activeSession: null,
+    sessionIssuedSeeds: {},
+    sessionSeedCounts: { paper: 0, mobile: 0, total: 0 },
+    pricingRepublishTimer: null,
     saveTimer: null,
     displaySaveTimer: null
   };
@@ -84,6 +90,67 @@
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;');
+  }
+
+  function getPlayerBaseUrl() {
+    try {
+      return new URL('../', window.location.href);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function buildJoinUrlFull(code) {
+    const base = getPlayerBaseUrl();
+    if (base && (base.protocol === 'http:' || base.protocol === 'https:')) {
+      const u = new URL(base.href);
+      if (code) u.searchParams.set('code', code);
+      return u.toString();
+    }
+    return code ? ('../?code=' + encodeURIComponent(code)) : '../';
+  }
+
+  function buildJoinUrlShort() {
+    const base = getPlayerBaseUrl();
+    if (base && (base.protocol === 'http:' || base.protocol === 'https:')) {
+      return base.host + base.pathname.replace(/\/+$/, '');
+    }
+    return '';
+  }
+
+  function localStudioStateKey() {
+    return state.user ? ('bingo-studio-v2-state:' + state.user.id) : null;
+  }
+
+  function readLocalStudioState() {
+    const k = localStudioStateKey();
+    if (!k) return {};
+    try {
+      const raw = localStorage.getItem(k);
+      const parsed = raw ? JSON.parse(raw) : null;
+      return (parsed && typeof parsed === 'object') ? parsed : {};
+    } catch (e) {
+      return {};
+    }
+  }
+
+  function saveLocalStudioState() {
+    const k = localStudioStateKey();
+    if (!k) return;
+    try {
+      const cur = readLocalStudioState();
+      cur.activeLibId = state.activeLibId;
+      cur.activeTab = state.activeTab;
+      if (!cur.drawsByLib || typeof cur.drawsByLib !== 'object') cur.drawsByLib = {};
+      if (state.activeLibId) {
+        cur.drawsByLib[String(state.activeLibId)] = state.drawnKeys.slice();
+      }
+      localStorage.setItem(k, JSON.stringify(cur));
+    } catch (e) {}
+  }
+
+  function formatUsdCents(cents) {
+    return '$' + (Math.max(0, Math.round(Number(cents) || 0)) / 100).toFixed(2);
   }
 
   function getActiveLib() {
@@ -161,6 +228,10 @@
     const current = drawnItems.length > 0 ? drawnItems[drawnItems.length - 1] : null;
     const currentKey = current ? Core.getItemKey(current) : null;
 
+    const activeCode = (state.activeSession && lib && state.activeSession.libraryId === lib.id)
+      ? state.activeSession.code
+      : null;
+
     return {
       // Title ALWAYS equals active library name!
       displayConfig: Object.assign({}, state.displayConfig, {
@@ -170,7 +241,9 @@
       columnLabels: getResolvedColLabels(lib),
       columnFullNames: getResolvedColFullNames(lib),
       columnColors: getResolvedColColors(lib),
-      gameCode: null,
+      gameCode: activeCode,
+      joinUrlFull: activeCode ? buildJoinUrlFull(activeCode) : null,
+      joinUrlShort: activeCode ? buildJoinUrlShort() : null,
       freeSpace: lib ? Boolean(lib.hasFreeSpace) : true,
       currentItem: current ? {
         key: currentKey,
@@ -273,6 +346,7 @@
   // ==================== TOPBAR & TABS ====================
   function switchTab(tab) {
     state.activeTab = tab;
+    saveLocalStudioState();
     document.querySelectorAll('.nav-tab').forEach((b) => {
       const on = b.dataset.tab === tab;
       b.classList.toggle('active', on);
@@ -282,7 +356,11 @@
       p.classList.toggle('active', p.id === 'panel-' + tab);
     });
     if (tab === 'designer') renderDesignerPreview();
-    if (tab === 'caller') renderCallerTab();
+    if (tab === 'caller') {
+      renderCallerTab();
+      refreshHostSessions(false);
+      if (state.activeSession) refreshActiveSessionLedger();
+    }
     if (tab === 'settings') loadApiTokens();
   }
 
@@ -334,8 +412,10 @@
     if (!lib) {
       $('libraryStatusBanner').className = 'status-banner info';
       $('libraryStatusText').textContent = 'Create a library or import a starter pack from the Shared Catalog to get started.';
+      renderSessionBanners();
       return;
     }
+    renderSessionBanners();
 
     const items = lib.items || [];
     const part = Core.partitionLibraryIntoColumns(items);
@@ -850,7 +930,407 @@
     if (state.activeVerifiedSeed !== null) {
       runCardVerification(state.activeVerifiedSeed, true, { triggerOverlay: false });
     }
+    renderPhoneCardsPanel();
+    renderSessionBanners();
   }
+
+  // ==================== LIVE MYSQL SESSIONS & PHONE CARDS ====================
+  function readPricingInputs() {
+    const rawPrice = parseFloat($('gameCardPrice').value);
+    const priceCents = Number.isFinite(rawPrice) ? Math.max(0, Math.min(50000, Math.round(rawPrice * 100))) : 0;
+    const rawMax = parseInt($('gameMaxCardsPerPlayer').value, 10);
+    const maxCards = Number.isFinite(rawMax) ? Math.max(1, Math.min(20, rawMax)) : 1;
+    return { cardPriceCents: priceCents, maxCardsPerPlayer: maxCards };
+  }
+
+  function updatePricingSummaryHint() {
+    const p = readPricingInputs();
+    const el = $('gamePricingSummaryHint');
+    if (!el) return;
+    if (p.cardPriceCents === 0) {
+      el.textContent = p.maxCardsPerPlayer === 1
+        ? 'Free — each phone automatically receives 1 card.'
+        : ('Free — each phone automatically receives ' + p.maxCardsPerPlayer + ' cards.');
+    } else {
+      el.textContent = 'Paid (' + formatUsdCents(p.cardPriceCents) + ' / card) — players choose 1–' + p.maxCardsPerPlayer + ' card' + (p.maxCardsPerPlayer === 1 ? '' : 's') + ' (Stripe Connect checkout arrives in Milestone 7).';
+    }
+  }
+
+  function getSessionForLibrary(libId) {
+    if (!libId) return null;
+    return state.hostSessions.find((s) => Number(s.libraryId) === Number(libId)) || null;
+  }
+
+  function renderPhoneCardsPanel() {
+    updatePricingSummaryHint();
+    const lib = getActiveLib();
+    const s = (state.activeSession && lib && Number(state.activeSession.libraryId) === Number(lib.id))
+      ? state.activeSession
+      : null;
+
+    const lockBadge = $('activeGameLockBadge');
+    const activeBox = $('gameCodeActiveBox');
+    const btnPub = $('btnPublishGameCode');
+    const btnNew = $('btnNewGameCode');
+    const btnEnd = $('btnEndGameCode');
+
+    if (!s) {
+      lockBadge.style.display = 'none';
+      activeBox.style.display = 'none';
+      btnPub.textContent = '📱 Publish Game Code';
+      btnNew.style.display = 'none';
+      btnEnd.style.display = 'none';
+      return;
+    }
+
+    const isStarted = Boolean(s.started || state.drawnKeys.length > 0);
+    lockBadge.style.display = 'inline-flex';
+    lockBadge.textContent = isStarted ? '🔒 Locked (Started)' : '🟢 Open for Joins';
+    lockBadge.style.background = isStarted ? 'rgba(245, 158, 11, 0.16)' : 'rgba(16, 185, 129, 0.14)';
+    lockBadge.style.borderColor = isStarted ? 'rgba(245, 158, 11, 0.5)' : 'rgba(16, 185, 129, 0.4)';
+    lockBadge.style.color = isStarted ? '#fde68a' : '#a7f3d0';
+
+    btnPub.textContent = '📷 Show / Refresh Code';
+    btnNew.style.display = 'inline-flex';
+    btnEnd.style.display = 'inline-flex';
+    activeBox.style.display = 'block';
+
+    const joinUrl = buildJoinUrlFull(s.code);
+    $('activeGameCodeText').textContent = s.code;
+    $('activeGameCodeUrl').textContent = joinUrl;
+    $('linkOpenPlayerPreview').href = joinUrl;
+
+    const mobileCnt = state.sessionSeedCounts ? state.sessionSeedCounts.mobile : (s.seedCounts ? s.seedCounts.mobile : 0);
+    const paperCnt = Math.max(
+      state.sessionSeedCounts ? state.sessionSeedCounts.paper : 0,
+      (lib && lib.paperSeeds) ? lib.paperSeeds.length : 0
+    );
+    $('gameCodeLedgerInfo').textContent =
+      mobileCnt + ' phone card' + (mobileCnt === 1 ? '' : 's') +
+      ' · ' + paperCnt + ' paper card' + (paperCnt === 1 ? '' : 's') +
+      ' · ' + (isStarted ? 'New joins locked until New Code / Reset' : 'Accepting new phone players');
+  }
+
+  function renderSessionBanners() {
+    const lib = getActiveLib();
+    const libSess = lib ? getSessionForLibrary(lib.id) : null;
+
+    // Tab 1: Active Live Session Banner for currently selected library
+    const libBanner = $('libraryResumeBanner');
+    if (libSess) {
+      const mCnt = libSess.seedCounts ? libSess.seedCounts.mobile : 0;
+      libBanner.style.display = 'flex';
+      libBanner.dataset.code = libSess.code;
+      libBanner.dataset.libraryId = String(libSess.libraryId);
+      $('libraryResumeTitle').textContent = 'Live Session Active — Code ' + libSess.code;
+      $('libraryResumeMeta').textContent =
+        libSess.drawnCount + ' drawn · ' + mCnt + ' phone card' + (mCnt === 1 ? '' : 's') +
+        ' · ' + (libSess.started ? 'In Progress (Joins Locked)' : 'Open for Joins');
+    } else {
+      libBanner.style.display = 'none';
+    }
+
+    // Tab 3: Caller Resume Banner (shown if there is an unattached session for this library OR a session on another library)
+    const callerBanner = $('callerResumeBanner');
+    const attachedCode = state.activeSession ? state.activeSession.code : null;
+    let bannerSess = null;
+    let isOtherLib = false;
+    if (libSess && libSess.code !== attachedCode) {
+      bannerSess = libSess;
+    } else if (!libSess && state.hostSessions.length > 0) {
+      bannerSess = state.hostSessions[0];
+      isOtherLib = true;
+    }
+
+    if (bannerSess) {
+      const mCnt = bannerSess.seedCounts ? bannerSess.seedCounts.mobile : 0;
+      callerBanner.style.display = 'flex';
+      callerBanner.dataset.code = bannerSess.code;
+      callerBanner.dataset.libraryId = String(bannerSess.libraryId);
+      $('callerResumeTitle').textContent = isOtherLib
+        ? ('Active Session on "' + bannerSess.libraryName + '" — Code ' + bannerSess.code)
+        : ('Resume Live Session — Code ' + bannerSess.code);
+      $('callerResumeMeta').textContent =
+        bannerSess.drawnCount + ' drawn · ' + mCnt + ' phone card' + (mCnt === 1 ? '' : 's') +
+        ' · ' + (bannerSess.started ? 'In Progress' : 'Open for Joins');
+      $('btnCallerResumeSession').textContent = isOtherLib ? '▶ Switch & Resume' : '▶ Resume Session';
+    } else {
+      callerBanner.style.display = 'none';
+    }
+  }
+
+  async function attachSession(sessionObj, opts) {
+    const o = Object.assign({ switchToCaller: false }, opts || {});
+    if (!sessionObj) return;
+    if (Number(state.activeLibId) !== Number(sessionObj.libraryId)) {
+      const exists = state.libraries.some((l) => Number(l.id) === Number(sessionObj.libraryId));
+      if (exists) {
+        state.activeLibId = Number(sessionObj.libraryId);
+      }
+    }
+    state.activeSession = sessionObj;
+    state.drawnKeys = Array.isArray(sessionObj.drawnKeys) ? sessionObj.drawnKeys.slice() : [];
+    state.sessionSeedCounts = sessionObj.seedCounts || { paper: 0, mobile: 0, total: 0 };
+    $('gameCardPrice').value = (Math.max(0, Number(sessionObj.cardPriceCents) || 0) / 100).toFixed(2);
+    $('gameMaxCardsPerPlayer').value = String(Math.max(1, Math.min(20, Number(sessionObj.maxCardsPerPlayer) || 1)));
+    saveLocalStudioState();
+    renderLibraryTab();
+    syncDesignerControls();
+    renderCallerTab();
+    broadcastDisplayState();
+    await refreshActiveSessionLedger();
+    if (o.switchToCaller) switchTab('caller');
+  }
+
+  async function refreshHostSessions(autoAttachActiveLib) {
+    if (!state.user) return;
+    try {
+      const res = await Api.request('/sessions');
+      state.hostSessions = Array.isArray(res.sessions) ? res.sessions : [];
+      const lib = getActiveLib();
+      const match = lib ? getSessionForLibrary(lib.id) : null;
+
+      if (autoAttachActiveLib && match) {
+        await attachSession(match, { switchToCaller: false });
+        return;
+      }
+      if (state.activeSession) {
+        const updated = state.hostSessions.find((s) => s.code === state.activeSession.code);
+        if (updated) {
+          state.activeSession = updated;
+          state.sessionSeedCounts = updated.seedCounts || state.sessionSeedCounts;
+        } else {
+          state.activeSession = null;
+          state.sessionIssuedSeeds = {};
+          state.sessionSeedCounts = { paper: 0, mobile: 0, total: 0 };
+        }
+      }
+      renderPhoneCardsPanel();
+      renderSessionBanners();
+    } catch (e) {}
+  }
+
+  async function refreshActiveSessionLedger() {
+    if (!state.activeSession || !state.user) return;
+    const code = state.activeSession.code;
+    try {
+      const res = await Api.request('/sessions/' + encodeURIComponent(code) + '/ledger');
+      if (!state.activeSession || state.activeSession.code !== code) return;
+      state.sessionIssuedSeeds = res.issuedSeeds || {};
+      state.sessionSeedCounts = res.seedCounts || { paper: 0, mobile: 0, total: 0 };
+      state.activeSession.started = Boolean(res.started);
+      state.activeSession.drawnCount = Number(res.drawnCount) || state.drawnKeys.length;
+      state.activeSession.seedCounts = state.sessionSeedCounts;
+      renderPhoneCardsPanel();
+      renderSessionBanners();
+    } catch (err) {
+      if (err && err.status === 404) {
+        state.activeSession = null;
+        state.sessionIssuedSeeds = {};
+        state.sessionSeedCounts = { paper: 0, mobile: 0, total: 0 };
+        state.hostSessions = state.hostSessions.filter((s) => s.code !== code);
+        renderPhoneCardsPanel();
+        renderSessionBanners();
+        broadcastDisplayState();
+      }
+    }
+  }
+
+  async function syncSessionProgress() {
+    saveLocalStudioState();
+    if (!state.activeSession) return;
+    const code = state.activeSession.code;
+    const keys = state.drawnKeys.slice();
+    state.activeSession.drawnKeys = keys;
+    state.activeSession.drawnCount = keys.length;
+    state.activeSession.started = keys.length > 0;
+    renderPhoneCardsPanel();
+    renderSessionBanners();
+    try {
+      await Api.request('/sessions/progress', {
+        method: 'POST',
+        body: { code: code, drawnKeys: keys }
+      });
+    } catch (e) {}
+  }
+
+  function buildQrPopupHtml(code, joinUrl, libName, svgStr) {
+    return '<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />' +
+      '<title>Join Bingo — ' + esc(code) + '</title>' +
+      '<style>' +
+      '*{box-sizing:border-box}body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px;' +
+      'background:#0b1020;color:#f8fafc;font-family:"Segoe UI",system-ui,sans-serif;text-align:center;}' +
+      '.card{background:#121a2f;border:1px solid #253357;border-radius:20px;padding:24px 26px;max-width:440px;width:100%;box-shadow:0 20px 60px rgba(0,0,0,.6);}' +
+      '.lib{font-size:15px;color:#93c5fd;font-weight:800;text-transform:uppercase;letter-spacing:.06em;margin-bottom:6px;}' +
+      'h1{margin:0 0 14px;font-size:24px;font-weight:900;}' +
+      '.qr{background:#fff;padding:16px;border-radius:16px;width:min(300px,82vw);aspect-ratio:1/1;margin:0 auto 14px;}' +
+      '.qr svg{width:100%;height:100%;display:block;}' +
+      '.code{font-family:ui-monospace,Consolas,monospace;font-size:44px;font-weight:900;letter-spacing:.2em;color:#fbbf24;margin:4px 0;}' +
+      '.url{font-family:ui-monospace,Consolas,monospace;font-size:13px;color:#94a3b8;word-break:break-all;}' +
+      '</style></head><body><div class="card">' +
+      '<div class="lib">' + esc(libName || 'Bingo Studio') + '</div>' +
+      '<h1>Scan to Get Your Bingo Card</h1>' +
+      '<div class="qr">' + svgStr + '</div>' +
+      '<div class="code">' + esc(code) + '</div>' +
+      '<div class="url">' + esc(joinUrl) + '</div>' +
+      '</div></body></html>';
+  }
+
+  function showQrFallbackModal(code, joinUrl, libName) {
+    if (!QR) return;
+    $('qrFallbackLibName').textContent = libName || 'Bingo Studio';
+    $('qrFallbackSvgBox').innerHTML = QR.toSvgString(joinUrl, { quietZone: 4 });
+    $('qrFallbackCode').textContent = code;
+    $('qrFallbackUrl').textContent = joinUrl;
+    $('qrFallbackModal').style.display = 'flex';
+  }
+
+  function renderQrIntoPopupOrModal(popupWin, code, libName) {
+    const joinUrl = buildJoinUrlFull(code);
+    const svgStr = QR ? QR.toSvgString(joinUrl, { quietZone: 4 }) : '';
+    if (popupWin && !popupWin.closed) {
+      try {
+        popupWin.document.open();
+        popupWin.document.write(buildQrPopupHtml(code, joinUrl, libName, svgStr));
+        popupWin.document.close();
+        popupWin.focus();
+        return;
+      } catch (e) {}
+    }
+    showQrFallbackModal(code, joinUrl, libName);
+  }
+
+  function openQrPopupShell() {
+    try {
+      const w = window.open('', 'BingoStudioJoinQR', 'width=500,height=640');
+      if (w && !w.closed) {
+        w.document.open();
+        w.document.write('<!DOCTYPE html><html><body style="margin:0;min-height:100vh;display:grid;place-items:center;background:#0b1020;color:#f8fafc;font-family:system-ui,sans-serif;"><h2>Generating Game Code &amp; QR…</h2></body></html>');
+        w.document.close();
+        return w;
+      }
+    } catch (e) {}
+    return null;
+  }
+
+  async function publishGameCode(opts) {
+    const o = Object.assign({ forceNewCode: false, openQrPopup: true }, opts || {});
+    const lib = getActiveLib();
+    if (!lib) return toast('Select or create a library first.', 'err');
+    const items = lib.items || [];
+    const needed = lib.hasFreeSpace ? 24 : 25;
+    if (items.length < needed) {
+      return toast('Library needs at least ' + needed + ' items before publishing a Game Code.', 'err');
+    }
+    const val = Core.validateColumnCounts(items, Boolean(lib.hasFreeSpace));
+    if (!val.valid) {
+      return toast('Each column needs at least 5 items (4 in middle with FREE space) before publishing.', 'err');
+    }
+
+    const prevSession = (state.activeSession && Number(state.activeSession.libraryId) === Number(lib.id))
+      ? state.activeSession
+      : null;
+
+    if (o.forceNewCode && prevSession) {
+      const ok = window.confirm(
+        'Generate a brand-new Game Code?\n\n' +
+        'This will END session ' + prevSession.code + ', invalidate all phone cards issued under ' + prevSession.code + ', and start a fresh round with 0 draws.'
+      );
+      if (!ok) return;
+    }
+
+    // Open QR popup synchronously inside the click gesture so browsers allow it
+    const popupWin = o.openQrPopup ? openQrPopupShell() : null;
+    const pricing = readPricingInputs();
+
+    $('btnPublishGameCode').disabled = true;
+    $('btnNewGameCode').disabled = true;
+    try {
+      const res = await Api.request('/sessions/publish', {
+        method: 'POST',
+        body: {
+          libraryId: lib.id,
+          code: (!o.forceNewCode && prevSession) ? prevSession.code : null,
+          oldCode: (o.forceNewCode && prevSession) ? prevSession.code : null,
+          forceNewCode: Boolean(o.forceNewCode),
+          cardPriceCents: pricing.cardPriceCents,
+          maxCardsPerPlayer: pricing.maxCardsPerPlayer,
+          drawnKeys: o.forceNewCode ? [] : state.drawnKeys,
+          started: !o.forceNewCode && state.drawnKeys.length > 0
+        }
+      });
+
+      const sess = res.session;
+      if (o.forceNewCode) {
+        state.drawnKeys = [];
+        state.overlayState = null;
+        clearVerification();
+      }
+      state.activeSession = sess;
+      state.sessionSeedCounts = sess.seedCounts || { paper: 0, mobile: 0, total: 0 };
+      // Replace or prepend in hostSessions list
+      state.hostSessions = state.hostSessions.filter((x) => {
+        if (prevSession && o.forceNewCode && x.code === prevSession.code) return false;
+        return x.code !== sess.code;
+      });
+      state.hostSessions.unshift(sess);
+      saveLocalStudioState();
+      renderCallerTab();
+      broadcastDisplayState();
+      refreshActiveSessionLedger();
+
+      if (o.openQrPopup) {
+        renderQrIntoPopupOrModal(popupWin, sess.code, lib.name);
+      }
+      toast((o.forceNewCode ? 'New Game Code ready: ' : 'Published Game Code: ') + sess.code, 'ok');
+    } catch (err) {
+      if (popupWin && !popupWin.closed) {
+        try { popupWin.close(); } catch (e) {}
+      }
+      toast('Could not publish Game Code: ' + err.message, 'err');
+    } finally {
+      $('btnPublishGameCode').disabled = false;
+      $('btnNewGameCode').disabled = false;
+    }
+  }
+
+  async function endSessionByCode(code, skipConfirm) {
+    if (!code) return;
+    if (!skipConfirm && !window.confirm('End live Game Code "' + code + '"? Phone cards issued for this code will no longer verify.')) {
+      return;
+    }
+    try {
+      await Api.request('/sessions/end', { method: 'POST', body: { code: code } });
+      state.hostSessions = state.hostSessions.filter((s) => s.code !== code);
+      if (state.activeSession && state.activeSession.code === code) {
+        state.activeSession = null;
+        state.sessionIssuedSeeds = {};
+        state.sessionSeedCounts = { paper: 0, mobile: 0, total: 0 };
+      }
+      renderPhoneCardsPanel();
+      renderSessionBanners();
+      broadcastDisplayState();
+      toast('Ended Game Code ' + code + '.', 'ok');
+    } catch (err) {
+      toast('Could not end session: ' + err.message, 'err');
+    }
+  }
+
+  function schedulePricingRepublish() {
+    updatePricingSummaryHint();
+    if (!state.activeSession) return;
+    clearTimeout(state.pricingRepublishTimer);
+    state.pricingRepublishTimer = setTimeout(() => {
+      publishGameCode({ forceNewCode: false, openQrPopup: false });
+    }, 500);
+  }
+
+  // Gentle 12s ledger poll while on Live Caller with an active Game Code
+  setInterval(() => {
+    if (state.user && state.activeTab === 'caller' && state.activeSession) {
+      refreshActiveSessionLedger();
+    }
+  }, 12000);
 
   function handleDrawNext() {
     const lib = getActiveLib();
@@ -862,6 +1342,7 @@
     state.drawnKeys.push(Core.getItemKey(next));
     renderCallerTab();
     broadcastDisplayState();
+    syncSessionProgress();
   }
 
   function handleUndoDraw() {
@@ -870,6 +1351,7 @@
     state.drawnKeys.pop();
     renderCallerTab();
     broadcastDisplayState();
+    syncSessionProgress();
   }
 
   function handleResetGame(skipConfirm) {
@@ -881,6 +1363,7 @@
     clearVerification();
     renderCallerTab();
     broadcastDisplayState();
+    syncSessionProgress();
     toast('Started a fresh game.', 'ok');
   }
 
@@ -902,9 +1385,18 @@
     }
     state.activeVerifiedSeed = seed;
 
-    const regSeeds = new Set((lib && lib.paperSeeds) || []);
+    const paperSet = new Set((lib && lib.paperSeeds) || []);
+    const sessionSeedsMap = state.sessionIssuedSeeds || {};
+    const regSeeds = new Set(paperSet);
+    Object.keys(sessionSeedsMap).forEach((k) => {
+      const n = parseInt(k, 10);
+      if (n > 0) regSeeds.add(n);
+    });
     const hasLedger = regSeeds.size > 0;
     const isRegistered = !hasLedger || regSeeds.has(seed);
+    const seedSource = sessionSeedsMap[String(seed)]
+      ? (sessionSeedsMap[String(seed)].source === 'mobile' ? 'Phone Card' : 'Paper Card')
+      : (paperSet.has(seed) ? 'Paper Card' : null);
 
     const check = Core.verifyCardBingo(items, seed, new Set(state.drawnKeys), {
       freeSpace: Boolean(lib.hasFreeSpace),
@@ -916,14 +1408,15 @@
     const verdict = $('verifyVerdict');
     verdict.style.display = 'block';
     verdict.className = 'verify-verdict ' + (validWin ? 'bingo' : 'nobingo');
+    const srcTag = seedSource ? (' (' + seedSource + ')') : '';
     if (!isRegistered) {
       $('verdictTitle').textContent = '⚠️ Unregistered Card #' + seed;
-      $('verdictDetail').textContent = 'This seed is not in this library\'s registered card ledger.';
+      $('verdictDetail').textContent = 'This seed is not in this library\'s registered paper or phone card ledger.';
     } else if (check.hasBingo) {
-      $('verdictTitle').textContent = '🎉 BINGO! Card #' + seed;
+      $('verdictTitle').textContent = '🎉 BINGO! Card #' + seed + srcTag;
       $('verdictDetail').textContent = 'Winning line(s): ' + check.winningLines.map((l) => l.name).join(', ');
     } else {
-      $('verdictTitle').textContent = '❌ No Bingo — Card #' + seed;
+      $('verdictTitle').textContent = '❌ No Bingo — Card #' + seed + srcTag;
       $('verdictDetail').textContent = check.matchedCount + ' of 25 spaces matched so far.';
     }
 
@@ -1096,12 +1589,32 @@
 
     const res = await Api.request('/libraries');
     state.libraries = res.libraries || [];
-    state.activeLibId = state.libraries.length > 0 ? state.libraries[0].id : null;
-    state.drawnKeys = [];
+
+    // Restore last active library, local draws, and active tab across page refreshes
+    const savedLocal = readLocalStudioState();
+    const savedLibExists = savedLocal.activeLibId && state.libraries.some((l) => l.id === Number(savedLocal.activeLibId));
+    state.activeLibId = savedLibExists
+      ? Number(savedLocal.activeLibId)
+      : (state.libraries.length > 0 ? state.libraries[0].id : null);
+
+    const savedDraws = (state.activeLibId && savedLocal.drawsByLib && Array.isArray(savedLocal.drawsByLib[String(state.activeLibId)]))
+      ? savedLocal.drawsByLib[String(state.activeLibId)].slice()
+      : [];
+    state.drawnKeys = savedDraws;
+    state.activeSession = null;
+    state.sessionIssuedSeeds = {};
+    state.sessionSeedCounts = { paper: 0, mobile: 0, total: 0 };
+
     renderLibraryTab();
     syncDesignerControls();
     renderCallerTab();
     broadcastDisplayState();
+
+    // Load active MySQL game sessions and auto-resume if this library has a live session
+    await refreshHostSessions(true);
+    if (savedLocal.activeTab && ['library', 'designer', 'caller', 'settings'].includes(savedLocal.activeTab)) {
+      switchTab(savedLocal.activeTab);
+    }
   }
 
   async function boot() {
@@ -1190,6 +1703,9 @@
     state.libraries = [];
     state.activeLibId = null;
     state.drawnKeys = [];
+    state.hostSessions = [];
+    state.activeSession = null;
+    state.sessionIssuedSeeds = {};
     await boot();
   });
 
@@ -1197,11 +1713,24 @@
     b.addEventListener('click', () => switchTab(b.dataset.tab));
   });
 
-  $('librarySelect').addEventListener('change', (e) => {
+  $('librarySelect').addEventListener('change', async (e) => {
     state.activeLibId = parseInt(e.target.value, 10) || null;
-    state.drawnKeys = [];
     state.overlayState = null;
+    state.activeSession = null;
+    state.sessionIssuedSeeds = {};
+    state.sessionSeedCounts = { paper: 0, mobile: 0, total: 0 };
     clearVerification();
+
+    const savedLocal = readLocalStudioState();
+    const libSess = getSessionForLibrary(state.activeLibId);
+    if (libSess) {
+      await attachSession(libSess, { switchToCaller: false });
+      return;
+    }
+    state.drawnKeys = (state.activeLibId && savedLocal.drawsByLib && Array.isArray(savedLocal.drawsByLib[String(state.activeLibId)]))
+      ? savedLocal.drawsByLib[String(state.activeLibId)].slice()
+      : [];
+    saveLocalStudioState();
     renderLibraryTab();
     syncDesignerControls();
     renderCallerTab();
@@ -1775,6 +2304,70 @@
     const collapsed = $('callerHistoryCard').classList.toggle('history-collapsed');
     $('btnToggleCallerHistory').textContent = collapsed ? 'Show' : 'Hide';
     $('btnToggleCallerHistory').setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+  });
+
+  // Phone Digital Cards & Live Session Controls
+  $('btnSetCardFree').addEventListener('click', () => {
+    $('gameCardPrice').value = '0.00';
+    schedulePricingRepublish();
+  });
+  $('gameCardPrice').addEventListener('change', () => {
+    const p = readPricingInputs();
+    $('gameCardPrice').value = (p.cardPriceCents / 100).toFixed(2);
+    schedulePricingRepublish();
+  });
+  $('gameCardPrice').addEventListener('input', updatePricingSummaryHint);
+  $('gameMaxCardsPerPlayer').addEventListener('change', () => {
+    const p = readPricingInputs();
+    $('gameMaxCardsPerPlayer').value = String(p.maxCardsPerPlayer);
+    schedulePricingRepublish();
+  });
+  $('gameMaxCardsPerPlayer').addEventListener('input', updatePricingSummaryHint);
+
+  $('btnPublishGameCode').addEventListener('click', () => publishGameCode({ forceNewCode: false, openQrPopup: true }));
+  $('btnNewGameCode').addEventListener('click', () => publishGameCode({ forceNewCode: true, openQrPopup: true }));
+  $('btnEndGameCode').addEventListener('click', () => {
+    if (state.activeSession) endSessionByCode(state.activeSession.code, false);
+  });
+
+  $('btnShowQrPopup').addEventListener('click', () => {
+    if (!state.activeSession) return;
+    const lib = getActiveLib();
+    const w = openQrPopupShell();
+    renderQrIntoPopupOrModal(w, state.activeSession.code, lib ? lib.name : 'Bingo Studio');
+  });
+
+  function copyActiveJoinLink() {
+    if (!state.activeSession) return;
+    const url = buildJoinUrlFull(state.activeSession.code);
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(url).then(() => toast('Copied join link!', 'ok')).catch(() => toast(url, 'ok'));
+    } else {
+      window.prompt('Copy Join Link:', url);
+    }
+  }
+  $('btnCopyJoinLink').addEventListener('click', copyActiveJoinLink);
+  $('btnQrModalCopy').addEventListener('click', copyActiveJoinLink);
+  $('btnCloseQrModal').addEventListener('click', () => { $('qrFallbackModal').style.display = 'none'; });
+  $('btnQrModalDone').addEventListener('click', () => { $('qrFallbackModal').style.display = 'none'; });
+
+  $('btnLibResumeSession').addEventListener('click', async () => {
+    const code = $('libraryResumeBanner').dataset.code;
+    const sess = state.hostSessions.find((s) => s.code === code);
+    if (sess) await attachSession(sess, { switchToCaller: true });
+  });
+  $('btnLibEndSession').addEventListener('click', () => {
+    const code = $('libraryResumeBanner').dataset.code;
+    if (code) endSessionByCode(code, false);
+  });
+  $('btnCallerResumeSession').addEventListener('click', async () => {
+    const code = $('callerResumeBanner').dataset.code;
+    const sess = state.hostSessions.find((s) => s.code === code);
+    if (sess) await attachSession(sess, { switchToCaller: false });
+  });
+  $('btnCallerEndBannerSession').addEventListener('click', () => {
+    const code = $('callerResumeBanner').dataset.code;
+    if (code) endSessionByCode(code, false);
   });
 
   // Global Display Settings bindings (saved to MySQL!)

@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Bingo Studio</title>
-  <link rel="stylesheet" href="studio.css?v=1" />
+  <link rel="stylesheet" href="studio.css?v=2" />
 </head>
 <body class="auth-locked">
   <!-- Multi-User Sign In / Create Account Gate -->
@@ -111,6 +111,20 @@
 
           <div id="libraryStatusBanner" class="status-banner info" style="margin-top:12px;">
             <span id="libraryStatusText">Create a library or import a starter pack from the Shared Catalog to begin.</span>
+          </div>
+
+          <div id="libraryResumeBanner" class="active-session-banner" style="display:none; margin-top:10px;">
+            <div class="active-session-info">
+              <span class="live-dot"></span>
+              <div>
+                <div id="libraryResumeTitle" class="active-session-title">Live Session Active</div>
+                <div id="libraryResumeMeta" class="card-desc" style="margin:0;"></div>
+              </div>
+            </div>
+            <div class="toolbar-group">
+              <button id="btnLibResumeSession" class="btn btn-sm btn-primary" type="button">▶ Resume Game</button>
+              <button id="btnLibEndSession" class="btn btn-sm btn-danger" type="button">✕ End Session</button>
+            </div>
           </div>
         </div>
 
@@ -404,6 +418,21 @@
           <button id="btnLaunchDisplay" class="btn btn-primary" type="button">🖥️ Launch Audience Display</button>
         </div>
 
+        <!-- Active MySQL Session Resume / Switch Banner -->
+        <div id="callerResumeBanner" class="active-session-banner" style="display:none; margin-bottom:16px;">
+          <div class="active-session-info">
+            <span class="live-dot"></span>
+            <div>
+              <div id="callerResumeTitle" class="active-session-title">Active Live Session</div>
+              <div id="callerResumeMeta" class="card-desc" style="margin:0;"></div>
+            </div>
+          </div>
+          <div class="toolbar-group">
+            <button id="btnCallerResumeSession" class="btn btn-sm btn-primary" type="button">▶ Resume Session</button>
+            <button id="btnCallerEndBannerSession" class="btn btn-sm btn-danger" type="button">✕ End Session</button>
+          </div>
+        </div>
+
         <div class="caller-layout">
           <div class="caller-stack">
             <!-- 1. Game Controls -->
@@ -469,11 +498,48 @@
               <div class="card-header">
                 <div>
                   <h2 class="card-title">📱 Phone Digital Cards (Game Code)</h2>
-                  <p class="card-desc">Live MySQL game sessions, 3-letter QR join codes, and Resume/End will activate here in Milestone 3.</p>
+                  <p class="card-desc">Publish a 3-letter room code so players can scan a QR code and play on their phones.</p>
+                </div>
+                <span id="activeGameLockBadge" class="user-pill" style="display:none;">Open for Joins</span>
+              </div>
+
+              <div class="form-grid-2" style="margin-bottom:10px;">
+                <div class="field">
+                  <label for="gameCardPrice">Price per Card ($ USD)</label>
+                  <div style="display:flex; gap:6px; align-items:center;">
+                    <input id="gameCardPrice" class="input" type="number" min="0" max="500" step="0.25" value="0.00" />
+                    <button id="btnSetCardFree" class="btn btn-sm" type="button" title="Set cards to Free ($0.00)">Free</button>
+                  </div>
+                </div>
+                <div class="field">
+                  <label for="gameMaxCardsPerPlayer">Cards per Phone (1–20)</label>
+                  <input id="gameMaxCardsPerPlayer" class="input" type="number" min="1" max="20" step="1" value="1" />
                 </div>
               </div>
-              <div class="status-banner info">
-                <span>Milestone 2 active — Libraries, Shared Catalog, PDFs, 2-Screen Display &amp; Paper Seed Verification are live on MySQL. Mobile Game Sessions arrive in Milestone 3.</span>
+              <div id="gamePricingSummaryHint" class="card-desc" style="margin-bottom:12px;">
+                Free — each phone automatically receives 1 card.
+              </div>
+
+              <div class="toolbar-group" style="margin-bottom:12px;">
+                <button id="btnPublishGameCode" class="btn btn-primary" type="button">📱 Publish Game Code</button>
+                <button id="btnNewGameCode" class="btn btn-warn" type="button" style="display:none;" title="End current session, invalidate old phone seeds, reset round & generate a new 3-letter code">🎲 New Code</button>
+                <button id="btnEndGameCode" class="btn btn-danger" type="button" style="display:none;">✕ End Code</button>
+              </div>
+
+              <div id="gameCodeActiveBox" class="game-code-active-box" style="display:none;">
+                <div class="game-code-top-row">
+                  <div>
+                    <div class="card-desc" style="margin:0 0 2px;">ACTIVE GAME CODE</div>
+                    <div id="activeGameCodeText" class="game-code-big">---</div>
+                  </div>
+                  <div class="toolbar-group">
+                    <button id="btnShowQrPopup" class="btn btn-sm btn-primary" type="button">📷 Show QR</button>
+                    <button id="btnCopyJoinLink" class="btn btn-sm" type="button">📋 Copy Link</button>
+                    <a id="linkOpenPlayerPreview" class="btn btn-sm" href="../" target="_blank" rel="noopener" style="text-decoration:none;">📱 Player View</a>
+                  </div>
+                </div>
+                <div id="activeGameCodeUrl" class="game-code-url"></div>
+                <div id="gameCodeLedgerInfo" class="card-desc" style="margin-top:6px;">0 mobile cards · 0 paper cards</div>
               </div>
             </div>
           </div>
@@ -682,6 +748,24 @@
     </div>
   </div>
 
+  <!-- QR Code Fallback Modal (shown if browser blocks popup window) -->
+  <div id="qrFallbackModal" class="modal-backdrop" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="qrFallbackTitle">
+    <div class="modal-card" style="text-align:center;">
+      <div class="card-header" style="align-items:center;">
+        <h2 id="qrFallbackTitle" class="card-title">📱 Scan to Join Bingo</h2>
+        <button id="btnCloseQrModal" class="btn btn-sm btn-ghost" type="button">✕</button>
+      </div>
+      <div id="qrFallbackLibName" class="card-desc" style="margin-bottom:10px; font-weight:700;"></div>
+      <div id="qrFallbackSvgBox" class="qr-fallback-box"></div>
+      <div id="qrFallbackCode" class="game-code-big" style="margin:12px 0 4px;">---</div>
+      <div id="qrFallbackUrl" class="game-code-url" style="margin-bottom:14px;"></div>
+      <div style="display:flex; justify-content:center; gap:8px; flex-wrap:wrap;">
+        <button id="btnQrModalCopy" class="btn btn-sm btn-primary" type="button">📋 Copy Join Link</button>
+        <button id="btnQrModalDone" class="btn btn-sm" type="button">Close</button>
+      </div>
+    </div>
+  </div>
+
   <div id="toastStack" class="toast-stack" aria-live="polite"></div>
 
   <script src="../shared/api-client.js?v=2"></script>
@@ -689,7 +773,8 @@
   <script src="../shared/themes.js?v=2"></script>
   <script src="../shared/card-renderer.js?v=1"></script>
   <script src="../shared/pdf-builder.js?v=1"></script>
-  <script src="../shared/sync.js?v=1"></script>
-  <script src="studio.js?v=8"></script>
+  <script src="../shared/qr.js?v=1"></script>
+  <script src="../shared/sync.js?v=2"></script>
+  <script src="studio.js?v=10"></script>
 </body>
 </html>
