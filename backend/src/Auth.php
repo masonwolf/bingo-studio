@@ -252,6 +252,18 @@ final class Auth
         }
         $noBingoMsg = mb_substr($noBingoMsg, 0, 40);
 
+        $priceCents = isset($in['cardPriceCents']) ? (int)$in['cardPriceCents'] : 0;
+        if ($priceCents <= 0) {
+            $priceCents = 0;
+        } elseif ($priceCents < 200) {
+            $priceCents = 200; // Minimum $2.00 for paid cards
+        } elseif ($priceCents > 50000) {
+            $priceCents = 50000;
+        }
+
+        $maxCards = isset($in['maxCardsPerPlayer']) ? (int)$in['maxCardsPerPlayer'] : 1;
+        $maxCards = max(1, min(20, $maxCards));
+
         return [
             'theme' => $theme,
             'imageFit' => $imageFit,
@@ -264,6 +276,8 @@ final class Auth
             'bingoFlashSpeed' => $speed,
             'noBingoMessage' => $noBingoMsg,
             'noBingoColor' => $hexColor($in['noBingoColor'] ?? null, '#f87171'),
+            'cardPriceCents' => $priceCents,
+            'maxCardsPerPlayer' => $maxCards,
         ];
     }
 

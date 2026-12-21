@@ -10,7 +10,7 @@
   - `libraries` + `library_items` + `library_paper_seeds` — always owned by a single user; importing a catalog pack copies it into a user-owned library where the user selects `has_free_space` and card theme
 - **Zero User-Upload Image Hosting:** Owner curates images for Shared Catalog packs; regular users use Text-Only Column Gradients or paste their own public `https://` image URLs (with automatic gradient fallback). Template image uploads are omitted in favor of curated built-in card themes plus text/color/spacing controls.
 - **Mobile App:** Native Android First (Kotlin + Jetpack Compose + Google Cast SDK); staging URL in `debug`, dedicated brand domain constant in `release` before Play Store packaging.
-- **Monetization (Future):** Free games remain 100% free; paid digital cards route via Stripe Connect Direct Charges with a \$1.00 `application_fee_amount` to the platform.
+- **Monetization (Future):** Free games remain 100% free; paid digital cards require a \$2.00 minimum per card and route via Stripe Connect Direct Charges with a platform `application_fee_amount` equal to the **greater of \$1.00 or 10% per card** (\$0.00 platform fee on the Owner's own games).
 
 ---
 
@@ -31,4 +31,4 @@
 - [ ] **Milestone 6 — Starter Themes, Polish & Play Store Launch Prep**
   - 3–5 curated starter catalog packs & card themes, Terms of Service / Privacy Policy, HostMonster connection stress test, signed `.aab`
 - [ ] **Milestone 7 (Future) — Monetization via Stripe Connect**
-  - Direct Charges on organizer's Stripe account + \$1.00 platform `application_fee_amount`
+  - Direct Charges on organizer's Stripe account (\$2.00 minimum per paid card) + platform `application_fee_amount` equal to the greater of \$1.00 or 10% per card (\$0.00 for Owner's own games)

@@ -503,21 +503,11 @@
                 <span id="activeGameLockBadge" class="user-pill" style="display:none;">Open for Joins</span>
               </div>
 
-              <div class="form-grid-2" style="margin-bottom:10px;">
-                <div class="field">
-                  <label for="gameCardPrice">Price per Card ($ USD)</label>
-                  <div style="display:flex; gap:6px; align-items:center;">
-                    <input id="gameCardPrice" class="input" type="number" min="0" max="500" step="0.25" value="0.00" />
-                    <button id="btnSetCardFree" class="btn btn-sm" type="button" title="Set cards to Free ($0.00)">Free</button>
-                  </div>
+              <div class="toolbar" style="margin-bottom:12px; padding:9px 12px; border-radius:10px; background:var(--bg); border:1px solid var(--border);">
+                <div id="callerPricingSummaryText" class="card-desc" style="margin:0; font-weight:600; color:var(--text);">
+                  Free — 1 card per phone
                 </div>
-                <div class="field">
-                  <label for="gameMaxCardsPerPlayer">Cards per Phone (1–20)</label>
-                  <input id="gameMaxCardsPerPlayer" class="input" type="number" min="1" max="20" step="1" value="1" />
-                </div>
-              </div>
-              <div id="gamePricingSummaryHint" class="card-desc" style="margin-bottom:12px;">
-                Free — each phone automatically receives 1 card.
+                <button id="btnOpenPricingSettings" class="btn btn-sm btn-ghost" type="button">⚙️ Edit in Settings</button>
               </div>
 
               <div class="toolbar-group" style="margin-bottom:12px;">
@@ -657,15 +647,34 @@
             </div>
           </div>
 
-          <div class="card">
+          <div id="settingsPricingCard" class="card">
             <div class="card-header">
               <div>
-                <h2 class="card-title">💳 Payments (Stripe Connect)</h2>
-                <p class="card-desc">Free games are always free. Connecting Stripe later enables paid digital cards (\$1.00 platform fee, you keep the rest after Stripe processing).</p>
+                <h2 class="card-title">💳 Digital Card Pricing &amp; Payments</h2>
+                <p id="settingsPricingPolicyDesc" class="card-desc">Free games are always free. Paid cards require a $2.00 minimum. Platform fee is the greater of $1.00 or 10% per card; you keep the rest after Stripe processing fees.</p>
               </div>
-              <span class="user-pill">Not Connected</span>
+              <span class="user-pill">Stripe: Not Connected</span>
             </div>
-            <button class="btn btn-primary" type="button" disabled>Connect Stripe Account (Coming Soon)</button>
+
+            <div class="form-grid-2" style="margin-bottom:10px;">
+              <div class="field">
+                <label for="gameCardPrice">Price per Card ($ USD · $0.00 Free or $2.00 min)</label>
+                <div style="display:flex; gap:6px; align-items:center;">
+                  <input id="gameCardPrice" class="input" type="number" min="0" max="500" step="0.25" value="0.00" />
+                  <button id="btnSetCardFree" class="btn btn-sm" type="button" title="Set cards to Free ($0.00)">Free</button>
+                </div>
+              </div>
+              <div class="field">
+                <label for="gameMaxCardsPerPlayer">Cards per Phone (1–20)</label>
+                <input id="gameMaxCardsPerPlayer" class="input" type="number" min="1" max="20" step="1" value="1" />
+              </div>
+            </div>
+
+            <div id="gamePricingSummaryHint" class="status-banner info" style="margin-bottom:12px;">
+              Free — each phone automatically receives 1 card.
+            </div>
+
+            <button class="btn btn-primary" type="button" disabled>Connect Stripe Account (Coming in Milestone 7)</button>
           </div>
 
           <div class="card">
@@ -775,6 +784,6 @@
   <script src="../shared/pdf-builder.js?v=1"></script>
   <script src="../shared/qr.js?v=1"></script>
   <script src="../shared/sync.js?v=2"></script>
-  <script src="studio.js?v=10"></script>
+  <script src="studio.js?v=11"></script>
 </body>
 </html>

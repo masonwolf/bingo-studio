@@ -33,7 +33,9 @@
       bingoColor: '#fbbf24',
       bingoFlashSpeed: 0.65,
       noBingoMessage: 'No Bingo',
-      noBingoColor: '#f87171'
+      noBingoColor: '#f87171',
+      cardPriceCents: 0,
+      maxCardsPerPlayer: 1
     },
     drawnKeys: [],
     overlayState: null,
@@ -935,24 +937,70 @@
   }
 
   // ==================== LIVE MYSQL SESSIONS & PHONE CARDS ====================
-  function readPricingInputs() {
+  const MIN_PAID_PRICE_CENTS = 200; // $2.00 minimum when not free
+
+  function calculatePlatformFeePerCardCents(cardPriceCents) {
+    if (cardPriceCents <= 0 || isOwnerUser()) return 0;
+    return Math.max(100, Math.round(cardPriceCents * 0.10));
+  }
+
+  function readPricingInputs(enforceMin) {
     const rawPrice = parseFloat($('gameCardPrice').value);
-    const priceCents = Number.isFinite(rawPrice) ? Math.max(0, Math.min(50000, Math.round(rawPrice * 100))) : 0;
+    let priceCents = Number.isFinite(rawPrice) ? Math.max(0, Math.min(50000, Math.round(rawPrice * 100))) : 0;
+    let belowMin = false;
+    if (priceCents > 0 && priceCents < MIN_PAID_PRICE_CENTS) {
+      belowMin = true;
+      if (enforceMin) priceCents = MIN_PAID_PRICE_CENTS;
+    }
     const rawMax = parseInt($('gameMaxCardsPerPlayer').value, 10);
     const maxCards = Number.isFinite(rawMax) ? Math.max(1, Math.min(20, rawMax)) : 1;
-    return { cardPriceCents: priceCents, maxCardsPerPlayer: maxCards };
+    return { cardPriceCents: priceCents, maxCardsPerPlayer: maxCards, belowMin: belowMin };
   }
 
   function updatePricingSummaryHint() {
-    const p = readPricingInputs();
+    const p = readPricingInputs(false);
     const el = $('gamePricingSummaryHint');
-    if (!el) return;
-    if (p.cardPriceCents === 0) {
-      el.textContent = p.maxCardsPerPlayer === 1
-        ? 'Free — each phone automatically receives 1 card.'
-        : ('Free — each phone automatically receives ' + p.maxCardsPerPlayer + ' cards.');
-    } else {
-      el.textContent = 'Paid (' + formatUsdCents(p.cardPriceCents) + ' / card) — players choose 1–' + p.maxCardsPerPlayer + ' card' + (p.maxCardsPerPlayer === 1 ? '' : 's') + ' (Stripe Connect checkout arrives in Milestone 7).';
+    const policyEl = $('settingsPricingPolicyDesc');
+    const callerSummaryEl = $('callerPricingSummaryText');
+
+    if (policyEl) {
+      policyEl.textContent = isOwnerUser()
+        ? 'Owner account: $0.00 platform fee on your own games. Free games are always free; paid cards have a $2.00 minimum. Other hosts pay the greater of $1.00 or 10% per card.'
+        : 'Free games are always free. Paid cards require a $2.00 minimum. Platform fee is the greater of $1.00 or 10% per card; you keep the rest after Stripe processing fees.';
+    }
+
+    if (el) {
+      if (p.belowMin) {
+        el.className = 'status-banner warn';
+        el.textContent = 'Minimum paid card price is $2.00 — this will be adjusted to $2.00 (or click Free for $0.00).';
+      } else if (p.cardPriceCents === 0) {
+        el.className = 'status-banner ok';
+        el.textContent = p.maxCardsPerPlayer === 1
+          ? 'Free ($0.00) — each phone automatically receives 1 card. No fees.'
+          : ('Free ($0.00) — each phone automatically receives ' + p.maxCardsPerPlayer + ' cards. No fees.');
+      } else {
+        el.className = 'status-banner info';
+        const fee = calculatePlatformFeePerCardCents(p.cardPriceCents);
+        const hostShare = Math.max(0, p.cardPriceCents - fee);
+        const feeText = isOwnerUser()
+          ? 'Owner account: $0.00 platform fee'
+          : ('Platform fee: ' + formatUsdCents(fee) + '/card (' + (fee > 100 ? '10%' : '$1.00 min') + ') · Host receives ' + formatUsdCents(hostShare) + '/card before Stripe processing');
+        el.textContent = 'Paid (' + formatUsdCents(p.cardPriceCents) + ' / card · up to ' + p.maxCardsPerPlayer + ' card' + (p.maxCardsPerPlayer === 1 ? '' : 's') + '/phone) — ' + feeText + '.';
+      }
+    }
+
+    if (callerSummaryEl) {
+      const effectivePrice = (state.activeSession && typeof state.activeSession.cardPriceCents === 'number')
+        ? state.activeSession.cardPriceCents
+        : (p.belowMin ? MIN_PAID_PRICE_CENTS : p.cardPriceCents);
+      const effectiveMax = (state.activeSession && state.activeSession.maxCardsPerPlayer)
+        ? state.activeSession.maxCardsPerPlayer
+        : p.maxCardsPerPlayer;
+      if (effectivePrice === 0) {
+        callerSummaryEl.textContent = 'Free ($0.00) · ' + effectiveMax + ' card' + (effectiveMax === 1 ? '' : 's') + ' per phone';
+      } else {
+        callerSummaryEl.textContent = formatUsdCents(effectivePrice) + ' / card · Up to ' + effectiveMax + ' card' + (effectiveMax === 1 ? '' : 's') + ' per phone';
+      }
     }
   }
 
@@ -1071,8 +1119,6 @@
     state.activeSession = sessionObj;
     state.drawnKeys = Array.isArray(sessionObj.drawnKeys) ? sessionObj.drawnKeys.slice() : [];
     state.sessionSeedCounts = sessionObj.seedCounts || { paper: 0, mobile: 0, total: 0 };
-    $('gameCardPrice').value = (Math.max(0, Number(sessionObj.cardPriceCents) || 0) / 100).toFixed(2);
-    $('gameMaxCardsPerPlayer').value = String(Math.max(1, Math.min(20, Number(sessionObj.maxCardsPerPlayer) || 1)));
     saveLocalStudioState();
     renderLibraryTab();
     syncDesignerControls();
@@ -1241,7 +1287,7 @@
 
     // Open QR popup synchronously inside the click gesture so browsers allow it
     const popupWin = o.openQrPopup ? openQrPopupShell() : null;
-    const pricing = readPricingInputs();
+    const pricing = readPricingInputs(true);
 
     $('btnPublishGameCode').disabled = true;
     $('btnNewGameCode').disabled = true;
@@ -1539,6 +1585,11 @@
     $('dispBingoColor').value = d.bingoColor || '#fbbf24';
     $('dispNoBingoMsg').value = d.noBingoMessage || 'No Bingo';
     $('dispNoBingoColor').value = d.noBingoColor || '#f87171';
+    const pCents = Number(d.cardPriceCents) || 0;
+    const clampedPrice = (pCents > 0 && pCents < MIN_PAID_PRICE_CENTS) ? MIN_PAID_PRICE_CENTS : pCents;
+    $('gameCardPrice').value = (clampedPrice / 100).toFixed(2);
+    $('gameMaxCardsPerPlayer').value = String(Math.max(1, Math.min(20, Number(d.maxCardsPerPlayer) || 1)));
+    updatePricingSummaryHint();
   }
 
   async function loadApiTokens() {
@@ -2307,21 +2358,35 @@
   });
 
   // Phone Digital Cards & Live Session Controls
+  $('btnOpenPricingSettings').addEventListener('click', () => {
+    switchTab('settings');
+    const card = $('settingsPricingCard');
+    if (card && card.scrollIntoView) {
+      setTimeout(() => card.scrollIntoView({ behavior: 'smooth', block: 'start' }), 40);
+    }
+  });
+
+  function applyPricingSettingChange(showMinToast) {
+    const p = readPricingInputs(true);
+    $('gameCardPrice').value = (p.cardPriceCents / 100).toFixed(2);
+    $('gameMaxCardsPerPlayer').value = String(p.maxCardsPerPlayer);
+    state.displayConfig.cardPriceCents = p.cardPriceCents;
+    state.displayConfig.maxCardsPerPlayer = p.maxCardsPerPlayer;
+    if (showMinToast && p.belowMin) {
+      toast('Paid cards require a minimum price of $2.00 (click Free for $0.00).', 'err');
+    }
+    updatePricingSummaryHint();
+    scheduleDisplaySettingsSave();
+    schedulePricingRepublish();
+  }
+
   $('btnSetCardFree').addEventListener('click', () => {
     $('gameCardPrice').value = '0.00';
-    schedulePricingRepublish();
+    applyPricingSettingChange(false);
   });
-  $('gameCardPrice').addEventListener('change', () => {
-    const p = readPricingInputs();
-    $('gameCardPrice').value = (p.cardPriceCents / 100).toFixed(2);
-    schedulePricingRepublish();
-  });
+  $('gameCardPrice').addEventListener('change', () => applyPricingSettingChange(true));
   $('gameCardPrice').addEventListener('input', updatePricingSummaryHint);
-  $('gameMaxCardsPerPlayer').addEventListener('change', () => {
-    const p = readPricingInputs();
-    $('gameMaxCardsPerPlayer').value = String(p.maxCardsPerPlayer);
-    schedulePricingRepublish();
-  });
+  $('gameMaxCardsPerPlayer').addEventListener('change', () => applyPricingSettingChange(false));
   $('gameMaxCardsPerPlayer').addEventListener('input', updatePricingSummaryHint);
 
   $('btnPublishGameCode').addEventListener('click', () => publishGameCode({ forceNewCode: false, openQrPopup: true }));
