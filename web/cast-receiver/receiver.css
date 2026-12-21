@@ -94,13 +94,15 @@ html, body {
 
 .standby-title {
   margin: 0;
+  font-size: 4.5vw;
   font-size: clamp(36px, 4.5vw, 64px);
-  font-weight: 950;
+  font-weight: 900;
   letter-spacing: 0.02em;
 }
 
 .standby-sub {
   margin: 0;
+  font-size: 1.9vw;
   font-size: clamp(18px, 1.8vw, 28px);
   color: #cbd5e1;
   line-height: 1.4;
@@ -113,6 +115,7 @@ html, body {
   background: rgba(59, 130, 246, 0.18);
   border: 1.5px solid rgba(96, 165, 250, 0.55);
   color: #93c5fd;
+  font-size: 1.4vw;
   font-size: clamp(14px, 1.3vw, 20px);
   font-weight: 800;
   letter-spacing: 0.06em;
@@ -125,7 +128,9 @@ html, body {
   grid-template-rows: auto 1fr auto;
   height: 100vh;
   /* TV overscan-safe margins (~2.5%) so nothing gets clipped on older TVs/projectors */
+  padding: 2.5vh 2.8vw;
   padding: clamp(18px, 2.5vh, 32px) clamp(22px, 2.8vw, 44px);
+  gap: 1.4vh;
   gap: clamp(10px, 1.4vh, 18px);
 }
 
@@ -138,6 +143,7 @@ html, body {
 
 .tv-title {
   margin: 0;
+  font-size: 2.5vw;
   font-size: clamp(22px, 2.4vw, 38px);
   font-weight: 900;
   letter-spacing: 0.02em;
@@ -183,8 +189,9 @@ html, body {
 
 .tv-code-val {
   font-family: ui-monospace, Consolas, monospace;
+  font-size: 2.2vw;
   font-size: clamp(20px, 2.1vw, 34px);
-  font-weight: 950;
+  font-weight: 900;
   letter-spacing: 0.14em;
   color: #ffffff;
   background: rgba(15, 23, 42, 0.78);
@@ -199,6 +206,7 @@ body.theme-light .tv-code-label { color: #1d4ed8; }
 body.theme-light .tv-code-val { background: #1e3a8a; color: #ffffff; }
 
 .tv-counter {
+  font-size: 1.35vw;
   font-size: clamp(15px, 1.3vw, 22px);
   font-weight: 800;
   color: var(--d-muted);
@@ -213,6 +221,7 @@ body.theme-light .tv-code-val { background: #1e3a8a; color: #ffffff; }
 .tv-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 18px;
   gap: clamp(14px, 1.5vw, 24px);
   min-height: 0;
 }
@@ -296,6 +305,7 @@ body.theme-light .tv-code-val { background: #1e3a8a; color: #ffffff; }
   background: var(--col3-bg);
   color: var(--lit-text);
   border: 2px solid rgba(255, 255, 255, 0.78);
+  font-size: 2vw;
   font-size: clamp(18px, 2vw, 32px);
   font-weight: 900;
   text-transform: uppercase;
@@ -319,6 +329,7 @@ body.theme-light .tv-code-val { background: #1e3a8a; color: #ffffff; }
   border: 2px solid rgba(255, 255, 255, 0.48);
   color: #ffffff;
   font-family: ui-monospace, Consolas, monospace;
+  font-size: 1.9vw;
   font-size: clamp(18px, 1.9vw, 28px);
   font-weight: 900;
 }
@@ -330,6 +341,7 @@ body.theme-light .tv-code-val { background: #1e3a8a; color: #ffffff; }
 
 .stage-label {
   margin: 0;
+  font-size: 3.6vw;
   font-size: clamp(30px, 3.6vw, 60px);
   font-weight: 900;
   line-height: 1.08;
@@ -347,9 +359,11 @@ body.theme-light .tv-code-val { background: #1e3a8a; color: #ffffff; }
   display: flex;
   align-items: center;
   justify-content: center;
+  padding: 24px;
   padding: clamp(18px, 2.5vw, 40px);
 }
 .stage-box.text-only-draw .stage-label {
+  font-size: 4.8vw;
   font-size: clamp(38px, 4.8vw, 78px);
   line-height: 1.08;
 }
@@ -683,6 +697,11 @@ body.theme-light .tv-code-val { background: #1e3a8a; color: #ffffff; }
   text-align: center;
 }
 
+.result-overlay[hidden] {
+  display: none !important;
+  visibility: hidden !important;
+}
+
 .result-overlay-inner {
   display: flex;
   flex-direction: column;
@@ -692,12 +711,14 @@ body.theme-light .tv-code-val { background: #1e3a8a; color: #ffffff; }
 }
 
 .result-overlay-title {
-  font-size: clamp(80px, 15vw, 220px);
-  font-weight: 950;
+  /* Explicit vw fallback BEFORE clamp() so older Chromecast WebViews render huge TV text */
+  font-size: 19vw;
+  font-size: clamp(120px, 20vw, 320px);
+  font-weight: 900;
   line-height: 0.96;
   letter-spacing: 0.05em;
   color: var(--overlay-color, #fbbf24);
-  text-shadow: 0 0 40px var(--overlay-color, #fbbf24), 0 8px 34px rgba(0, 0, 0, 0.92);
+  text-shadow: 0 0 44px var(--overlay-color, #fbbf24), 0 10px 38px rgba(0, 0, 0, 0.95);
   word-break: break-word;
 }
 
@@ -706,7 +727,8 @@ body.theme-light .tv-code-val { background: #1e3a8a; color: #ffffff; }
 }
 
 .result-overlay.is-no-bingo .result-overlay-title {
-  font-size: clamp(64px, 11vw, 168px);
+  font-size: 13vw;
+  font-size: clamp(84px, 14vw, 220px);
   animation: bingoFlash var(--flash-speed, 0.65s) ease-in-out infinite alternate;
 }
 
@@ -721,11 +743,12 @@ body.theme-light .tv-code-val { background: #1e3a8a; color: #ffffff; }
 }
 
 .result-overlay-detail {
-  font-size: clamp(20px, 2.4vw, 36px);
+  font-size: 2.8vw;
+  font-size: clamp(24px, 3vw, 44px);
   font-weight: 800;
   color: #f8fafc;
-  background: rgba(15, 23, 42, 0.9);
-  border: 2px solid rgba(255, 255, 255, 0.25);
-  padding: 12px 28px;
+  background: rgba(15, 23, 42, 0.92);
+  border: 2px solid rgba(255, 255, 255, 0.28);
+  padding: 14px 32px;
   border-radius: 999px;
 }

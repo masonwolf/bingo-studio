@@ -291,14 +291,20 @@
     const cfg = state.displaySettings || {};
     const ov = state.overlayState;
     if (!ov || cfg.enableBingoFlash === false) {
-      dom.resultOverlay.style.display = 'none';
       dom.resultOverlay.classList.remove('is-bingo', 'is-no-bingo');
+      dom.resultOverlay.style.display = 'none';
+      dom.resultOverlay.style.visibility = 'hidden';
+      dom.resultOverlay.hidden = true;
+      dom.resultOverlayTitle.textContent = '';
+      dom.resultOverlayDetail.textContent = '';
       return;
     }
 
     const isBingo = ov.status === 'bingo' || ov.type === 'bingo';
     const speedSec = Math.max(0.15, Math.min(3, parseFloat(cfg.bingoFlashSpeed) || 0.65));
 
+    dom.resultOverlay.hidden = false;
+    dom.resultOverlay.style.visibility = 'visible';
     dom.resultOverlay.classList.remove('is-bingo', 'is-no-bingo');
     dom.resultOverlay.style.display = 'flex';
     void dom.resultOverlay.offsetWidth;
@@ -504,9 +510,9 @@
       return;
     }
 
-    if (msg.type === 'VERIFY_OVERLAY') {
-      const st = p.status || p.type || '';
-      if (!st || st === 'clear') {
+    if (msg.type === 'VERIFY_OVERLAY' || msg.type === 'CLEAR_OVERLAY') {
+      const st = String(p.status || p.type || '').toLowerCase();
+      if (msg.type === 'CLEAR_OVERLAY' || !st || st === 'clear' || st === 'none' || st === 'dismiss') {
         state.overlayState = null;
       } else {
         state.inStandby = false;
