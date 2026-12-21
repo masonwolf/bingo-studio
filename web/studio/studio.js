@@ -23,6 +23,10 @@
     libraries: [],
     activeLibId: null,
     catalogPacks: [],
+    activeCatalogPackId: null,
+    activeCatalogPack: null,
+    catalogSaveTimer: null,
+    pendingCatRowUploadIdx: null,
     activeTab: 'library',
     displayConfig: {
       theme: 'dark',
@@ -45,7 +49,6 @@
     activeVerifiedSeed: null,
     previewSeed: 482917,
     lastGeneratedSeeds: [],
-    pendingRowUploadIdx: null,
     hostSessions: [],
     activeSession: null,
     sessionIssuedSeeds: {},
@@ -437,6 +440,9 @@
 
   // ==================== TOPBAR & TABS ====================
   function switchTab(tab) {
+    if (tab === 'catalog' && !isOwnerUser()) {
+      tab = 'library';
+    }
     state.activeTab = tab;
     saveLocalStudioState();
     document.querySelectorAll('.nav-tab').forEach((b) => {
@@ -454,6 +460,15 @@
       if (state.activeSession) refreshActiveSessionLedger();
     }
     if (tab === 'settings') loadApiTokens();
+    if (tab === 'catalog' && isOwnerUser()) {
+      if (!state.activeCatalogPack && state.catalogPacks.length > 0) {
+        loadActiveCatalogPack(state.activeCatalogPackId || state.catalogPacks[0].id);
+      } else if (state.catalogPacks.length === 0) {
+        loadCatalogPacksList(true);
+      } else {
+        renderCatalogBuilderTab();
+      }
+    }
   }
 
   function updateTopbar() {
@@ -496,10 +511,6 @@
     $('btnDupLib').disabled = !hasLib;
     $('btnRenameLib').disabled = !hasLib;
     $('btnDeleteLib').disabled = !hasLib;
-    $('btnPublishCatalog').style.display = (hasLib && isOwnerUser()) ? 'inline-flex' : 'none';
-    $('btnOwnerUploadSingleImg').style.display = (hasLib && isOwnerUser()) ? 'inline-flex' : 'none';
-    $('btnOwnerBatchUpload').style.display = (hasLib && isOwnerUser()) ? 'inline-flex' : 'none';
-    $('btnOwnerMatchUploaded').style.display = (hasLib && isOwnerUser()) ? 'inline-flex' : 'none';
 
     if (!lib) {
       $('libraryStatusBanner').className = 'status-banner info';
@@ -672,7 +683,7 @@
       const inUrl = document.createElement('input');
       inUrl.className = 'input';
       inUrl.type = 'text';
-      inUrl.placeholder = isOwnerUser() ? 'https://… or upload' : 'https://… (optional)';
+      inUrl.placeholder = 'https://… (optional)';
       inUrl.value = it.imageRef || '';
       inUrl.addEventListener('change', () => {
         const valUrl = inUrl.value.trim();
@@ -686,18 +697,6 @@
         renderLibraryTab();
       });
       imgWrap.appendChild(inUrl);
-      if (isOwnerUser()) {
-        const btnRowUp = document.createElement('button');
-        btnRowUp.type = 'button';
-        btnRowUp.className = 'btn btn-sm btn-warn';
-        btnRowUp.textContent = '📤';
-        btnRowUp.title = 'Upload curated image for this item';
-        btnRowUp.addEventListener('click', () => {
-          state.pendingRowUploadIdx = origIdx;
-          $('ownerRowImgInput').click();
-        });
-        imgWrap.appendChild(btnRowUp);
-      }
       tdImg.appendChild(imgWrap);
 
       const tdAct = document.createElement('td');
@@ -1615,7 +1614,7 @@
       state.catalogPacks = res.packs || [];
       if (state.catalogPacks.length === 0) {
         grid.innerHTML = '<div class="card-desc">No shared catalog packs published yet.' +
-          (state.user && state.user.role === 'owner' ? ' Visit Owner Admin → Shared Catalog to seed 3 starter packs!' : '') + '</div>';
+          (isOwnerUser() ? ' Open the 📚 Catalogs tab to create packs or seed 3 starter packs!' : '') + '</div>';
         return;
       }
       grid.innerHTML = '';
@@ -1625,9 +1624,12 @@
         const cols = (p.defaultColumns && p.defaultColumns.labels) || Core.DEFAULT_COLUMN_CODES;
         const colors = (p.defaultColumns && p.defaultColumns.colors) || Core.DEFAULT_COLUMN_COLORS;
         const pills = colors.map((c, i) => '<span class="col-badge" style="background:' + c + '; color:' + Core.getContrastTextColor(c) + ';">' + esc(cols[i] || Core.DEFAULT_COLUMN_CODES[i]) + '</span>').join(' ');
+        const draftBadge = !p.isPublished ? ' <span class="catalog-badge-draft">Draft</span>' : '';
         card.innerHTML =
           '<div>' +
-            '<strong style="font-size:15px;">' + esc(p.name) + '</strong>' +
+            '<div style="display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap;">' +
+              '<strong style="font-size:15px;">' + esc(p.name) + '</strong>' + draftBadge +
+            '</div>' +
             '<div class="card-desc" style="margin-top:4px;">' + esc(p.description || '') + '</div>' +
             '<div style="display:flex; gap:4px; flex-wrap:wrap; margin-top:8px;">' + pills + '</div>' +
           '</div>' +
@@ -1665,6 +1667,383 @@
     } catch (e) {
       $('importPackPreview').textContent = packSummary.itemCount + ' items ready to import.';
     }
+  }
+
+  // ==================== TAB 5: OWNER-ONLY CATALOG BUILDER ====================
+  function getCatalogColLabels(pack) {
+    return Core.resolveColumnShortCodes(pack && pack.defaultColumns ? pack.defaultColumns.labels : null);
+  }
+
+  function getCatalogColColors(pack) {
+    return Core.resolveColumnColors(pack && pack.defaultColumns ? pack.defaultColumns.colors : null);
+  }
+
+  function updateCatalogSummaryInList(pack) {
+    if (!pack) return;
+    const summary = {
+      id: pack.id,
+      slug: pack.slug,
+      name: pack.name,
+      description: pack.description || '',
+      defaultColumns: pack.defaultColumns,
+      isPublished: Boolean(pack.isPublished),
+      itemCount: (pack.items || []).length,
+      importCount: Number(pack.importCount) || 0,
+      updatedAt: pack.updatedAt || ''
+    };
+    const idx = state.catalogPacks.findIndex((p) => Number(p.id) === Number(pack.id));
+    if (idx !== -1) state.catalogPacks[idx] = summary;
+    else state.catalogPacks.unshift(summary);
+    $('tabCatalogCount').textContent = String(state.catalogPacks.length);
+  }
+
+  async function loadCatalogPacksList(autoSelect) {
+    if (!isOwnerUser()) return;
+    try {
+      const res = await Api.request('/catalog');
+      state.catalogPacks = Array.isArray(res.packs) ? res.packs : [];
+      $('tabCatalogCount').textContent = String(state.catalogPacks.length);
+      if (state.catalogPacks.length === 0) {
+        state.activeCatalogPackId = null;
+        state.activeCatalogPack = null;
+        renderCatalogBuilderTab();
+        return;
+      }
+      const exists = state.activeCatalogPackId && state.catalogPacks.some((p) => Number(p.id) === Number(state.activeCatalogPackId));
+      if (!exists && autoSelect) {
+        await loadActiveCatalogPack(state.catalogPacks[0].id);
+      } else if (exists && (!state.activeCatalogPack || Number(state.activeCatalogPack.id) !== Number(state.activeCatalogPackId))) {
+        await loadActiveCatalogPack(state.activeCatalogPackId);
+      } else {
+        renderCatalogBuilderTab();
+      }
+    } catch (err) {
+      toast('Could not load catalog packs: ' + err.message, 'err');
+    }
+  }
+
+  async function loadActiveCatalogPack(packId) {
+    if (!isOwnerUser() || !packId) {
+      state.activeCatalogPackId = null;
+      state.activeCatalogPack = null;
+      renderCatalogBuilderTab();
+      return;
+    }
+    try {
+      const res = await Api.request('/catalog/' + packId);
+      if (res.pack) {
+        if (!res.pack.defaultColumns) {
+          res.pack.defaultColumns = {
+            labels: ['', '', '', '', ''],
+            fullNames: ['', '', '', '', ''],
+            colors: Core.DEFAULT_COLUMN_COLORS.slice()
+          };
+        }
+        state.activeCatalogPackId = res.pack.id;
+        state.activeCatalogPack = res.pack;
+        updateCatalogSummaryInList(res.pack);
+      }
+      renderCatalogBuilderTab();
+    } catch (err) {
+      toast('Could not open catalog pack: ' + err.message, 'err');
+    }
+  }
+
+  function scheduleCatalogSave() {
+    const pack = state.activeCatalogPack;
+    if (!pack || !isOwnerUser()) return;
+    $('catalogSaveIndicator').textContent = 'Saving…';
+    clearTimeout(state.catalogSaveTimer);
+    state.catalogSaveTimer = setTimeout(async () => {
+      try {
+        const res = await Api.request('/catalog/save', {
+          method: 'POST',
+          body: {
+            id: pack.id,
+            name: (pack.name || '').trim() || 'Untitled Pack',
+            description: pack.description || '',
+            isPublished: Boolean(pack.isPublished),
+            defaultColumns: pack.defaultColumns,
+            items: pack.items || []
+          }
+        });
+        if (res.pack && state.activeCatalogPack && Number(state.activeCatalogPack.id) === Number(pack.id)) {
+          // Preserve in-memory _csvImageHint across saves so subsequent batch uploads can strictly match exact CSV filenames
+          const hintByKey = new Map();
+          (pack.items || []).forEach((it) => {
+            if (it._csvImageHint) hintByKey.set(Core.getItemKey(it), it._csvImageHint);
+          });
+          (res.pack.items || []).forEach((it) => {
+            const h = hintByKey.get(Core.getItemKey(it));
+            if (h) it._csvImageHint = h;
+          });
+          state.activeCatalogPack = res.pack;
+          updateCatalogSummaryInList(res.pack);
+        }
+        $('catalogSaveIndicator').textContent = 'Saved';
+        renderCatalogSelectDropdown();
+        updateCatalogStatusBanner();
+      } catch (err) {
+        $('catalogSaveIndicator').textContent = 'Save failed';
+        toast('Could not save catalog pack: ' + err.message, 'err');
+      }
+    }, 350);
+  }
+
+  function renderCatalogSelectDropdown() {
+    const sel = $('catalogSelect');
+    if (!sel) return;
+    sel.innerHTML = '';
+    state.catalogPacks.forEach((p) => {
+      const opt = document.createElement('option');
+      opt.value = String(p.id);
+      opt.textContent = (p.isPublished ? '🌐 ' : '📝 [Draft] ') + p.name + ' (' + p.itemCount + ')';
+      if (Number(p.id) === Number(state.activeCatalogPackId)) opt.selected = true;
+      sel.appendChild(opt);
+    });
+    $('tabCatalogCount').textContent = String(state.catalogPacks.length);
+  }
+
+  function updateCatalogStatusBanner() {
+    const pack = state.activeCatalogPack;
+    const banner = $('catalogStatusBanner');
+    const txt = $('catalogStatusText');
+    if (!pack) {
+      banner.className = 'status-banner info';
+      txt.textContent = 'Create a curated catalog pack here, then import it into Libraries to choose FREE space, card themes, and print PDFs.';
+      return;
+    }
+    const items = pack.items || [];
+    const val = Core.validateColumnCounts(items, true);
+    const withImgs = items.filter((it) => Boolean(it.imageRef)).length;
+    const imports = Number(pack.importCount) || 0;
+    const importStr = imports + ' user import' + (imports === 1 ? '' : 's');
+
+    banner.className = 'status-banner';
+    if (items.length < 24) {
+      banner.classList.add('info');
+      txt.textContent = 'Draft in progress — add ' + (24 - items.length) + ' more item(s) to reach the 24-item minimum required to publish. (' + withImgs + ' with images · ' + importStr + ')';
+    } else if (!val.valid) {
+      banner.classList.add('warn');
+      txt.textContent = 'Column balance warning — ensure at least 5 items per column (4 in middle column) so imported libraries play cleanly. (' + items.length + ' items · ' + importStr + ')';
+    } else if (pack.isPublished) {
+      banner.classList.add('ok');
+      txt.textContent = 'Published in Shared Catalog! ' + items.length + ' items (' + (withImgs === 0 ? 'text-only gradients' : (withImgs + ' with curated/HTTPS images')) + ') · ' + importStr + '. Users pick FREE space & card theme on import.';
+    } else {
+      banner.classList.add('warn');
+      txt.textContent = 'Draft (Admin Only) — ' + items.length + ' items ready (' + (withImgs === 0 ? 'text-only gradients' : (withImgs + ' with images')) + ') · Check "Published" above to share with all Studio users.';
+    }
+  }
+
+  function renderCatalogBuilderTab() {
+    if (!isOwnerUser()) return;
+    renderCatalogSelectDropdown();
+
+    const pack = state.activeCatalogPack;
+    const hasPack = Boolean(pack);
+    $('noCatalogPacksEmptyState').style.display = hasPack ? 'none' : 'block';
+    $('catalogMetaRow').style.display = hasPack ? 'grid' : 'none';
+    $('catColumnsBarCard').style.display = hasPack ? 'block' : 'none';
+    $('catalogEditorWrap').style.display = hasPack ? 'grid' : 'none';
+    $('btnImportActivePack').disabled = !hasPack;
+    $('btnDeleteCatalogPack').disabled = !hasPack;
+
+    updateCatalogStatusBanner();
+    if (!pack) return;
+
+    if (document.activeElement !== $('catPackName')) $('catPackName').value = pack.name || '';
+    if (document.activeElement !== $('catPackDesc')) $('catPackDesc').value = pack.description || '';
+    $('catPackPublished').checked = Boolean(pack.isPublished);
+    $('catPackSlugNote').textContent = 'Media folder: assets/curated/' + (pack.slug || 'curated') + '/ · Blueprint only (no paper seeds or card theme until imported).';
+
+    const items = pack.items || [];
+    const part = Core.partitionLibraryIntoColumns(items);
+    const colLabels = getCatalogColLabels(pack);
+    const colColors = getCatalogColColors(pack);
+
+    // Populate Add Catalog Item column dropdown labels
+    const addCol = $('catAddCol');
+    for (let i = 1; i <= 5; i++) {
+      addCol.options[i].textContent = 'Col ' + i + ' (' + colLabels[i - 1] + ')';
+    }
+
+    // Render 5-column summary pills (using inline colors so active Library CSS vars stay untouched!)
+    const qBar = $('catQuintileBar');
+    qBar.innerHTML = '';
+    part.columnRanges.forEach((r, idx) => {
+      const minReq = r.col === 3 ? 4 : 5;
+      const pill = document.createElement('div');
+      pill.className = 'quintile-pill' + (r.count < minReq ? ' is-short' : '');
+
+      const rawLbl = (pack.defaultColumns && pack.defaultColumns.labels && pack.defaultColumns.labels[idx]) || '';
+      const rawFull = (pack.defaultColumns && pack.defaultColumns.fullNames && pack.defaultColumns.fullNames[idx]) || '';
+      const badgeBg = colColors[idx];
+      const badgeFg = Core.getContrastTextColor(badgeBg);
+
+      pill.innerHTML =
+        '<div class="quintile-head">' +
+          '<span class="col-badge" style="background:' + esc(badgeBg) + '; color:' + esc(badgeFg) + ';">' + esc(colLabels[idx]) + '</span>' +
+          '<div style="display:flex; align-items:center; gap:6px;">' +
+            '<span style="font-size:11px; color:var(--muted);">' + r.count + ' items</span>' +
+            '<input class="quintile-color" type="color" value="' + esc(badgeBg) + '" title="Column ' + r.col + ' color" />' +
+          '</div>' +
+        '</div>' +
+        '<input class="input col-short-in" type="text" maxlength="20" placeholder="' + Core.DEFAULT_COLUMN_CODES[idx] + '" value="' + esc(rawLbl) + '" title="Short code on cards" />' +
+        '<input class="input col-full-in" type="text" maxlength="32" placeholder="Optional full name" value="' + esc(rawFull) + '" title="Full name shown when drawn" />';
+
+      pill.querySelector('.quintile-color').addEventListener('input', (e) => {
+        pack.defaultColumns.colors[idx] = e.target.value;
+        const b = pill.querySelector('.col-badge');
+        b.style.background = e.target.value;
+        b.style.color = Core.getContrastTextColor(e.target.value);
+        scheduleCatalogSave();
+      });
+      pill.querySelector('.col-short-in').addEventListener('input', (e) => {
+        pack.defaultColumns.labels[idx] = e.target.value;
+        pill.querySelector('.col-badge').textContent = e.target.value.trim() || Core.DEFAULT_COLUMN_CODES[idx];
+        scheduleCatalogSave();
+      });
+      pill.querySelector('.col-full-in').addEventListener('input', (e) => {
+        pack.defaultColumns.fullNames[idx] = e.target.value;
+        scheduleCatalogSave();
+      });
+
+      qBar.appendChild(pill);
+    });
+
+    // Catalog Items Table
+    $('catItemsCountLbl').textContent = String(items.length);
+    const q = ($('catItemSearchInput').value || '').trim().toLowerCase();
+    const filtered = items
+      .map((it, origIdx) => ({ it, origIdx }))
+      .filter((x) => !q || String(x.it.number).includes(q) || x.it.label.toLowerCase().includes(q));
+
+    const tbody = $('catItemsTableBody');
+    if (filtered.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="5" class="empty-cell">' + (items.length === 0 ? 'No catalog items yet. Add items on the left, import a CSV, or batch-upload curated images.' : 'No items match filter.') + '</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = '';
+    const frag = document.createDocumentFragment();
+    filtered.forEach(({ it, origIdx }) => {
+      const tr = document.createElement('tr');
+      const pinned = Core.getPinnedColumn(it);
+      const assignedCol = part.columnByKey.get(Core.getItemKey(it)) || 1;
+
+      const tdNum = document.createElement('td');
+      const inNum = document.createElement('input');
+      inNum.className = 'input';
+      inNum.type = 'number';
+      inNum.value = String(it.number);
+      inNum.addEventListener('change', () => {
+        const nv = parseInt(inNum.value, 10);
+        if (!Number.isFinite(nv)) { inNum.value = String(it.number); return; }
+        it.number = nv;
+        scheduleCatalogSave();
+        renderCatalogBuilderTab();
+      });
+      tdNum.appendChild(inNum);
+
+      const tdLbl = document.createElement('td');
+      const inLbl = document.createElement('input');
+      inLbl.className = 'input';
+      inLbl.type = 'text';
+      inLbl.maxLength = 200;
+      inLbl.value = it.label;
+      inLbl.addEventListener('change', () => {
+        const nv = inLbl.value.trim();
+        if (!nv) { inLbl.value = it.label; return; }
+        it.label = nv;
+        scheduleCatalogSave();
+        renderCatalogBuilderTab();
+      });
+      tdLbl.appendChild(inLbl);
+
+      const tdCol = document.createElement('td');
+      const selCol = document.createElement('select');
+      selCol.className = 'input';
+      const optAuto = document.createElement('option');
+      optAuto.value = '';
+      optAuto.textContent = 'Auto (' + colLabels[assignedCol - 1] + ')';
+      selCol.appendChild(optAuto);
+      for (let c = 1; c <= 5; c++) {
+        const o = document.createElement('option');
+        o.value = String(c);
+        o.textContent = colLabels[c - 1];
+        if (pinned === c) o.selected = true;
+        selCol.appendChild(o);
+      }
+      selCol.addEventListener('change', () => {
+        it.column = selCol.value ? parseInt(selCol.value, 10) : null;
+        scheduleCatalogSave();
+        renderCatalogBuilderTab();
+      });
+      tdCol.appendChild(selCol);
+
+      const tdImg = document.createElement('td');
+      const imgWrap = document.createElement('div');
+      imgWrap.style.display = 'flex';
+      imgWrap.style.alignItems = 'center';
+      imgWrap.style.gap = '6px';
+      if (it.imageRef) {
+        const th = document.createElement('img');
+        th.className = 'mini-thumb';
+        th.src = resolveAssetUrl(it.imageRef);
+        th.onerror = () => { th.style.opacity = '0.25'; th.title = 'Image failed to load — will fall back to column gradient'; };
+        imgWrap.appendChild(th);
+      }
+      const inUrl = document.createElement('input');
+      inUrl.className = 'input';
+      inUrl.type = 'text';
+      inUrl.placeholder = 'Upload or https://…';
+      inUrl.value = it.imageRef || '';
+      inUrl.addEventListener('change', () => {
+        const valUrl = inUrl.value.trim();
+        if (valUrl && !isAllowedImageRef(valUrl)) {
+          toast('Image URL must be a curated upload or start with https://', 'err');
+          inUrl.value = it.imageRef || '';
+          return;
+        }
+        it.imageRef = valUrl;
+        scheduleCatalogSave();
+        renderCatalogBuilderTab();
+      });
+      imgWrap.appendChild(inUrl);
+
+      const btnRowUp = document.createElement('button');
+      btnRowUp.type = 'button';
+      btnRowUp.className = 'btn btn-sm btn-warn';
+      btnRowUp.textContent = '📤';
+      btnRowUp.title = 'Upload curated image for this catalog item';
+      btnRowUp.addEventListener('click', () => {
+        state.pendingCatRowUploadIdx = origIdx;
+        $('catRowImgInput').click();
+      });
+      imgWrap.appendChild(btnRowUp);
+      tdImg.appendChild(imgWrap);
+
+      const tdAct = document.createElement('td');
+      const btnDel = document.createElement('button');
+      btnDel.type = 'button';
+      btnDel.className = 'btn btn-sm btn-danger';
+      btnDel.textContent = '×';
+      btnDel.title = 'Remove catalog item';
+      btnDel.addEventListener('click', () => {
+        pack.items.splice(origIdx, 1);
+        if (pack.isPublished && pack.items.length < 24) {
+          pack.isPublished = false;
+          toast('Switched pack to Draft because it now has fewer than 24 items.', 'err');
+        }
+        scheduleCatalogSave();
+        renderCatalogBuilderTab();
+      });
+      tdAct.appendChild(btnDel);
+
+      tr.append(tdNum, tdLbl, tdCol, tdImg, tdAct);
+      frag.appendChild(tr);
+    });
+    tbody.appendChild(frag);
   }
 
   // ==================== TAB 4: SETTINGS ====================
@@ -1732,7 +2111,8 @@
     $('authGate').style.display = 'none';
     $('studioShell').style.display = 'block';
     $('userPill').textContent = state.user.username;
-    $('linkOwnerAdmin').style.display = state.user.role === 'owner' ? 'inline-flex' : 'none';
+    $('linkOwnerAdmin').style.display = isOwnerUser() ? 'inline-flex' : 'none';
+    $('navTabCatalog').style.display = isOwnerUser() ? 'inline-flex' : 'none';
     if (state.user.displaySettings) {
       state.displayConfig = Object.assign(state.displayConfig, state.user.displaySettings);
     }
@@ -1762,10 +2142,24 @@
     renderCallerTab();
     broadcastDisplayState();
 
+    // Load Owner-only Catalog Builder packs list in background
+    if (isOwnerUser()) {
+      await loadCatalogPacksList(true);
+    } else {
+      state.catalogPacks = [];
+      state.activeCatalogPackId = null;
+      state.activeCatalogPack = null;
+    }
+
     // Load active MySQL game sessions and auto-resume if this library has a live session
     await refreshHostSessions(true);
-    if (savedLocal.activeTab && ['library', 'designer', 'caller', 'settings'].includes(savedLocal.activeTab)) {
+    const allowedTabs = isOwnerUser()
+      ? ['library', 'designer', 'caller', 'settings', 'catalog']
+      : ['library', 'designer', 'caller', 'settings'];
+    if (savedLocal.activeTab && allowedTabs.includes(savedLocal.activeTab)) {
       switchTab(savedLocal.activeTab);
+    } else {
+      switchTab('library');
     }
   }
 
@@ -1855,10 +2249,14 @@
     state.user = null;
     state.libraries = [];
     state.activeLibId = null;
+    state.catalogPacks = [];
+    state.activeCatalogPackId = null;
+    state.activeCatalogPack = null;
     state.drawnKeys = [];
     state.hostSessions = [];
     state.activeSession = null;
     state.sessionIssuedSeeds = {};
+    $('navTabCatalog').style.display = 'none';
     await boot();
   });
 
@@ -1968,23 +2366,6 @@
     }
   });
 
-  $('btnPublishCatalog').addEventListener('click', async () => {
-    const lib = getActiveLib();
-    if (!lib) return;
-    if ((lib.items || []).length < 24) return toast('Catalog packs need at least 24 items.', 'err');
-    const desc = window.prompt('Short description for Shared Catalog users:', 'Curated bingo pack: ' + lib.name);
-    if (desc === null) return;
-    try {
-      const res = await Api.request('/catalog/publish-from-library', {
-        method: 'POST',
-        body: { libraryId: lib.id, description: desc.trim(), isPublished: true }
-      });
-      toast('Published "' + res.pack.name + '" to Shared Catalog!', 'ok');
-    } catch (err) {
-      toast(err.message, 'err');
-    }
-  });
-
   $('btnBrowseCatalog').addEventListener('click', openCatalogModal);
   $('btnEmptyCatalog').addEventListener('click', openCatalogModal);
   $('btnCloseCatalogModal').addEventListener('click', () => { $('catalogModal').style.display = 'none'; });
@@ -2013,7 +2394,9 @@
       renderLibraryTab();
       syncDesignerControls();
       renderCallerTab();
-      toast('Imported "' + res.library.name + '"!', 'ok');
+      switchTab('library');
+      if (isOwnerUser()) loadCatalogPacksList(false);
+      toast('Imported "' + res.library.name + '" to My Libraries!', 'ok');
     } catch (err) {
       toast(err.message, 'err');
     } finally {
@@ -2021,7 +2404,7 @@
     }
   });
 
-  // Live URL / Curated Asset thumbnail preview on Add Item
+  // Live URL thumbnail preview on Tab 1 Add Item
   function updateAddImgPreview() {
     const url = $('addImageUrl').value.trim();
     const wrap = $('addImgPreviewWrap');
@@ -2041,9 +2424,59 @@
   }
   $('addImageUrl').addEventListener('input', updateAddImgPreview);
 
-  async function uploadCuratedFiles(filesList, onProgress) {
-    const lib = getActiveLib();
-    const folder = (lib && lib.slug) ? lib.slug : 'curated';
+  function parseCsvLine(line) {
+    const out = [];
+    let cur = '';
+    let inQuotes = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (inQuotes) {
+        if (ch === '"') {
+          if (line[i + 1] === '"') { cur += '"'; i++; }
+          else { inQuotes = false; }
+        } else {
+          cur += ch;
+        }
+      } else {
+        if (ch === '"') { inQuotes = true; }
+        else if (ch === ',') { out.push(cur.trim()); cur = ''; }
+        else { cur += ch; }
+      }
+    }
+    out.push(cur.trim());
+    return out;
+  }
+
+  /**
+   * Strict filename matcher (Owner curated uploads in Catalog Builder):
+   * Links an uploaded/server image ONLY when its filename strictly matches
+   * the item's CSV image filename (case-insensitive exact leaf match).
+   * No fuzzy number or substring guessing.
+   */
+  function matchCuratedImagesToItems(items, mediaEntries) {
+    const byExact = new Map();
+    (mediaEntries || []).forEach((u) => {
+      const orig = String(u.originalName || '').replace(/^.*[\\/]/, '').toLowerCase();
+      const fname = String(u.filename || '').replace(/^.*[\\/]/, '').toLowerCase();
+      if (orig) byExact.set(orig, u.imageRef);
+      if (fname) byExact.set(fname, u.imageRef);
+    });
+
+    let matched = 0;
+    (items || []).forEach((it) => {
+      const hint = it._csvImageHint ? String(it._csvImageHint).replace(/^.*[\\/]/, '').toLowerCase() : '';
+      if (!hint) return;
+      const hit = byExact.get(hint);
+      if (hit) {
+        it.imageRef = hit;
+        matched++;
+      }
+    });
+    return matched;
+  }
+
+  async function uploadCuratedFilesForFolder(folderName, filesList, onProgress) {
+    const folder = folderName || 'curated';
     const allUploaded = [];
     const arr = Array.from(filesList || []);
     const maxChunkFiles = 6;
@@ -2073,19 +2506,149 @@
     return allUploaded;
   }
 
-  $('btnOwnerUploadSingleImg').addEventListener('click', () => $('ownerSingleImgInput').click());
-  $('ownerSingleImgInput').addEventListener('change', async (e) => {
+  // ==================== CATALOG BUILDER EVENT WIRING (ADMIN ONLY) ====================
+  $('catalogSelect').addEventListener('change', async (e) => {
+    const id = parseInt(e.target.value, 10) || null;
+    if (id) await loadActiveCatalogPack(id);
+  });
+
+  async function createBlankCatalogPack() {
+    if (!isOwnerUser()) return;
+    const name = window.prompt('New Catalog Pack Name:', 'New Curated Theme');
+    if (!name || !name.trim()) return;
+    try {
+      const res = await Api.request('/catalog/save', {
+        method: 'POST',
+        body: {
+          name: name.trim(),
+          description: '',
+          isPublished: false,
+          defaultColumns: { labels: ['', '', '', '', ''], fullNames: ['', '', '', '', ''], colors: Core.DEFAULT_COLUMN_COLORS.slice() },
+          items: []
+        }
+      });
+      if (res.pack) {
+        state.activeCatalogPackId = res.pack.id;
+        state.activeCatalogPack = res.pack;
+        updateCatalogSummaryInList(res.pack);
+        renderCatalogBuilderTab();
+        toast('Created Draft catalog pack "' + res.pack.name + '"', 'ok');
+      }
+    } catch (err) {
+      toast(err.message, 'err');
+    }
+  }
+  $('btnNewCatalogPack').addEventListener('click', createBlankCatalogPack);
+  $('btnEmptyNewPack').addEventListener('click', createBlankCatalogPack);
+
+  async function handleSeedStarterPacks() {
+    if (!isOwnerUser()) return;
+    const btn = $('btnSeedStarterPacks');
+    btn.disabled = true;
+    try {
+      const res = await Api.request('/catalog/seed-starters', { method: 'POST', body: {} });
+      const created = res.created || [];
+      await loadCatalogPacksList(true);
+      toast(created.length > 0 ? ('Seeded ' + created.length + ' starter pack(s)!') : 'All 3 starter packs already exist.', 'ok');
+    } catch (err) {
+      toast(err.message, 'err');
+    } finally {
+      btn.disabled = false;
+    }
+  }
+  $('btnSeedStarterPacks').addEventListener('click', handleSeedStarterPacks);
+  $('btnEmptySeedStarters').addEventListener('click', handleSeedStarterPacks);
+
+  $('btnImportActivePack').addEventListener('click', () => {
+    const pack = state.activeCatalogPack;
+    if (!pack) return;
+    openImportPackModal({
+      id: pack.id,
+      name: pack.name,
+      itemCount: (pack.items || []).length
+    });
+  });
+
+  $('btnDeleteCatalogPack').addEventListener('click', async () => {
+    const pack = state.activeCatalogPack;
+    if (!pack || !isOwnerUser()) return;
+    if (!window.confirm('Delete catalog pack "' + pack.name + '"? Existing user libraries imported from it will NOT be affected.')) return;
+    try {
+      await Api.request('/catalog/delete', { method: 'POST', body: { packId: pack.id } });
+      state.catalogPacks = state.catalogPacks.filter((p) => Number(p.id) !== Number(pack.id));
+      state.activeCatalogPack = null;
+      state.activeCatalogPackId = state.catalogPacks.length > 0 ? state.catalogPacks[0].id : null;
+      if (state.activeCatalogPackId) {
+        await loadActiveCatalogPack(state.activeCatalogPackId);
+      } else {
+        renderCatalogBuilderTab();
+      }
+      toast('Deleted catalog pack "' + pack.name + '"', 'ok');
+    } catch (err) {
+      toast(err.message, 'err');
+    }
+  });
+
+  $('catPackName').addEventListener('input', () => {
+    const pack = state.activeCatalogPack;
+    if (!pack) return;
+    pack.name = $('catPackName').value;
+    scheduleCatalogSave();
+  });
+  $('catPackDesc').addEventListener('input', () => {
+    const pack = state.activeCatalogPack;
+    if (!pack) return;
+    pack.description = $('catPackDesc').value;
+    scheduleCatalogSave();
+  });
+  $('catPackPublished').addEventListener('change', () => {
+    const pack = state.activeCatalogPack;
+    if (!pack) return;
+    const wantPub = $('catPackPublished').checked;
+    if (wantPub && (pack.items || []).length < 24) {
+      $('catPackPublished').checked = false;
+      pack.isPublished = false;
+      toast('Add at least 24 items before publishing this catalog pack.', 'err');
+      return;
+    }
+    pack.isPublished = wantPub;
+    updateCatalogStatusBanner();
+    scheduleCatalogSave();
+  });
+
+  function updateCatAddImgPreview() {
+    const url = $('catAddImageUrl').value.trim();
+    const wrap = $('catAddImgPreviewWrap');
+    if (!url) { wrap.style.display = 'none'; return; }
+    wrap.style.display = 'flex';
+    if (!isAllowedImageRef(url)) {
+      $('catAddImgPreview').style.display = 'none';
+      $('catAddImgPreviewStatus').textContent = 'Upload an image or paste https://…';
+      return;
+    }
+    $('catAddImgPreviewStatus').textContent = 'Loading preview…';
+    const img = $('catAddImgPreview');
+    img.style.display = 'block';
+    img.onload = () => { $('catAddImgPreviewStatus').textContent = '✓ Image loaded'; };
+    img.onerror = () => { $('catAddImgPreviewStatus').textContent = '⚠ Image could not load (will fall back to gradient)'; };
+    img.src = resolveAssetUrl(url);
+  }
+  $('catAddImageUrl').addEventListener('input', updateCatAddImgPreview);
+
+  $('btnCatUploadSingleImg').addEventListener('click', () => $('catSingleImgInput').click());
+  $('catSingleImgInput').addEventListener('change', async (e) => {
     const file = e.target.files && e.target.files[0];
     e.target.value = '';
-    if (!file) return;
-    const btn = $('btnOwnerUploadSingleImg');
+    const pack = state.activeCatalogPack;
+    if (!file || !pack) return;
+    const btn = $('btnCatUploadSingleImg');
     btn.disabled = true;
     btn.textContent = 'Uploading…';
     try {
-      const up = await uploadCuratedFiles([file]);
+      const up = await uploadCuratedFilesForFolder(pack.slug, [file]);
       if (up[0]) {
-        $('addImageUrl').value = up[0].imageRef;
-        updateAddImgPreview();
+        $('catAddImageUrl').value = up[0].imageRef;
+        updateCatAddImgPreview();
         toast('Uploaded ' + up[0].filename, 'ok');
       }
     } catch (err) {
@@ -2096,112 +2659,61 @@
     }
   });
 
-  $('ownerRowImgInput').addEventListener('change', async (e) => {
+  $('catRowImgInput').addEventListener('change', async (e) => {
     const file = e.target.files && e.target.files[0];
     e.target.value = '';
-    const idx = state.pendingRowUploadIdx;
-    state.pendingRowUploadIdx = null;
-    const lib = getActiveLib();
-    if (!file || !lib || idx === null || !lib.items[idx]) return;
+    const idx = state.pendingCatRowUploadIdx;
+    state.pendingCatRowUploadIdx = null;
+    const pack = state.activeCatalogPack;
+    if (!file || !pack || idx === null || !pack.items[idx]) return;
     try {
       toast('Uploading ' + file.name + '…');
-      const up = await uploadCuratedFiles([file]);
+      const up = await uploadCuratedFilesForFolder(pack.slug, [file]);
       if (up[0]) {
-        lib.items[idx].imageRef = up[0].imageRef;
-        scheduleLibrarySave(false);
-        renderLibraryTab();
-        toast('Attached ' + up[0].filename + ' to "' + lib.items[idx].label + '"', 'ok');
+        pack.items[idx].imageRef = up[0].imageRef;
+        scheduleCatalogSave();
+        renderCatalogBuilderTab();
+        toast('Attached ' + up[0].filename + ' to "' + pack.items[idx].label + '"', 'ok');
       }
     } catch (err) {
       toast(err.message, 'err');
     }
   });
 
-  function parseCsvLine(line) {
-    const out = [];
-    let cur = '';
-    let inQuotes = false;
-    for (let i = 0; i < line.length; i++) {
-      const ch = line[i];
-      if (inQuotes) {
-        if (ch === '"') {
-          if (line[i + 1] === '"') { cur += '"'; i++; }
-          else { inQuotes = false; }
-        } else {
-          cur += ch;
-        }
-      } else {
-        if (ch === '"') { inQuotes = true; }
-        else if (ch === ',') { out.push(cur.trim()); cur = ''; }
-        else { cur += ch; }
-      }
-    }
-    out.push(cur.trim());
-    return out;
-  }
-
-  /**
-   * Strict filename matcher (Owner curated uploads):
-   * Links an uploaded/server image ONLY when its filename strictly matches
-   * the item's CSV image filename (case-insensitive exact leaf match).
-   * No fuzzy number or substring guessing.
-   */
-  function matchCuratedImagesToLibrary(lib, mediaEntries) {
-    const byExact = new Map();
-    (mediaEntries || []).forEach((u) => {
-      const orig = String(u.originalName || '').replace(/^.*[\\/]/, '').toLowerCase();
-      const fname = String(u.filename || '').replace(/^.*[\\/]/, '').toLowerCase();
-      if (orig) byExact.set(orig, u.imageRef);
-      if (fname) byExact.set(fname, u.imageRef);
-    });
-
-    let matched = 0;
-    (lib.items || []).forEach((it) => {
-      const hint = it._csvImageHint ? String(it._csvImageHint).replace(/^.*[\\/]/, '').toLowerCase() : '';
-      if (!hint) return;
-      const hit = byExact.get(hint);
-      if (hit) {
-        it.imageRef = hit;
-        matched++;
-      }
-    });
-    return matched;
-  }
-
-  $('btnOwnerBatchUpload').addEventListener('click', () => $('ownerBatchImgInput').click());
-  $('ownerBatchImgInput').addEventListener('change', async (e) => {
+  $('btnCatBatchUpload').addEventListener('click', () => $('catBatchImgInput').click());
+  $('catBatchImgInput').addEventListener('change', async (e) => {
     // Snapshot FileList into an array BEFORE clearing e.target.value (FileList is live!)
     const files = Array.from(e.target.files || []);
     e.target.value = '';
-    const lib = getActiveLib();
-    if (files.length === 0 || !lib) return;
-    const btn = $('btnOwnerBatchUpload');
+    const pack = state.activeCatalogPack;
+    if (files.length === 0 || !pack) return;
+    const btn = $('btnCatBatchUpload');
     btn.disabled = true;
     btn.textContent = 'Uploading 0 / ' + files.length + '…';
     try {
-      const uploaded = await uploadCuratedFiles(files, (done, total) => {
+      const uploaded = await uploadCuratedFilesForFolder(pack.slug, files, (done, total) => {
         btn.textContent = 'Uploading ' + done + ' / ' + total + '…';
       });
 
       let matched = 0;
       let created = 0;
-      if ((lib.items || []).length === 0) {
+      if ((pack.items || []).length === 0) {
         uploaded.forEach((u, i) => {
           const base = u.originalName.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
           const numMatch = base.match(/(\d+)/);
           const num = numMatch ? parseInt(numMatch[1], 10) : (i + 1);
-          lib.items.push({ number: num, label: base || ('Item ' + (i + 1)), column: null, imageRef: u.imageRef });
+          pack.items.push({ number: num, label: base || ('Item ' + (i + 1)), column: null, imageRef: u.imageRef });
           created++;
         });
       } else {
-        matched = matchCuratedImagesToLibrary(lib, uploaded);
+        matched = matchCuratedImagesToItems(pack.items, uploaded);
       }
 
-      scheduleLibrarySave(created > 0);
-      renderLibraryTab();
+      scheduleCatalogSave();
+      renderCatalogBuilderTab();
       toast(created > 0
         ? ('Uploaded ' + uploaded.length + ' image(s) & created ' + created + ' items!')
-        : ('Uploaded ' + uploaded.length + ' image(s) & matched ' + matched + ' of ' + lib.items.length + ' item(s)!'), 'ok');
+        : ('Uploaded ' + uploaded.length + ' image(s) & matched ' + matched + ' of ' + pack.items.length + ' item(s)!'), 'ok');
     } catch (err) {
       toast(err.message, 'err');
     } finally {
@@ -2210,14 +2722,14 @@
     }
   });
 
-  $('btnOwnerMatchUploaded').addEventListener('click', async () => {
-    const lib = getActiveLib();
-    if (!lib || (lib.items || []).length === 0) return toast('Add or import items first, then match uploaded images.', 'err');
-    const btn = $('btnOwnerMatchUploaded');
+  $('btnCatMatchUploaded').addEventListener('click', async () => {
+    const pack = state.activeCatalogPack;
+    if (!pack || (pack.items || []).length === 0) return toast('Add or import items first, then match uploaded images.', 'err');
+    const btn = $('btnCatMatchUploaded');
     btn.disabled = true;
     btn.textContent = 'Matching…';
     try {
-      let res = await Api.request('/curated/list?folder=' + encodeURIComponent(lib.slug || ''));
+      let res = await Api.request('/curated/list?folder=' + encodeURIComponent(pack.slug || ''));
       let imgs = res.images || [];
       if (imgs.length === 0) {
         res = await Api.request('/curated/list');
@@ -2227,16 +2739,118 @@
         toast('No curated images found on the server yet. Use Batch Upload Images first.', 'err');
         return;
       }
-      const matched = matchCuratedImagesToLibrary(lib, imgs);
-      scheduleLibrarySave(false);
-      renderLibraryTab();
-      toast('Matched ' + matched + ' of ' + lib.items.length + ' items from ' + imgs.length + ' server image(s)!', matched > 0 ? 'ok' : 'err');
+      const matched = matchCuratedImagesToItems(pack.items, imgs);
+      scheduleCatalogSave();
+      renderCatalogBuilderTab();
+      toast('Matched ' + matched + ' of ' + pack.items.length + ' items from ' + imgs.length + ' server image(s)!', matched > 0 ? 'ok' : 'err');
     } catch (err) {
       toast(err.message, 'err');
     } finally {
       btn.disabled = false;
       btn.textContent = '🔗 Match Uploaded Images';
     }
+  });
+
+  $('catAddItemForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const pack = state.activeCatalogPack;
+    if (!pack) return;
+    const num = parseInt($('catAddNum').value, 10);
+    const lbl = $('catAddLabel').value.trim();
+    const col = $('catAddCol').value ? parseInt($('catAddCol').value, 10) : null;
+    const url = $('catAddImageUrl').value.trim();
+    if (!Number.isFinite(num) || !lbl) return;
+    if (url && !isAllowedImageRef(url)) return toast('Image URL must be a curated upload or start with https://', 'err');
+
+    pack.items.push({ number: num, label: lbl, column: col, imageRef: url });
+    $('catAddNum').value = String(num + 1);
+    $('catAddLabel').value = '';
+    $('catAddImageUrl').value = '';
+    $('catAddImgPreviewWrap').style.display = 'none';
+    scheduleCatalogSave();
+    renderCatalogBuilderTab();
+  });
+
+  $('btnCatResetAutoCols').addEventListener('click', () => {
+    const pack = state.activeCatalogPack;
+    if (!pack) return;
+    (pack.items || []).forEach((it) => { it.column = null; });
+    scheduleCatalogSave();
+    renderCatalogBuilderTab();
+  });
+
+  $('btnCatClearItems').addEventListener('click', () => {
+    const pack = state.activeCatalogPack;
+    if (!pack || (pack.items || []).length === 0) return;
+    if (!window.confirm('Clear all ' + pack.items.length + ' items from catalog pack "' + pack.name + '"?')) return;
+    pack.items = [];
+    if (pack.isPublished) pack.isPublished = false;
+    scheduleCatalogSave();
+    renderCatalogBuilderTab();
+  });
+
+  $('catItemSearchInput').addEventListener('input', renderCatalogBuilderTab);
+
+  $('btnCatImportCsv').addEventListener('click', () => $('catCsvFileInput').click());
+  $('catCsvFileInput').addEventListener('change', async (e) => {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = '';
+    const pack = state.activeCatalogPack;
+    if (!file || !pack) return;
+    const text = await file.text();
+    const lines = text.split(/\r?\n/).filter((l) => l.trim() !== '');
+    let added = 0;
+    lines.forEach((line, idx) => {
+      const cols = parseCsvLine(line);
+      if (idx === 0 && /label/i.test(cols.join(','))) return;
+      const num = parseInt(cols[0], 10);
+      const lbl = cols[1] || cols[0] || '';
+      const rawImg = cols[2] || '';
+      const imgUrl = isAllowedImageRef(rawImg) ? rawImg : '';
+      const pinned = cols[3] ? parseInt(cols[3], 10) : null;
+      if (lbl) {
+        const entry = {
+          number: Number.isFinite(num) ? num : (pack.items.length + 1),
+          label: lbl,
+          column: (pinned >= 1 && pinned <= 5) ? pinned : null,
+          imageRef: imgUrl
+        };
+        if (!imgUrl && rawImg) {
+          entry._csvImageHint = rawImg;
+        }
+        pack.items.push(entry);
+        added++;
+      }
+    });
+
+    let autoMatched = 0;
+    if (added > 0) {
+      try {
+        const res = await Api.request('/curated/list?folder=' + encodeURIComponent(pack.slug || ''));
+        if (res.images && res.images.length > 0) {
+          autoMatched = matchCuratedImagesToItems(pack.items, res.images);
+        }
+      } catch (e2) {}
+    }
+
+    scheduleCatalogSave();
+    renderCatalogBuilderTab();
+    toast('Imported ' + added + ' catalog item(s) from CSV' + (autoMatched > 0 ? (' · auto-linked ' + autoMatched + ' server image(s)!') : '.'), 'ok');
+  });
+
+  $('btnCatExportCsv').addEventListener('click', () => {
+    const pack = state.activeCatalogPack;
+    if (!pack) return;
+    const rows = ['number,label,image_url,column'];
+    (pack.items || []).forEach((it) => {
+      const q = (s) => '"' + String(s ?? '').replace(/"/g, '""') + '"';
+      rows.push([it.number, q(it.label), q(it.imageRef || ''), it.column || ''].join(','));
+    });
+    const blob = new Blob([rows.join('\n')], { type: 'text/csv' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = (pack.slug || 'catalog-pack') + '.csv';
+    a.click();
   });
 
   $('addItemForm').addEventListener('submit', (e) => {
@@ -2281,7 +2895,7 @@
 
   $('itemSearchInput').addEventListener('input', renderLibraryTab);
 
-  // RFC-4180 CSV Import/Export (auto-links already-uploaded Owner curated images!)
+  // RFC-4180 CSV Import/Export (Tab 1: User Libraries)
   $('btnImportCsv').addEventListener('click', () => $('csvFileInput').click());
   $('csvFileInput').addEventListener('change', async (e) => {
     const file = e.target.files && e.target.files[0];
@@ -2301,33 +2915,19 @@
       const imgUrl = isAllowedImageRef(rawImg) ? rawImg : '';
       const pinned = cols[3] ? parseInt(cols[3], 10) : null;
       if (lbl) {
-        const entry = {
+        lib.items.push({
           number: Number.isFinite(num) ? num : (lib.items.length + 1),
           label: lbl,
           column: (pinned >= 1 && pinned <= 5) ? pinned : null,
           imageRef: imgUrl
-        };
-        if (!imgUrl && rawImg && isOwnerUser()) {
-          entry._csvImageHint = rawImg;
-        }
-        lib.items.push(entry);
+        });
         added++;
       }
     });
 
-    let autoMatched = 0;
-    if (isOwnerUser() && added > 0) {
-      try {
-        const res = await Api.request('/curated/list?folder=' + encodeURIComponent(lib.slug || ''));
-        if (res.images && res.images.length > 0) {
-          autoMatched = matchCuratedImagesToLibrary(lib, res.images);
-        }
-      } catch (e2) {}
-    }
-
     scheduleLibrarySave(true);
     renderLibraryTab();
-    toast('Imported ' + added + ' item(s) from CSV' + (autoMatched > 0 ? (' · auto-linked ' + autoMatched + ' server image(s)!') : '.'), 'ok');
+    toast('Imported ' + added + ' item(s) from CSV.', 'ok');
   });
 
   $('btnExportCsv').addEventListener('click', () => {

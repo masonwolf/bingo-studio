@@ -110,7 +110,7 @@
   function renderCatalogTable() {
     const tbody = $('catalogTableBody');
     if (state.packs.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="6" class="empty-cell">No shared catalog packs yet. Click "Seed 3 Starter Packs" or publish one from Studio.</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="6" class="empty-cell">No shared catalog packs yet. Click "Seed 3 Starter Packs" or build one in Studio → 📚 Catalogs.</td></tr>';
       return;
     }
     tbody.innerHTML = '';

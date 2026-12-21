@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Bingo Studio</title>
-  <link rel="stylesheet" href="studio.css?v=2" />
+  <link rel="stylesheet" href="studio.css?v=3" />
 </head>
 <body class="auth-locked">
   <!-- Multi-User Sign In / Create Account Gate -->
@@ -79,6 +79,9 @@
         <button class="nav-tab" data-tab="settings" role="tab" aria-selected="false">
           ⚙️ Settings
         </button>
+        <button id="navTabCatalog" class="nav-tab nav-tab-owner" data-tab="catalog" role="tab" aria-selected="false" style="display:none;" title="Admin only: build and publish curated Shared Catalog packs">
+          📚 Catalogs <span id="tabCatalogCount" class="tab-badge">0</span>
+        </button>
       </nav>
 
       <div class="topbar-meta">
@@ -99,12 +102,11 @@
             <div class="toolbar-group">
               <label for="librarySelect" class="inline-lbl">Library:</label>
               <select id="librarySelect" class="input" style="min-width:220px; width:auto;"></select>
-              <button id="btnBrowseCatalog" class="btn btn-primary btn-sm" type="button">📚 Shared Catalog</button>
+              <button id="btnBrowseCatalog" class="btn btn-primary btn-sm" type="button">📚 Import from Catalog</button>
               <button id="btnNewLib" class="btn btn-sm" type="button">+ New</button>
               <button id="btnDupLib" class="btn btn-sm" type="button">⧉ Duplicate</button>
               <button id="btnRenameLib" class="btn btn-sm" type="button">Rename</button>
               <button id="btnDeleteLib" class="btn btn-sm btn-danger" type="button">Delete</button>
-              <button id="btnPublishCatalog" class="btn btn-sm btn-warn" type="button" style="display:none;" title="Owner only: publish a snapshot of this library to the Shared Catalog">📢 Publish to Catalog</button>
             </div>
             <div id="libSaveIndicator" class="save-pill">Saved</div>
           </div>
@@ -168,11 +170,7 @@
               </div>
               <div class="field">
                 <label for="addImageUrl">Optional Public HTTPS Image URL</label>
-                <div style="display:flex; gap:6px; align-items:center;">
-                  <input id="addImageUrl" class="input" type="text" maxlength="512" placeholder="https://… (or leave blank for gradient)" />
-                  <input id="ownerSingleImgInput" type="file" accept="image/jpeg,image/png,image/webp,image/gif" style="display:none;" />
-                  <button id="btnOwnerUploadSingleImg" class="btn btn-sm btn-warn" type="button" style="display:none; flex-shrink:0;" title="Owner only: upload curated image to server">📤 Upload</button>
-                </div>
+                <input id="addImageUrl" class="input" type="text" maxlength="512" placeholder="https://… (or leave blank for gradient)" />
                 <div id="addImgPreviewWrap" class="url-preview" style="display:none;">
                   <img id="addImgPreview" alt="Preview" />
                   <span id="addImgPreviewStatus">Checking URL…</span>
@@ -185,11 +183,7 @@
             <p class="card-desc" style="margin-bottom:8px;">Columns: <code>number,label,image_url,column</code> (header optional; image URLs must be <code>https://</code>).</p>
             <div style="display:flex; gap:8px; flex-wrap:wrap;">
               <input id="csvFileInput" type="file" accept=".csv,text/csv" style="display:none;" />
-              <input id="ownerBatchImgInput" type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple style="display:none;" />
-              <input id="ownerRowImgInput" type="file" accept="image/jpeg,image/png,image/webp,image/gif" style="display:none;" />
               <button id="btnImportCsv" class="btn btn-sm" type="button">📄 Import CSV</button>
-              <button id="btnOwnerBatchUpload" class="btn btn-sm btn-warn" type="button" style="display:none;" title="Owner only: upload multiple curated images and auto-match to items">📤 Batch Upload Images</button>
-              <button id="btnOwnerMatchUploaded" class="btn btn-sm btn-warn" type="button" style="display:none;" title="Owner only: auto-match items to curated images already uploaded to this library folder">🔗 Match Uploaded Images</button>
               <button id="btnExportCsv" class="btn btn-sm" type="button">⬇ Export CSV</button>
               <button id="btnClearItems" class="btn btn-sm btn-danger" type="button">Clear All Items</button>
             </div>
@@ -728,6 +722,153 @@
           </div>
         </div>
       </section>
+
+      <!-- ==================== TAB 5: CATALOG BUILDER (ADMIN / OWNER ONLY) ==================== -->
+      <section id="panel-catalog" class="tab-panel" role="tabpanel">
+        <div class="card" style="margin-bottom:16px;">
+          <div class="toolbar">
+            <div class="toolbar-group">
+              <span class="owner-tab-pill">👑 Admin Only</span>
+              <label for="catalogSelect" class="inline-lbl">Catalog Pack:</label>
+              <select id="catalogSelect" class="input" style="min-width:240px; width:auto;"></select>
+              <button id="btnNewCatalogPack" class="btn btn-primary btn-sm" type="button">+ New Pack</button>
+              <button id="btnSeedStarterPacks" class="btn btn-sm" type="button">🌱 Seed 3 Starters</button>
+              <button id="btnImportActivePack" class="btn btn-sm btn-success" type="button" title="Import this catalog pack into your personal Libraries to print or play">📥 Import to My Libraries</button>
+              <button id="btnDeleteCatalogPack" class="btn btn-sm btn-danger" type="button">Delete</button>
+            </div>
+            <div id="catalogSaveIndicator" class="save-pill">Saved</div>
+          </div>
+
+          <div id="catalogMetaRow" class="catalog-meta-grid" style="display:none; margin-top:14px;">
+            <div class="field">
+              <label for="catPackName">Catalog Pack Name</label>
+              <input id="catPackName" class="input" type="text" maxlength="160" placeholder="e.g. Bike Party 2022–2026" />
+            </div>
+            <div class="field">
+              <label for="catPackDesc">Description (shown in Shared Catalog)</label>
+              <input id="catPackDesc" class="input" type="text" maxlength="1000" placeholder="Short summary for Studio users importing this pack" />
+            </div>
+            <div class="field" style="justify-content:flex-end;">
+              <label>Visibility</label>
+              <label class="checkbox-row catalog-publish-toggle">
+                <input id="catPackPublished" type="checkbox" />
+                <span><strong>Published</strong> (visible to all users)</span>
+              </label>
+            </div>
+          </div>
+
+          <div id="catalogStatusBanner" class="status-banner info" style="margin-top:12px;">
+            <span id="catalogStatusText">Create a curated catalog pack here, then import it into Libraries to choose FREE space, card themes, and print PDFs.</span>
+          </div>
+        </div>
+
+        <!-- 5 Default Columns Customization Bar -->
+        <div id="catColumnsBarCard" class="card" style="margin-bottom:16px; display:none;">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">5 Default Columns — Short Codes, Optional Full Names &amp; Colors</h2>
+              <p class="card-desc">Copied as starting columns when any user imports this catalog pack into a Library.</p>
+            </div>
+            <button id="btnCatResetAutoCols" class="btn btn-sm" type="button">Reset All to Auto</button>
+          </div>
+          <div id="catQuintileBar" class="quintile-bar"></div>
+        </div>
+
+        <!-- Catalog Item & Curated Media Editor -->
+        <div id="catalogEditorWrap" class="grid-2-uneven" style="display:none;">
+          <div class="card">
+            <h2 class="card-title" style="margin-bottom:10px;">Add Catalog Item</h2>
+            <form id="catAddItemForm" class="stack-form">
+              <div class="form-grid-2">
+                <div class="field">
+                  <label for="catAddNum">Number</label>
+                  <input id="catAddNum" class="input" type="number" required placeholder="1" />
+                </div>
+                <div class="field">
+                  <label for="catAddCol">Column</label>
+                  <select id="catAddCol" class="input">
+                    <option value="">Auto (Quintile)</option>
+                    <option value="1">Col 1</option>
+                    <option value="2">Col 2</option>
+                    <option value="3">Col 3</option>
+                    <option value="4">Col 4</option>
+                    <option value="5">Col 5</option>
+                  </select>
+                </div>
+              </div>
+              <div class="field">
+                <label for="catAddLabel">Label Text</label>
+                <input id="catAddLabel" class="input" type="text" maxlength="200" required placeholder="e.g. Neon Glow Ride" />
+              </div>
+              <div class="field">
+                <label for="catAddImageUrl">Curated Server Image or Public HTTPS URL</label>
+                <div style="display:flex; gap:6px; align-items:center;">
+                  <input id="catAddImageUrl" class="input" type="text" maxlength="512" placeholder="Upload or paste https://… (blank for gradient)" />
+                  <input id="catSingleImgInput" type="file" accept="image/jpeg,image/png,image/webp,image/gif" style="display:none;" />
+                  <button id="btnCatUploadSingleImg" class="btn btn-sm btn-warn" type="button" style="flex-shrink:0;" title="Upload curated image to server">📤 Upload</button>
+                </div>
+                <div id="catAddImgPreviewWrap" class="url-preview" style="display:none;">
+                  <img id="catAddImgPreview" alt="Preview" />
+                  <span id="catAddImgPreviewStatus">Checking image…</span>
+                </div>
+              </div>
+              <button class="btn btn-primary" type="submit">+ Add Catalog Item</button>
+            </form>
+
+            <div class="section-label">Bulk Import (.csv) &amp; Curated Images</div>
+            <p class="card-desc" style="margin-bottom:8px;">CSV columns: <code>number,label,image_file_or_url,column</code>. Batch uploads strictly match exact CSV filenames.</p>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <input id="catCsvFileInput" type="file" accept=".csv,text/csv" style="display:none;" />
+              <input id="catBatchImgInput" type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple style="display:none;" />
+              <input id="catRowImgInput" type="file" accept="image/jpeg,image/png,image/webp,image/gif" style="display:none;" />
+              <button id="btnCatImportCsv" class="btn btn-sm" type="button">📄 Import CSV</button>
+              <button id="btnCatBatchUpload" class="btn btn-sm btn-warn" type="button" title="Upload curated images and strictly match exact CSV filenames">📤 Batch Upload Images</button>
+              <button id="btnCatMatchUploaded" class="btn btn-sm btn-warn" type="button" title="Strictly match items against curated images already uploaded to this pack folder">🔗 Match Uploaded Images</button>
+              <button id="btnCatExportCsv" class="btn btn-sm" type="button">⬇ Export CSV</button>
+              <button id="btnCatClearItems" class="btn btn-sm btn-danger" type="button">Clear All Items</button>
+            </div>
+          </div>
+
+          <!-- Catalog Items Table -->
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">Catalog Items (<span id="catItemsCountLbl">0</span>)</h2>
+                <p id="catPackSlugNote" class="card-desc">Catalog blueprint — no card template or paper seeds until imported as a Library.</p>
+              </div>
+              <input id="catItemSearchInput" class="input" type="search" placeholder="Filter items…" style="width:200px;" />
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th style="width:74px;">#</th>
+                    <th>Label</th>
+                    <th style="width:110px;">Column</th>
+                    <th>Image (Curated Upload or https://)</th>
+                    <th style="width:54px;"></th>
+                  </tr>
+                </thead>
+                <tbody id="catItemsTableBody">
+                  <tr><td colspan="5" class="empty-cell">No items yet.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- Empty State if 0 Catalog Packs -->
+        <div id="noCatalogPacksEmptyState" class="card empty-hero" style="display:none;">
+          <h2>Build Curated Shared Catalog Packs</h2>
+          <p class="card-desc" style="max-width:540px; margin:8px auto 18px;">
+            Catalog packs are reusable blueprints with curated server images and default columns. Build packs here as Drafts, publish them to the Shared Catalog, and import any pack into your Libraries when ready to design cards or host a game.
+          </p>
+          <div style="display:flex; gap:10px; justify-content:center; flex-wrap:wrap;">
+            <button id="btnEmptyNewPack" class="btn btn-primary btn-lg" type="button">+ Create Blank Catalog Pack</button>
+            <button id="btnEmptySeedStarters" class="btn btn-lg" type="button">🌱 Seed 3 Starter Packs</button>
+          </div>
+        </div>
+      </section>
     </main>
   </div>
 
@@ -803,6 +944,6 @@
   <script src="../shared/qr.js?v=1"></script>
   <script src="../shared/sync.js?v=2"></script>
   <script src="../shared/cast-sender.js?v=2"></script>
-  <script src="studio.js?v=13"></script>
+  <script src="studio.js?v=14"></script>
 </body>
 </html>

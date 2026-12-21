@@ -74,6 +74,10 @@ final class CatalogRepo
             ];
         }
 
+        $impStmt = $pdo->prepare('SELECT COUNT(*) FROM libraries WHERE source_pack_id = :pid');
+        $impStmt->execute([':pid' => $packId]);
+        $importCount = (int)$impStmt->fetchColumn();
+
         $colsRaw = !empty($row['default_columns_json']) && is_string($row['default_columns_json'])
             ? json_decode($row['default_columns_json'], true)
             : null;
@@ -86,6 +90,7 @@ final class CatalogRepo
             'defaultColumns' => LibraryValidation::normalizeColumns(is_array($colsRaw) ? $colsRaw : null),
             'isPublished' => !empty($row['is_published']),
             'itemCount' => count($items),
+            'importCount' => $importCount,
             'items' => $items,
             'updatedAt' => $row['updated_at'],
         ];
@@ -110,8 +115,8 @@ final class CatalogRepo
         $columns = LibraryValidation::normalizeColumns(is_array($body['defaultColumns'] ?? null) ? $body['defaultColumns'] : null);
         $items = LibraryValidation::normalizeItems(is_array($body['items'] ?? null) ? $body['items'] : [], true);
 
-        if (count($items) < 24) {
-            Http::json(400, ['ok' => false, 'error' => 'Catalog packs must contain at least 24 items.']);
+        if ($isPublished && count($items) < 24) {
+            Http::json(400, ['ok' => false, 'error' => 'Published catalog packs must contain at least 24 items. Save as Draft while building.']);
         }
 
         $slug = LibraryValidation::slugify($name, 'pack');
