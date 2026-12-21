@@ -1,0 +1,476 @@
+<?php
+declare(strict_types=1);
+
+namespace BingoStudio;
+
+use PDO;
+
+/**
+ * Unified multi-user authentication & authorization service.
+ * Supports:
+ *  - HttpOnly PHP session cookies + CSRF token (Web Studio & Owner Admin)
+ *  - Hashed revocable Bearer API tokens in user_api_tokens (Native Android App)
+ *  - First-user Owner bootstrap (first account created when users table is empty becomes role='owner')
+ *  - MySQL sliding-window login rate limiting
+ */
+final class Auth
+{
+    public const SESSION_NAME = 'BINGO_STUDIO_SESS';
+    public const RATE_WINDOW_SECONDS = 900; // 15 minutes
+    public const RATE_MAX_ATTEMPTS = 8;
+
+    private static bool $sessionStarted = false;
+    /** @var array<string, mixed>|null */
+    private static ?array $cachedContext = null;
+
+    public static function startSession(): void
+    {
+        if (self::$sessionStarted || session_status() === PHP_SESSION_ACTIVE) {
+            self::$sessionStarted = true;
+            return;
+        }
+        @ini_set('session.use_only_cookies', '1');
+        @ini_set('session.use_strict_mode', '1');
+        session_name(self::SESSION_NAME);
+        session_set_cookie_params([
+            'lifetime' => 0,
+            'path' => Http::cookiePath(),
+            'secure' => Http::isHttps(),
+            'httponly' => true,
+            'samesite' => 'Lax',
+        ]);
+        @session_start();
+        self::$sessionStarted = true;
+    }
+
+    public static function ensureCsrfToken(): string
+    {
+        self::startSession();
+        if (empty($_SESSION['csrf_token']) || !is_string($_SESSION['csrf_token'])) {
+            $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+        }
+        return $_SESSION['csrf_token'];
+    }
+
+    public static function hashToken(string $rawToken): string
+    {
+        $secret = (string)Config::get('app_secret', '');
+        if ($secret === '') {
+            throw new \RuntimeException('app_secret is not configured.');
+        }
+        return hash_hmac('sha256', $rawToken, $secret);
+    }
+
+    public static function hashPassword(string $password): string
+    {
+        if (defined('PASSWORD_ARGON2ID')) {
+            return password_hash($password, PASSWORD_ARGON2ID);
+        }
+        return password_hash($password, PASSWORD_BCRYPT, ['cost' => 12]);
+    }
+
+    public static function needsOwnerSetup(PDO $pdo): bool
+    {
+        $count = (int)$pdo->query('SELECT COUNT(*) FROM users')->fetchColumn();
+        return $count === 0;
+    }
+
+    /**
+     * Resolves current authentication context (Bearer token OR web session).
+     *
+     * @return array{authenticated: bool, authMode: string, user: array<string, mixed>|null, tokenId: int|null}
+     */
+    public static function context(PDO $pdo): array
+    {
+        if (self::$cachedContext !== null) {
+            return self::$cachedContext;
+        }
+
+        // 1. Check Authorization: Bearer <token> (Android / API clients)
+        $authHeader = Http::authorizationHeader();
+        if (preg_match('/^Bearer\s+(.+)$/i', $authHeader, $m)) {
+            $rawToken = trim($m[1]);
+            if ($rawToken !== '') {
+                $hash = self::hashToken($rawToken);
+                $stmt = $pdo->prepare(
+                    'SELECT t.id AS token_id, t.last_used_at, t.expires_at, u.*
+                     FROM user_api_tokens t
+                     INNER JOIN users u ON u.id = t.user_id
+                     WHERE t.token_hash = :hash
+                       AND t.revoked_at IS NULL
+                       AND (t.expires_at IS NULL OR t.expires_at > UTC_TIMESTAMP())
+                     LIMIT 1'
+                );
+                $stmt->execute([':hash' => $hash]);
+                $row = $stmt->fetch();
+                if (is_array($row)) {
+                    if ($row['status'] !== 'active') {
+                        Http::json(403, ['ok' => false, 'error' => 'This account has been suspended. Please contact the administrator.']);
+                    }
+                    // Throttled update of last_used_at (at most once per 60s)
+                    $lastUsed = !empty($row['last_used_at']) ? strtotime((string)$row['last_used_at'] . ' UTC') : 0;
+                    if (time() - $lastUsed >= 60) {
+                        $upd = $pdo->prepare('UPDATE user_api_tokens SET last_used_at = UTC_TIMESTAMP() WHERE id = :id');
+                        $upd->execute([':id' => (int)$row['token_id']]);
+                    }
+                    $tokenId = (int)$row['token_id'];
+                    self::$cachedContext = [
+                        'authenticated' => true,
+                        'authMode' => 'bearer',
+                        'user' => self::publicUser($row),
+                        'tokenId' => $tokenId,
+                    ];
+                    return self::$cachedContext;
+                }
+            }
+            // Explicit Bearer header was invalid
+            Http::json(401, ['ok' => false, 'error' => 'Invalid or revoked API token. Please sign in again.']);
+        }
+
+        // 2. Fallback to Web Session Cookie
+        self::startSession();
+        $sessionUserId = isset($_SESSION['user_id']) ? (int)$_SESSION['user_id'] : 0;
+        if ($sessionUserId > 0) {
+            $stmt = $pdo->prepare('SELECT * FROM users WHERE id = :id LIMIT 1');
+            $stmt->execute([':id' => $sessionUserId]);
+            $row = $stmt->fetch();
+            if (is_array($row) && $row['status'] === 'active') {
+                self::$cachedContext = [
+                    'authenticated' => true,
+                    'authMode' => 'session',
+                    'user' => self::publicUser($row),
+                    'tokenId' => null,
+                ];
+                return self::$cachedContext;
+            }
+            // User was deleted or suspended -> immediately invalidate web session
+            self::destroySession();
+        }
+
+        self::$cachedContext = [
+            'authenticated' => false,
+            'authMode' => 'none',
+            'user' => null,
+            'tokenId' => null,
+        ];
+        return self::$cachedContext;
+    }
+
+    /**
+     * Requires an authenticated active user. Enforces CSRF on cookie-authenticated mutations.
+     *
+     * @return array<string, mixed> Public user array
+     */
+    public static function requireUser(PDO $pdo, bool $requireCsrf = false): array
+    {
+        $ctx = self::context($pdo);
+        if (!$ctx['authenticated'] || $ctx['user'] === null) {
+            Http::json(401, ['ok' => false, 'error' => 'Authentication required. Please sign in.']);
+        }
+        if ($requireCsrf && $ctx['authMode'] === 'session') {
+            $expected = self::ensureCsrfToken();
+            $provided = Http::header('X-CSRF-Token');
+            if ($provided === '' || !hash_equals($expected, $provided)) {
+                Http::json(403, ['ok' => false, 'error' => 'Invalid or missing CSRF token. Refresh the page and try again.']);
+            }
+        }
+        return $ctx['user'];
+    }
+
+    /**
+     * Requires an authenticated user with role='owner'.
+     *
+     * @return array<string, mixed>
+     */
+    public static function requireOwner(PDO $pdo, bool $requireCsrf = false): array
+    {
+        $user = self::requireUser($pdo, $requireCsrf);
+        if (($user['role'] ?? 'user') !== 'owner') {
+            Http::json(403, ['ok' => false, 'error' => 'Owner administrator access required.']);
+        }
+        return $user;
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     * @return array<string, mixed>
+     */
+    public static function publicUser(array $row): array
+    {
+        $disp = null;
+        if (!empty($row['display_settings_json']) && is_string($row['display_settings_json'])) {
+            $parsed = json_decode($row['display_settings_json'], true);
+            if (is_array($parsed)) {
+                $disp = $parsed;
+            }
+        }
+        return [
+            'id' => (int)$row['id'],
+            'email' => (string)$row['email'],
+            'username' => (string)$row['username'],
+            'role' => (string)$row['role'],
+            'status' => (string)$row['status'],
+            'maxLibraries' => (int)$row['max_libraries'],
+            'displaySettings' => self::normalizeDisplaySettings($disp),
+            'stripeOnboardingComplete' => !empty($row['stripe_onboarding_complete']),
+            'lastLoginAt' => $row['last_login_at'] ?? null,
+            'createdAt' => $row['created_at'] ?? null,
+        ];
+    }
+
+    /**
+     * Whitelists & normalizes global Audience Display preferences.
+     * Note: Audience Display title always comes from the active library name (never stored here).
+     *
+     * @param array<string, mixed>|null $raw
+     * @return array<string, mixed>
+     */
+    public static function normalizeDisplaySettings(?array $raw): array
+    {
+        $in = is_array($raw) ? $raw : [];
+        $theme = in_array(($in['theme'] ?? 'dark'), ['dark', 'light', 'hall'], true) ? (string)$in['theme'] : 'dark';
+        $imageFit = in_array(($in['imageFit'] ?? 'cover'), ['cover', 'contain'], true) ? (string)$in['imageFit'] : 'cover';
+        $bfs = isset($in['boardFontScale']) ? (float)$in['boardFontScale'] : 1.0;
+        $bfs = max(0.5, min(2.0, round($bfs, 2)));
+        $speed = isset($in['bingoFlashSpeed']) ? (float)$in['bingoFlashSpeed'] : 0.65;
+        $speed = max(0.15, min(3.0, round($speed, 2)));
+
+        $hexColor = static function (mixed $val, string $fallback): string {
+            $s = is_string($val) ? trim($val) : '';
+            return preg_match('/^#[0-9a-fA-F]{6}$/', $s) ? strtolower($s) : $fallback;
+        };
+
+        $bingoMsg = isset($in['bingoMessage']) ? trim((string)$in['bingoMessage']) : 'BINGO';
+        if ($bingoMsg === '') {
+            $bingoMsg = 'BINGO';
+        }
+        $bingoMsg = mb_substr($bingoMsg, 0, 40);
+
+        $noBingoMsg = isset($in['noBingoMessage']) ? trim((string)$in['noBingoMessage']) : 'No Bingo';
+        if ($noBingoMsg === '') {
+            $noBingoMsg = 'No Bingo';
+        }
+        $noBingoMsg = mb_substr($noBingoMsg, 0, 40);
+
+        return [
+            'theme' => $theme,
+            'imageFit' => $imageFit,
+            'boardFontScale' => $bfs,
+            'showNumberOnOverlay' => array_key_exists('showNumberOnOverlay', $in) ? (bool)$in['showNumberOnOverlay'] : true,
+            'includeCurrentInHistory' => array_key_exists('includeCurrentInHistory', $in) ? (bool)$in['includeCurrentInHistory'] : true,
+            'enableBingoFlash' => array_key_exists('enableBingoFlash', $in) ? (bool)$in['enableBingoFlash'] : true,
+            'bingoMessage' => $bingoMsg,
+            'bingoColor' => $hexColor($in['bingoColor'] ?? null, '#fbbf24'),
+            'bingoFlashSpeed' => $speed,
+            'noBingoMessage' => $noBingoMsg,
+            'noBingoColor' => $hexColor($in['noBingoColor'] ?? null, '#f87171'),
+        ];
+    }
+
+    public static function checkRateLimit(PDO $pdo): void
+    {
+        $ipHash = Http::clientIpHash();
+        // Periodically prune old attempts
+        $pdo->exec('DELETE FROM login_attempts WHERE attempted_at < (UTC_TIMESTAMP() - INTERVAL 1 HOUR)');
+
+        $stmt = $pdo->prepare(
+            'SELECT COUNT(*) AS cnt, MIN(attempted_at) AS oldest
+             FROM login_attempts
+             WHERE ip_hash = :ip AND attempted_at >= (UTC_TIMESTAMP() - INTERVAL 15 MINUTE)'
+        );
+        $stmt->execute([':ip' => $ipHash]);
+        $row = $stmt->fetch();
+        $cnt = (int)($row['cnt'] ?? 0);
+        if ($cnt >= self::RATE_MAX_ATTEMPTS) {
+            $oldestTs = !empty($row['oldest']) ? strtotime((string)$row['oldest'] . ' UTC') : time();
+            $retryAfter = max(30, ($oldestTs + self::RATE_WINDOW_SECONDS) - time());
+            header('Retry-After: ' . $retryAfter);
+            Http::json(429, [
+                'ok' => false,
+                'error' => 'Too many failed login attempts. Please wait ' . ceil($retryAfter / 60) . ' minute(s) and try again.',
+                'retryAfter' => $retryAfter,
+            ]);
+        }
+    }
+
+    public static function recordFailedAttempt(PDO $pdo): void
+    {
+        $stmt = $pdo->prepare('INSERT INTO login_attempts (ip_hash, attempted_at) VALUES (:ip, UTC_TIMESTAMP())');
+        $stmt->execute([':ip' => Http::clientIpHash()]);
+    }
+
+    public static function clearFailedAttempts(PDO $pdo): void
+    {
+        $stmt = $pdo->prepare('DELETE FROM login_attempts WHERE ip_hash = :ip');
+        $stmt->execute([':ip' => Http::clientIpHash()]);
+    }
+
+    /**
+     * Creates a new user account. The very first user in an empty database is promoted to role='owner'.
+     *
+     * @return array<string, mixed> Raw DB row of created user
+     */
+    public static function registerUser(PDO $pdo, string $email, string $username, string $password): array
+    {
+        $email = strtolower(trim($email));
+        $username = trim($username);
+
+        if (!filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($email) > 250) {
+            Http::json(400, ['ok' => false, 'error' => 'Please enter a valid email address.']);
+        }
+        if (!preg_match('/^[a-zA-Z0-9._-]{3,40}$/', $username)) {
+            Http::json(400, ['ok' => false, 'error' => 'Username must be 3–40 characters (letters, numbers, ., _, -).']);
+        }
+        if (strlen($password) < 8 || strlen($password) > 128) {
+            Http::json(400, ['ok' => false, 'error' => 'Password must be at least 8 characters long.']);
+        }
+
+        $hash = self::hashPassword($password);
+        $defaultDisplay = json_encode(self::normalizeDisplaySettings(null), JSON_UNESCAPED_SLASHES);
+
+        $pdo->beginTransaction();
+        try {
+            // Check existing email/username inside transaction
+            $dup = $pdo->prepare('SELECT email, username FROM users WHERE email = :email OR LOWER(username) = LOWER(:uname) LIMIT 1 FOR UPDATE');
+            $dup->execute([':email' => $email, ':uname' => $username]);
+            $existing = $dup->fetch();
+            if (is_array($existing)) {
+                $pdo->rollBack();
+                $field = (strtolower((string)$existing['email']) === $email) ? 'Email address' : 'Username';
+                Http::json(409, ['ok' => false, 'error' => $field . ' is already registered.']);
+            }
+
+            $userCount = (int)$pdo->query('SELECT COUNT(*) FROM users FOR UPDATE')->fetchColumn();
+            $role = ($userCount === 0) ? 'owner' : 'user';
+            $maxLibs = ($role === 'owner') ? 500 : 25;
+
+            $ins = $pdo->prepare(
+                'INSERT INTO users (email, username, password_hash, role, status, max_libraries, display_settings_json, last_login_at)
+                 VALUES (:email, :username, :hash, :role, \'active\', :max_libs, :disp, UTC_TIMESTAMP())'
+            );
+            $ins->execute([
+                ':email' => $email,
+                ':username' => $username,
+                ':hash' => $hash,
+                ':role' => $role,
+                ':max_libs' => $maxLibs,
+                ':disp' => $defaultDisplay,
+            ]);
+            $newId = (int)$pdo->lastInsertId();
+            $pdo->commit();
+
+            $sel = $pdo->prepare('SELECT * FROM users WHERE id = :id LIMIT 1');
+            $sel->execute([':id' => $newId]);
+            $row = $sel->fetch();
+            if (!is_array($row)) {
+                throw new \RuntimeException('Failed to load newly created user.');
+            }
+            return $row;
+        } catch (\Throwable $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * Verifies username/email + password with rate limiting and status checks.
+     *
+     * @return array<string, mixed> Raw DB row
+     */
+    public static function verifyCredentials(PDO $pdo, string $login, string $password): array
+    {
+        self::checkRateLimit($pdo);
+
+        $login = trim($login);
+        if ($login === '' || $password === '') {
+            Http::json(400, ['ok' => false, 'error' => 'Username/email and password are required.']);
+        }
+
+        $stmt = $pdo->prepare(
+            'SELECT * FROM users WHERE LOWER(email) = LOWER(:l1) OR LOWER(username) = LOWER(:l2) LIMIT 1'
+        );
+        $stmt->execute([':l1' => $login, ':l2' => $login]);
+        $row = $stmt->fetch();
+
+        if (!is_array($row) || !password_verify($password, (string)$row['password_hash'])) {
+            self::recordFailedAttempt($pdo);
+            Http::json(401, ['ok' => false, 'error' => 'Invalid username/email or password.']);
+        }
+
+        if ($row['status'] !== 'active') {
+            Http::json(403, ['ok' => false, 'error' => 'This account has been suspended. Please contact the administrator.']);
+        }
+
+        self::clearFailedAttempts($pdo);
+        $upd = $pdo->prepare('UPDATE users SET last_login_at = UTC_TIMESTAMP() WHERE id = :id');
+        $upd->execute([':id' => (int)$row['id']]);
+        $row['last_login_at'] = gmdate('Y-m-d H:i:s');
+
+        return $row;
+    }
+
+    public static function establishWebSession(int $userId): string
+    {
+        self::startSession();
+        @session_regenerate_id(true);
+        $_SESSION['user_id'] = $userId;
+        $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+        self::$cachedContext = null;
+        return $_SESSION['csrf_token'];
+    }
+
+    public static function destroySession(): void
+    {
+        self::startSession();
+        $_SESSION = [];
+        if (ini_get('session.use_cookies')) {
+            $params = session_get_cookie_params();
+            setcookie(
+                session_name(),
+                '',
+                time() - 42000,
+                $params['path'] ?? '/',
+                $params['domain'] ?? '',
+                (bool)($params['secure'] ?? false),
+                (bool)($params['httponly'] ?? true)
+            );
+        }
+        @session_destroy();
+        self::$cachedContext = null;
+    }
+
+    /**
+     * Issues a new revocable Bearer token for the native Android app (shown once).
+     *
+     * @return array{token: string, tokenId: int, deviceName: string}
+     */
+    public static function issueApiToken(PDO $pdo, int $userId, string $deviceName = 'Android Caller'): array
+    {
+        $cleanDevice = trim($deviceName);
+        if ($cleanDevice === '') {
+            $cleanDevice = 'Android Caller';
+        }
+        $cleanDevice = mb_substr($cleanDevice, 0, 120);
+
+        $rawToken = 'bs_' . bin2hex(random_bytes(32));
+        $hash = self::hashToken($rawToken);
+
+        $stmt = $pdo->prepare(
+            'INSERT INTO user_api_tokens (user_id, token_hash, device_name, last_used_at, expires_at)
+             VALUES (:uid, :hash, :dev, UTC_TIMESTAMP(), UTC_TIMESTAMP() + INTERVAL 180 DAY)'
+        );
+        $stmt->execute([
+            ':uid' => $userId,
+            ':hash' => $hash,
+            ':dev' => $cleanDevice,
+        ]);
+
+        return [
+            'token' => $rawToken,
+            'tokenId' => (int)$pdo->lastInsertId(),
+            'deviceName' => $cleanDevice,
+        ];
+    }
+}

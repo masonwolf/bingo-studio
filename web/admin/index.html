@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Bingo Studio — Owner Admin</title>
+  <link rel="stylesheet" href="admin.css?v=1" />
+</head>
+<body>
+  <!-- Auth Gate (First-Time Owner Setup OR Owner Sign In) -->
+  <div id="authGate" class="auth-gate">
+    <div class="auth-card">
+      <div class="brand-emblem">B</div>
+      <h1 id="authTitle" class="auth-title">Bingo Studio Owner Admin</h1>
+      <p id="authSubtitle" class="auth-sub">Checking server status…</p>
+      <div id="authError" class="alert-error" style="display:none;"></div>
+
+      <!-- First-Time Owner Bootstrap Form -->
+      <form id="ownerSetupForm" class="stack-form" style="display:none;">
+        <div class="field">
+          <label for="setupEmail">Owner Email</label>
+          <input id="setupEmail" class="input" type="email" autocomplete="email" required placeholder="you@example.com" />
+        </div>
+        <div class="field">
+          <label for="setupUsername">Owner Username</label>
+          <input id="setupUsername" class="input" type="text" autocomplete="username" required minlength="3" maxlength="40" placeholder="mason" />
+        </div>
+        <div class="field">
+          <label for="setupPassword">Password (min 8 chars)</label>
+          <input id="setupPassword" class="input" type="password" autocomplete="new-password" required minlength="8" />
+        </div>
+        <div class="field">
+          <label for="setupPasswordConfirm">Confirm Password</label>
+          <input id="setupPasswordConfirm" class="input" type="password" autocomplete="new-password" required minlength="8" />
+        </div>
+        <button id="btnSetupSubmit" class="btn btn-primary btn-full" type="submit">Create Owner Account</button>
+      </form>
+
+      <!-- Standard Owner Login Form -->
+      <form id="ownerLoginForm" class="stack-form" style="display:none;">
+        <div class="field">
+          <label for="loginIdentifier">Username or Email</label>
+          <input id="loginIdentifier" class="input" type="text" autocomplete="username" required />
+        </div>
+        <div class="field">
+          <label for="loginPassword">Password</label>
+          <input id="loginPassword" class="input" type="password" autocomplete="current-password" required />
+        </div>
+        <button id="btnLoginSubmit" class="btn btn-primary btn-full" type="submit">Sign In as Owner</button>
+      </form>
+
+      <!-- Signed in as non-owner notice -->
+      <div id="notOwnerBox" style="display:none; margin-top:12px;">
+        <p class="auth-sub">Signed in as <strong id="notOwnerUser"></strong> (regular user). Owner privileges are required to view this dashboard.</p>
+        <button id="btnNotOwnerLogout" class="btn btn-danger btn-full" type="button">Sign Out</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Main Owner Dashboard -->
+  <div id="dashboardApp" style="display:none;">
+    <header class="topbar">
+      <div class="topbar-brand">
+        <div class="brand-emblem sm">B</div>
+        <div>
+          <div class="topbar-title">Bingo Studio — Owner Admin</div>
+          <div class="topbar-sub">Multi-Tenant Platform Management</div>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <span id="ownerBadge" class="pill pill-owner">👑 owner</span>
+        <button id="btnRefreshAll" class="btn btn-sm" type="button">↻ Refresh</button>
+        <button id="btnOpenChangePw" class="btn btn-sm" type="button">🔑 Password</button>
+        <button id="btnSignOut" class="btn btn-sm btn-ghost" type="button">Sign Out</button>
+      </div>
+    </header>
+
+    <main class="container">
+      <!-- Overview Stats -->
+      <section class="stats-grid" aria-label="Platform Overview">
+        <div class="stat-card">
+          <div class="stat-label">Studio Users</div>
+          <div id="statUsers" class="stat-value">0</div>
+          <div id="statUsersSub" class="stat-sub">0 active · 0 suspended</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">User Libraries</div>
+          <div id="statLibraries" class="stat-value">0</div>
+          <div class="stat-sub">Playable &amp; printable sets</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Shared Catalog Packs</div>
+          <div id="statPacks" class="stat-value">0</div>
+          <div id="statPacksSub" class="stat-sub">0 published</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Active Live Sessions</div>
+          <div id="statSessions" class="stat-value">0</div>
+          <div id="statTokensSub" class="stat-sub">0 Android tokens active</div>
+        </div>
+      </section>
+
+      <!-- Section Tabs -->
+      <nav class="tabs" role="tablist">
+        <button class="tab active" data-tab="users" role="tab" aria-selected="true">Users</button>
+        <button class="tab" data-tab="sessions" role="tab" aria-selected="false">Live Sessions</button>
+        <button class="tab" data-tab="audit" role="tab" aria-selected="false">Audit Log</button>
+      </nav>
+
+      <!-- TAB: USERS -->
+      <section id="tab-users" class="panel active">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>Registered Studio Users</h2>
+              <p class="muted">Manage library quotas, suspend abusive accounts, or issue temporary passwords.</p>
+            </div>
+            <input id="userSearchInput" class="input search-input" type="search" placeholder="Filter by username or email…" />
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>User</th>
+                  <th>Role / Status</th>
+                  <th>Libraries</th>
+                  <th>Quota</th>
+                  <th>Active / Devices</th>
+                  <th>Last Login</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="usersTableBody">
+                <tr><td colspan="7" class="empty-cell">Loading users…</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB: LIVE SESSIONS -->
+      <section id="tab-sessions" class="panel">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>Active Game Sessions</h2>
+              <p class="muted">Live 3-letter session codes currently active across all users.</p>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Code</th>
+                  <th>Host</th>
+                  <th>Library</th>
+                  <th>Progress</th>
+                  <th>Cards Issued</th>
+                  <th>Last Active</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="sessionsTableBody">
+                <tr><td colspan="7" class="empty-cell">No active sessions.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB: AUDIT LOG -->
+      <section id="tab-audit" class="panel">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>Owner Audit Log</h2>
+              <p class="muted">Recorded administrative changes (most recent 100 entries).</p>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Time (UTC)</th>
+                  <th>Admin</th>
+                  <th>Action</th>
+                  <th>Target User</th>
+                  <th>Details</th>
+                </tr>
+              </thead>
+              <tbody id="auditTableBody">
+                <tr><td colspan="5" class="empty-cell">No audit events recorded yet.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Reset User Password Modal -->
+  <div id="resetPwModal" class="modal-backdrop" style="display:none;" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>Reset Password for <span id="resetPwTargetName"></span></h3>
+        <button id="btnCloseResetPw" class="btn btn-sm btn-ghost" type="button">✕</button>
+      </div>
+      <form id="resetPwForm" class="stack-form">
+        <input id="resetPwUserId" type="hidden" />
+        <div class="field">
+          <label for="resetPwValue">New Temporary Password (min 8 chars)</label>
+          <input id="resetPwValue" class="input" type="text" minlength="8" maxlength="128" required placeholder="Enter temporary password…" />
+        </div>
+        <p class="muted" style="font-size:12px;">Saving revokes all existing Android API tokens for this user.</p>
+        <div class="modal-actions">
+          <button id="btnCancelResetPw" class="btn btn-sm" type="button">Cancel</button>
+          <button class="btn btn-sm btn-primary" type="submit">Reset Password</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Change Owner Password Modal -->
+  <div id="changePwModal" class="modal-backdrop" style="display:none;" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>Change Owner Password</h3>
+        <button id="btnCloseChangePw" class="btn btn-sm btn-ghost" type="button">✕</button>
+      </div>
+      <form id="changePwForm" class="stack-form">
+        <div class="field">
+          <label for="curPw">Current Password</label>
+          <input id="curPw" class="input" type="password" required />
+        </div>
+        <div class="field">
+          <label for="newPw">New Password (min 8 chars)</label>
+          <input id="newPw" class="input" type="password" minlength="8" required />
+        </div>
+        <div class="field">
+          <label for="confirmPw">Confirm New Password</label>
+          <input id="confirmPw" class="input" type="password" minlength="8" required />
+        </div>
+        <div class="modal-actions">
+          <button id="btnCancelChangePw" class="btn btn-sm" type="button">Cancel</button>
+          <button class="btn btn-sm btn-primary" type="submit">Update Password</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="toastStack" class="toast-stack" aria-live="polite"></div>
+
+  <script src="admin.js?v=1"></script>
+</body>
+</html>

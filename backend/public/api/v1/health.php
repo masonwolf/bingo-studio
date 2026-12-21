@@ -7,13 +7,11 @@ declare(strict_types=1);
  * Returns JSON without exposing credentials, hostnames, or stack traces.
  */
 
-@ini_set('display_errors', '0');
+require_once __DIR__ . '/bootstrap.php';
+
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store, no-cache, must-revalidate');
 header('X-Content-Type-Options: nosniff');
-
-require_once dirname(__DIR__, 3) . '/src/Config.php';
-require_once dirname(__DIR__, 3) . '/src/Database.php';
 
 use BingoStudio\Database;
 
@@ -23,12 +21,15 @@ $payload = [
     'apiVersion' => 'v1',
     'phpVersion' => PHP_VERSION,
     'database' => 'untested',
+    'tables' => 0,
 ];
 
 try {
     $pdo = Database::connection();
     $row = $pdo->query('SELECT 1 AS alive')->fetch();
     $payload['database'] = ($row && (int)$row['alive'] === 1) ? 'connected' : 'error';
+    $tbls = $pdo->query('SHOW TABLES')->fetchAll();
+    $payload['tables'] = is_array($tbls) ? count($tbls) : 0;
     http_response_code(200);
 } catch (\Throwable $e) {
     error_log('[bingo-studio health] ' . $e->getMessage());

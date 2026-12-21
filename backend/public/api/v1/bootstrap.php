@@ -1,0 +1,18 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * Shared bootstrap supporting both repo layout (backend/public/api/v1 -> backend/src)
+ * and deployed HostMonster layout (bingo/api/v1 -> bingo/src).
+ */
+@ini_set('display_errors', '0');
+
+$srcDir = is_dir(dirname(__DIR__, 2) . '/src')
+    ? dirname(__DIR__, 2) . '/src'
+    : dirname(__DIR__, 3) . '/src';
+
+require_once $srcDir . '/Config.php';
+require_once $srcDir . '/Database.php';
+require_once $srcDir . '/Http.php';
+require_once $srcDir . '/Auth.php';
+require_once $srcDir . '/AdminRepo.php';

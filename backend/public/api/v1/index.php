@@ -1,0 +1,241 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * Bingo Studio — Versioned REST API Router (/api/v1/)
+ * Milestone 1: Multi-User Auth (Web Session + Android Bearer Tokens),
+ * Global Display Settings, and Owner Admin Endpoints.
+ */
+
+require_once __DIR__ . '/bootstrap.php';
+
+use BingoStudio\AdminRepo;
+use BingoStudio\Auth;
+use BingoStudio\Database;
+use BingoStudio\Http;
+
+Http::sendSecurityHeaders();
+
+$method = Http::method();
+$route = Http::routePath();
+
+try {
+    $pdo = Database::connection();
+
+    // ==================== HEALTH ====================
+    if ($route === '/health' && $method === 'GET') {
+        $row = $pdo->query('SELECT 1 AS alive')->fetch();
+        Http::json(200, [
+            'ok' => true,
+            'service' => 'bingo-studio-api',
+            'apiVersion' => 'v1',
+            'phpVersion' => PHP_VERSION,
+            'database' => ($row && (int)$row['alive'] === 1) ? 'connected' : 'error',
+        ]);
+    }
+
+    // ==================== AUTH ====================
+    if ($route === '/auth/me' && $method === 'GET') {
+        $ctx = Auth::context($pdo);
+        $csrf = ($ctx['authMode'] === 'session' || !$ctx['authenticated']) ? Auth::ensureCsrfToken() : null;
+        Http::json(200, [
+            'ok' => true,
+            'authenticated' => $ctx['authenticated'],
+            'authMode' => $ctx['authMode'],
+            'needsOwnerSetup' => Auth::needsOwnerSetup($pdo),
+            'user' => $ctx['user'],
+            'csrfToken' => $csrf,
+        ]);
+    }
+
+    if ($route === '/auth/register' && $method === 'POST') {
+        $body = Http::readJsonBody();
+        $row = Auth::registerUser(
+            $pdo,
+            (string)($body['email'] ?? ''),
+            (string)($body['username'] ?? ''),
+            (string)($body['password'] ?? '')
+        );
+        $user = Auth::publicUser($row);
+
+        $resp = ['ok' => true, 'user' => $user];
+        if (!empty($body['issueToken'])) {
+            $issued = Auth::issueApiToken($pdo, (int)$row['id'], (string)($body['deviceName'] ?? 'Android Caller'));
+            $resp['token'] = $issued['token'];
+            $resp['tokenId'] = $issued['tokenId'];
+        } else {
+            $resp['csrfToken'] = Auth::establishWebSession((int)$row['id']);
+        }
+        Http::json(201, $resp);
+    }
+
+    if ($route === '/auth/login' && $method === 'POST') {
+        $body = Http::readJsonBody();
+        $login = (string)($body['login'] ?? ($body['username'] ?? ($body['email'] ?? '')));
+        $row = Auth::verifyCredentials($pdo, $login, (string)($body['password'] ?? ''));
+        $csrf = Auth::establishWebSession((int)$row['id']);
+        Http::json(200, [
+            'ok' => true,
+            'user' => Auth::publicUser($row),
+            'csrfToken' => $csrf,
+        ]);
+    }
+
+    if ($route === '/auth/logout' && $method === 'POST') {
+        Auth::destroySession();
+        Http::json(200, ['ok' => true]);
+    }
+
+    if ($route === '/auth/token-login' && $method === 'POST') {
+        $body = Http::readJsonBody();
+        $login = (string)($body['login'] ?? ($body['username'] ?? ($body['email'] ?? '')));
+        $row = Auth::verifyCredentials($pdo, $login, (string)($body['password'] ?? ''));
+        $issued = Auth::issueApiToken($pdo, (int)$row['id'], (string)($body['deviceName'] ?? 'Android Caller'));
+        Http::json(200, [
+            'ok' => true,
+            'token' => $issued['token'],
+            'tokenId' => $issued['tokenId'],
+            'deviceName' => $issued['deviceName'],
+            'user' => Auth::publicUser($row),
+        ]);
+    }
+
+    if ($route === '/auth/tokens' && $method === 'GET') {
+        $user = Auth::requireUser($pdo, false);
+        $ctx = Auth::context($pdo);
+        $stmt = $pdo->prepare(
+            'SELECT id, device_name, last_used_at, expires_at, created_at
+             FROM user_api_tokens
+             WHERE user_id = :uid AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > UTC_TIMESTAMP())
+             ORDER BY last_used_at DESC, id DESC'
+        );
+        $stmt->execute([':uid' => (int)$user['id']]);
+        $tokens = [];
+        foreach ($stmt->fetchAll() as $r) {
+            $tokens[] = [
+                'id' => (int)$r['id'],
+                'deviceName' => (string)$r['device_name'],
+                'lastUsedAt' => $r['last_used_at'],
+                'expiresAt' => $r['expires_at'],
+                'createdAt' => $r['created_at'],
+                'isCurrent' => ($ctx['tokenId'] !== null && (int)$r['id'] === (int)$ctx['tokenId']),
+            ];
+        }
+        Http::json(200, ['ok' => true, 'tokens' => $tokens]);
+    }
+
+    if ($route === '/auth/token-revoke' && $method === 'POST') {
+        $user = Auth::requireUser($pdo, true);
+        $ctx = Auth::context($pdo);
+        $body = Http::readJsonBody();
+        $targetTokenId = isset($body['tokenId']) ? (int)$body['tokenId'] : (int)($ctx['tokenId'] ?? 0);
+        if ($targetTokenId <= 0) {
+            Http::json(400, ['ok' => false, 'error' => 'tokenId is required.']);
+        }
+        $upd = $pdo->prepare(
+            'UPDATE user_api_tokens SET revoked_at = UTC_TIMESTAMP()
+             WHERE id = :tid AND user_id = :uid AND revoked_at IS NULL'
+        );
+        $upd->execute([':tid' => $targetTokenId, ':uid' => (int)$user['id']]);
+        Http::json(200, ['ok' => true, 'revoked' => $upd->rowCount() > 0]);
+    }
+
+    if ($route === '/auth/change-password' && $method === 'POST') {
+        $user = Auth::requireUser($pdo, true);
+        $body = Http::readJsonBody();
+        $curPw = (string)($body['currentPassword'] ?? '');
+        $newPw = (string)($body['newPassword'] ?? '');
+        if (strlen($newPw) < 8 || strlen($newPw) > 128) {
+            Http::json(400, ['ok' => false, 'error' => 'New password must be at least 8 characters.']);
+        }
+        $sel = $pdo->prepare('SELECT password_hash FROM users WHERE id = :id LIMIT 1');
+        $sel->execute([':id' => (int)$user['id']]);
+        $row = $sel->fetch();
+        if (!is_array($row) || !password_verify($curPw, (string)$row['password_hash'])) {
+            Http::json(403, ['ok' => false, 'error' => 'Current password is incorrect.']);
+        }
+        $upd = $pdo->prepare('UPDATE users SET password_hash = :hash WHERE id = :id');
+        $upd->execute([':hash' => Auth::hashPassword($newPw), ':id' => (int)$user['id']]);
+
+        if (!empty($body['revokeOtherTokens'])) {
+            $ctx = Auth::context($pdo);
+            if ($ctx['tokenId'] !== null) {
+                $rev = $pdo->prepare('UPDATE user_api_tokens SET revoked_at = UTC_TIMESTAMP() WHERE user_id = :uid AND id <> :cur AND revoked_at IS NULL');
+                $rev->execute([':uid' => (int)$user['id'], ':cur' => (int)$ctx['tokenId']]);
+            } else {
+                $rev = $pdo->prepare('UPDATE user_api_tokens SET revoked_at = UTC_TIMESTAMP() WHERE user_id = :uid AND revoked_at IS NULL');
+                $rev->execute([':uid' => (int)$user['id']]);
+            }
+        }
+        Http::json(200, ['ok' => true]);
+    }
+
+    // ==================== GLOBAL USER DISPLAY SETTINGS ====================
+    if ($route === '/settings/display' && $method === 'GET') {
+        $user = Auth::requireUser($pdo, false);
+        Http::json(200, ['ok' => true, 'displaySettings' => $user['displaySettings']]);
+    }
+
+    if ($route === '/settings/display' && ($method === 'PUT' || $method === 'POST')) {
+        $user = Auth::requireUser($pdo, true);
+        $body = Http::readJsonBody();
+        $normalized = Auth::normalizeDisplaySettings($body);
+        $upd = $pdo->prepare('UPDATE users SET display_settings_json = :json WHERE id = :id');
+        $upd->execute([
+            ':json' => json_encode($normalized, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+            ':id' => (int)$user['id'],
+        ]);
+        Http::json(200, ['ok' => true, 'displaySettings' => $normalized]);
+    }
+
+    // ==================== OWNER ADMIN ENDPOINTS (role === 'owner') ====================
+    if ($route === '/admin/overview' && $method === 'GET') {
+        Auth::requireOwner($pdo, false);
+        Http::json(200, ['ok' => true, 'overview' => AdminRepo::getOverview($pdo)]);
+    }
+
+    if ($route === '/admin/users' && $method === 'GET') {
+        Auth::requireOwner($pdo, false);
+        Http::json(200, ['ok' => true, 'users' => AdminRepo::listUsers($pdo)]);
+    }
+
+    if ($route === '/admin/users/update' && $method === 'POST') {
+        $admin = Auth::requireOwner($pdo, true);
+        $body = Http::readJsonBody();
+        $updated = AdminRepo::updateUser($pdo, (int)$admin['id'], $body);
+        Http::json(200, ['ok' => true, 'user' => $updated]);
+    }
+
+    if ($route === '/admin/users/delete' && $method === 'POST') {
+        $admin = Auth::requireOwner($pdo, true);
+        $body = Http::readJsonBody();
+        AdminRepo::deleteUser($pdo, (int)$admin['id'], (int)($body['userId'] ?? 0));
+        Http::json(200, ['ok' => true]);
+    }
+
+    if ($route === '/admin/sessions' && $method === 'GET') {
+        Auth::requireOwner($pdo, false);
+        Http::json(200, ['ok' => true, 'sessions' => AdminRepo::listActiveSessions($pdo)]);
+    }
+
+    if ($route === '/admin/sessions/end' && $method === 'POST') {
+        $admin = Auth::requireOwner($pdo, true);
+        $body = Http::readJsonBody();
+        AdminRepo::forceEndSession($pdo, (int)$admin['id'], (string)($body['code'] ?? ''));
+        Http::json(200, ['ok' => true]);
+    }
+
+    if ($route === '/admin/audit' && $method === 'GET') {
+        Auth::requireOwner($pdo, false);
+        $limit = isset($_GET['limit']) ? (int)$_GET['limit'] : 100;
+        Http::json(200, ['ok' => true, 'audit' => AdminRepo::listAuditLog($pdo, $limit)]);
+    }
+
+    Http::json(404, ['ok' => false, 'error' => 'Endpoint not found.', 'route' => $route]);
+} catch (\PDOException $e) {
+    error_log('[bingo-studio db] ' . $e->getMessage());
+    Http::json(503, ['ok' => false, 'error' => 'Database temporarily unavailable.']);
+} catch (\Throwable $e) {
+    error_log('[bingo-studio err] ' . $e->getMessage());
+    Http::json(500, ['ok' => false, 'error' => 'Internal server error.']);
+}

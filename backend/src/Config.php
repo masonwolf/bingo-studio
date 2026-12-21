@@ -29,16 +29,22 @@ final class Config
             $candidates[] = $envPath;
         }
 
-        // 2. Sibling secrets folder outside public_html on cPanel / shared hosts
-        $docRoot = isset($_SERVER['DOCUMENT_ROOT']) ? (string)$_SERVER['DOCUMENT_ROOT'] : '';
-        if ($docRoot !== '') {
-            $realDocRoot = realpath($docRoot) ?: $docRoot;
-            $parentOfWebroot = dirname(rtrim($realDocRoot, "/\\"));
-            $candidates[] = $parentOfWebroot . DIRECTORY_SEPARATOR . 'bingo-secrets' . DIRECTORY_SEPARATOR . 'config.php';
-            // Also check one level higher if deployed under a subdomain document root inside public_html/
-            $grandParent = dirname($parentOfWebroot);
-            if ($grandParent !== $parentOfWebroot) {
-                $candidates[] = $grandParent . DIRECTORY_SEPARATOR . 'bingo-secrets' . DIRECTORY_SEPARATOR . 'config.php';
+        // 2. Walk up from DOCUMENT_ROOT and __DIR__ to find sibling bingo-secrets/config.php outside public_html
+        $roots = [];
+        if (!empty($_SERVER['DOCUMENT_ROOT'])) {
+            $roots[] = (string)$_SERVER['DOCUMENT_ROOT'];
+        }
+        $roots[] = __DIR__;
+
+        foreach ($roots as $start) {
+            $dir = rtrim($start, "/\\");
+            for ($depth = 0; $depth < 6; $depth++) {
+                $parent = dirname($dir);
+                if ($parent === '' || $parent === $dir) {
+                    break;
+                }
+                $candidates[] = $parent . DIRECTORY_SEPARATOR . 'bingo-secrets' . DIRECTORY_SEPARATOR . 'config.php';
+                $dir = $parent;
             }
         }
 
@@ -52,7 +58,7 @@ final class Config
         $candidates[] = dirname(__DIR__) . DIRECTORY_SEPARATOR . 'config.local.php';
 
         foreach (array_unique($candidates) as $path) {
-            if (is_file($path) && is_readable($path)) {
+            if (@is_file($path) && @is_readable($path)) {
                 $loaded = require $path;
                 if (is_array($loaded)) {
                     self::$cache = $loaded;

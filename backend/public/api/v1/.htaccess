@@ -1,0 +1,14 @@
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+
+  # Preserve Authorization: Bearer header for PHP-FPM / CGI / FastCGI on cPanel hosts
+  RewriteCond %{HTTP:Authorization} ^(.*)
+  RewriteRule .* - [E=HTTP_AUTHORIZATION:%1]
+
+  # Allow direct access to real PHP files like health.php
+  RewriteCond %{REQUEST_FILENAME} -f
+  RewriteRule ^ - [L]
+
+  # Route all clean /api/v1/<path> requests into index.php
+  RewriteRule ^(.*)$ index.php?route=/$1 [QSA,L]
+</IfModule>
