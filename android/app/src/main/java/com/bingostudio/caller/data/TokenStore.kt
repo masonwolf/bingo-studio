@@ -1,0 +1,34 @@
+package com.bingostudio.caller.data
+
+import android.content.Context
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+
+class TokenStore(context: Context) {
+    private val prefs = context.getSharedPreferences("bingo_studio_caller_prefs", Context.MODE_PRIVATE)
+    private val json = Json { ignoreUnknownKeys = true }
+
+    fun getToken(): String? = prefs.getString(KEY_TOKEN, null)?.takeIf { it.isNotBlank() }
+
+    fun saveToken(token: String) {
+        prefs.edit().putString(KEY_TOKEN, token).apply()
+    }
+
+    fun clearToken() {
+        prefs.edit().remove(KEY_TOKEN).apply()
+    }
+
+    fun saveLocalDraws(libraryId: Int, drawnKeys: List<String>) {
+        prefs.edit().putString("$KEY_DRAWS_PREFIX$libraryId", json.encodeToString(drawnKeys)).apply()
+    }
+
+    fun loadLocalDraws(libraryId: Int): List<String> {
+        val raw = prefs.getString("$KEY_DRAWS_PREFIX$libraryId", null) ?: return emptyList()
+        return runCatching { json.decodeFromString<List<String>>(raw) }.getOrDefault(emptyList())
+    }
+
+    companion object {
+        private const val KEY_TOKEN = "bearer_api_token"
+        private const val KEY_DRAWS_PREFIX = "local_draws_"
+    }
+}

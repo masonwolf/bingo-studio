@@ -17,6 +17,7 @@
   let sdkLoading = false;
   let sdkReady = false;
   let initializedAppId = '';
+  let listenersBound = false;
   let currentSession = null;
   let pingTimer = null;
 
@@ -104,17 +105,20 @@
         initializedAppId = configuredAppId;
       }
 
-      const ev = window.cast.framework.CastContextEventType;
-      ctx.addEventListener(ev.SESSION_STATE_CHANGED, function (event) {
-        const ss = window.cast.framework.SessionState;
-        if (event.sessionState === ss.SESSION_STARTED || event.sessionState === ss.SESSION_RESUMED) {
-          attachSession(ctx.getCurrentSession());
-        } else if (event.sessionState === ss.SESSION_STARTING) {
-          notifyState('connecting');
-        } else if (event.sessionState === ss.SESSION_ENDED || event.sessionState === ss.SESSION_START_FAILED) {
-          attachSession(null);
-        }
-      });
+      if (!listenersBound) {
+        listenersBound = true;
+        const ev = window.cast.framework.CastContextEventType;
+        ctx.addEventListener(ev.SESSION_STATE_CHANGED, function (event) {
+          const ss = window.cast.framework.SessionState;
+          if (event.sessionState === ss.SESSION_STARTED || event.sessionState === ss.SESSION_RESUMED) {
+            attachSession(ctx.getCurrentSession());
+          } else if (event.sessionState === ss.SESSION_STARTING) {
+            notifyState('connecting');
+          } else if (event.sessionState === ss.SESSION_ENDED || event.sessionState === ss.SESSION_START_FAILED) {
+            attachSession(null);
+          }
+        });
+      }
 
       const existing = ctx.getCurrentSession();
       if (existing) {

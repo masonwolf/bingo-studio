@@ -26,8 +26,8 @@
   - Transactional `issue_card` (`SELECT ... FOR UPDATE`), live `drawn_keys` persistence, cross-device Resume/End banners, New Code rollover, stateless `play` client, isolated v2 sync channel & legacy URL redirects
 - [x] **Milestone 4 — Google Cast Custom Web Receiver (`web/cast-receiver/`)**
   - CAF Receiver SDK v3 on `urn:x-cast:com.custombingo.game`, TV overscan-safe 50/50 split display, rainbow flashboard, pre-game QR code, flashing BINGO/No Bingo overlay, 3 stage themes, live flashboard font scale, plus Chrome Web Cast Sender integration in Studio (`cast-sender.js`)
-- [ ] **Milestone 5 — Native Android Caller App (`android/`)**
-  - Kotlin + Jetpack Compose + Material 3 + Google Cast SDK (`MediaRouteButton`), Sign In, Library Picker + Shared Catalog 1-tap import, Live Caller Console (collapsible Flashboard & Drawn History, wake-lock, haptics, full-screen QR Sheet), Kotlin port of deterministic PRNG verified against JS fixtures
+- [x] **Milestone 5 — Native Android Caller App (`android/`)**
+  - Kotlin + Jetpack Compose + Material 3 + Google Cast SDK (`MediaRouteButton`, App ID `1FFED2B5` on `urn:x-cast:com.custombingo.game`), Sign In / Create Account (hard-coded backend URL via `BuildConfig`), Library Picker + Active Session Resume/End + Shared Catalog 1-tap import, Live Caller Console (collapsible Flashboard & Drawn History, wake-lock, haptics, native ZXing full-screen QR Sheet, live TV Theme & Flashboard Font Size sheet), Kotlin port of deterministic PRNG verified 100% bit-for-bit against JS golden fixtures (`BingoPrngParityTest`), compiled `app-debug.apk`
 - [ ] **Milestone 6 — Starter Themes, Polish & Play Store Launch Prep**
   - 3–5 curated starter catalog packs & card themes, Terms of Service / Privacy Policy, HostMonster connection stress test, signed `.aab`
 - [ ] **Milestone 7 (Future) — Monetization via Stripe Connect**

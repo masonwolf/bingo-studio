@@ -1,0 +1,278 @@
+package com.bingostudio.caller.cast
+
+import android.content.Context
+import com.bingostudio.caller.BuildConfig
+import com.bingostudio.caller.core.BingoLibrary
+import com.bingostudio.caller.core.BingoPrng
+import com.bingostudio.caller.core.DisplaySettings
+import com.bingostudio.caller.core.VerificationResult
+import com.google.android.gms.cast.Cast
+import com.google.android.gms.cast.framework.CastContext
+import com.google.android.gms.cast.framework.CastSession
+import com.google.android.gms.cast.framework.SessionManagerListener
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+
+data class CastUiState(
+    val connected: Boolean = false,
+    val connecting: Boolean = false,
+    val deviceName: String = ""
+)
+
+/**
+ * Manages the Google Cast session & custom message protocol (urn:x-cast:com.custombingo.game)
+ * between the native Android Caller App and the Custom Web Receiver on Chromecast / Google TV.
+ */
+class BingoCastManager(
+    context: Context,
+    private val resolveAssetUrl: (String) -> String,
+    private val onRequestFullSync: () -> Unit
+) {
+    private val namespace = BuildConfig.CAST_NAMESPACE
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val json = Json { ignoreUnknownKeys = true }
+
+    private val _state = MutableStateFlow(CastUiState())
+    val state: StateFlow<CastUiState> = _state.asStateFlow()
+
+    private var castContext: CastContext? = null
+    private var activeSession: CastSession? = null
+    private var pingJob: Job? = null
+
+    private val messageCallback = Cast.MessageReceivedCallback { _, _, message ->
+        val type = runCatching {
+            val obj = json.parseToJsonElement(message) as? JsonObject
+            obj?.get("type")?.jsonPrimitive?.content
+        }.getOrNull()
+        if (type == "RECEIVER_READY") {
+            onRequestFullSync()
+        }
+    }
+
+    private val sessionListener = object : SessionManagerListener<CastSession> {
+        override fun onSessionStarting(session: CastSession) {
+            _state.value = CastUiState(connected = false, connecting = true, deviceName = session.castDevice?.friendlyName.orEmpty())
+        }
+
+        override fun onSessionStarted(session: CastSession, sessionId: String) {
+            attachSession(session)
+        }
+
+        override fun onSessionResumed(session: CastSession, wasSuspended: Boolean) {
+            attachSession(session)
+        }
+
+        override fun onSessionResuming(session: CastSession, sessionId: String) {
+            _state.value = CastUiState(connected = false, connecting = true, deviceName = session.castDevice?.friendlyName.orEmpty())
+        }
+
+        override fun onSessionEnded(session: CastSession, error: Int) {
+            detachSession()
+        }
+
+        override fun onSessionStartFailed(session: CastSession, error: Int) {
+            detachSession()
+        }
+
+        override fun onSessionResumeFailed(session: CastSession, error: Int) {
+            detachSession()
+        }
+
+        override fun onSessionEnding(session: CastSession) {}
+        override fun onSessionSuspended(session: CastSession, reason: Int) {}
+    }
+
+    init {
+        runCatching {
+            val ctx = CastContext.getSharedInstance(context.applicationContext)
+            castContext = ctx
+            ctx.sessionManager.addSessionManagerListener(sessionListener, CastSession::class.java)
+            ctx.sessionManager.currentCastSession?.let { attachSession(it) }
+        }
+    }
+
+    private fun attachSession(session: CastSession) {
+        activeSession = session
+        runCatching { session.setMessageReceivedCallbacks(namespace, messageCallback) }
+        _state.value = CastUiState(
+            connected = true,
+            connecting = false,
+            deviceName = session.castDevice?.friendlyName.orEmpty().ifBlank { "Chromecast TV" }
+        )
+        startPingLoop()
+        onRequestFullSync()
+    }
+
+    private fun detachSession() {
+        pingJob?.cancel()
+        pingJob = null
+        activeSession = null
+        _state.value = CastUiState(connected = false, connecting = false, deviceName = "")
+    }
+
+    private fun startPingLoop() {
+        pingJob?.cancel()
+        pingJob = scope.launch {
+            while (isActive && activeSession != null) {
+                delay(30_000L)
+                sendEnvelope("PING", buildJsonObject { put("ts", System.currentTimeMillis()) })
+            }
+        }
+    }
+
+    private fun sendEnvelope(type: String, payload: JsonObject) {
+        val session = activeSession ?: return
+        val envelope = buildJsonObject {
+            put("type", type)
+            put("payload", payload)
+        }.toString()
+        runCatching {
+            session.sendMessage(namespace, envelope)
+        }
+    }
+
+    fun sendStateSync(
+        library: BingoLibrary,
+        drawnKeys: List<String>,
+        gameCode: String?,
+        displaySettings: DisplaySettings,
+        overlay: VerificationResult?
+    ) {
+        val part = BingoPrng.partitionLibraryIntoColumns(library.items)
+        val byKey = library.items.associateBy { BingoPrng.getItemKey(it) }
+        val currentItem = drawnKeys.lastOrNull()?.let { byKey[it] }
+        val shortCodes = BingoPrng.resolveColumnShortCodes(library.columns.labels)
+        val fullNames = BingoPrng.resolveColumnFullNames(library.columns.fullNames)
+        val colors = BingoPrng.resolveColumnColors(library.columns.colors)
+        val playBase = BuildConfig.PLAY_BASE_URL.trimEnd('/')
+        val joinUrl = gameCode?.let { "$playBase/?code=$it" }
+        val joinUrlShort = playBase.removePrefix("https://").removePrefix("http://")
+
+        val payload = buildJsonObject {
+            put("libraryName", library.name)
+            put("hasFreeSpace", library.hasFreeSpace)
+            put("columnLabels", buildJsonArray { shortCodes.forEach { add(JsonPrimitive(it)) } })
+            put("columnFullNames", buildJsonArray { fullNames.forEach { add(JsonPrimitive(it)) } })
+            put("columnColors", buildJsonArray { colors.forEach { add(JsonPrimitive(it)) } })
+            put("items", buildJsonArray {
+                part.sorted.forEach { item ->
+                    val k = BingoPrng.getItemKey(item)
+                    add(buildJsonObject {
+                        put("key", k)
+                        put("number", item.number)
+                        put("label", item.label)
+                        put("column", part.columnByKey[k] ?: 1)
+                    })
+                }
+            })
+            put("drawnKeys", buildJsonArray { drawnKeys.forEach { add(JsonPrimitive(it)) } })
+            put("currentImageUrl", currentItem?.imageRef?.let { resolveAssetUrl(it) }.orEmpty())
+            if (gameCode != null) {
+                put("gameCode", gameCode)
+                put("joinUrl", joinUrl ?: "")
+                put("joinUrlShort", joinUrlShort)
+            }
+            put("displaySettings", buildDisplaySettingsJson(displaySettings))
+            if (overlay != null) {
+                put("overlayState", buildJsonObject {
+                    put("status", if (overlay.hasBingo) "bingo" else "no-bingo")
+                    put("seed", overlay.seed)
+                    put("linesText", overlay.winningLines.joinToString(", ") { it.name })
+                    put(
+                        "detailText",
+                        if (!overlay.isRegistered) "Card #${overlay.seed} is not registered"
+                        else if (overlay.hasBingo) "Card #${overlay.seed} · ${overlay.winningLines.joinToString(", ") { it.name }}"
+                        else "Card #${overlay.seed}"
+                    )
+                })
+            }
+        }
+        sendEnvelope("STATE_SYNC", payload)
+    }
+
+    fun sendDrawUpdate(library: BingoLibrary, drawnKeys: List<String>, gameCode: String?) {
+        val byKey = library.items.associateBy { BingoPrng.getItemKey(it) }
+        val currentKey = drawnKeys.lastOrNull()
+        val currentItem = currentKey?.let { byKey[it] }
+        val playBase = BuildConfig.PLAY_BASE_URL.trimEnd('/')
+        val payload = buildJsonObject {
+            put("drawnKeys", buildJsonArray { drawnKeys.forEach { add(JsonPrimitive(it)) } })
+            if (currentKey != null) put("currentKey", currentKey)
+            put("currentImageUrl", currentItem?.imageRef?.let { resolveAssetUrl(it) }.orEmpty())
+            if (gameCode != null) {
+                put("gameCode", gameCode)
+                put("joinUrl", "$playBase/?code=$gameCode")
+                put("joinUrlShort", playBase.removePrefix("https://").removePrefix("http://"))
+            }
+            put("clearOverlay", true)
+        }
+        sendEnvelope("DRAW_UPDATE", payload)
+    }
+
+    fun sendVerifyOverlay(result: VerificationResult?) {
+        val payload = if (result == null) {
+            buildJsonObject { put("status", "clear") }
+        } else {
+            buildJsonObject {
+                put("status", if (result.hasBingo) "bingo" else "no-bingo")
+                put("seed", result.seed)
+                put("linesText", result.winningLines.joinToString(", ") { it.name })
+                put(
+                    "detailText",
+                    if (!result.isRegistered) "Card #${result.seed} is not registered"
+                    else if (result.hasBingo) "Card #${result.seed} · ${result.winningLines.joinToString(", ") { it.name }}"
+                    else "Card #${result.seed}"
+                )
+            }
+        }
+        sendEnvelope("VERIFY_OVERLAY", payload)
+    }
+
+    fun sendDisplaySettings(settings: DisplaySettings) {
+        sendEnvelope("DISPLAY_SETTINGS", buildDisplaySettingsJson(settings))
+    }
+
+    fun sendStandby() {
+        sendEnvelope("STANDBY", buildJsonObject {
+            put("title", "Bingo Studio")
+            put("subtitle", "Connected to TV · Waiting for the caller to select a game…")
+            put("pill", "Ready for Next Game")
+        })
+    }
+
+    private fun buildDisplaySettingsJson(s: DisplaySettings): JsonObject = buildJsonObject {
+        put("theme", s.theme)
+        put("imageFit", s.imageFit)
+        put("boardFontScale", s.boardFontScale)
+        put("showNumberOnOverlay", s.showNumberOnOverlay)
+        put("includeCurrentInHistory", s.includeCurrentInHistory)
+        put("enableBingoFlash", s.enableBingoFlash)
+        put("bingoMessage", s.bingoMessage)
+        put("bingoColor", s.bingoColor)
+        put("bingoFlashSpeed", s.bingoFlashSpeed)
+        put("noBingoMessage", s.noBingoMessage)
+        put("noBingoColor", s.noBingoColor)
+    }
+
+    fun destroy() {
+        pingJob?.cancel()
+        runCatching {
+            castContext?.sessionManager?.removeSessionManagerListener(sessionListener, CastSession::class.java)
+        }
+    }
+}

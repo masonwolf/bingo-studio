@@ -1,0 +1,372 @@
+package com.bingostudio.caller.ui.screens
+
+import android.view.ContextThemeWrapper
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ExitToApp
+import androidx.compose.material.icons.filled.LibraryBooks
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.mediarouter.app.MediaRouteButton
+import com.bingostudio.caller.R
+import com.bingostudio.caller.cast.CastUiState
+import com.bingostudio.caller.core.BingoLibrary
+import com.bingostudio.caller.core.BingoPrng
+import com.bingostudio.caller.core.CatalogPackSummary
+import com.bingostudio.caller.core.GameSession
+import com.bingostudio.caller.ui.CallerUiState
+import com.bingostudio.caller.ui.theme.BingoColors
+import com.bingostudio.caller.ui.theme.contrastTextFor
+import com.bingostudio.caller.ui.theme.parseHexColor
+import com.google.android.gms.cast.framework.CastButtonFactory
+
+@Composable
+fun NativeCastButton(modifier: Modifier = Modifier) {
+    AndroidView(
+        modifier = modifier.size(44.dp),
+        factory = { ctx ->
+            MediaRouteButton(ContextThemeWrapper(ctx, R.style.Theme_BingoStudioCaller)).apply {
+                runCatching { CastButtonFactory.setUpMediaRouteButton(ctx.applicationContext, this) }
+            }
+        }
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun LibraryPickerScreen(
+    ui: CallerUiState,
+    cast: CastUiState,
+    onRefresh: () -> Unit,
+    onOpenLibrary: (BingoLibrary) -> Unit,
+    onResumeSession: (GameSession) -> Unit,
+    onEndSession: (String) -> Unit,
+    onOpenCatalog: () -> Unit,
+    onCloseCatalog: () -> Unit,
+    onImportPack: (CatalogPackSummary, String, Boolean) -> Unit,
+    onSignOut: () -> Unit
+) {
+    var pendingEndCode by remember { mutableStateOf<String?>(null) }
+    var pendingImportPack by remember { mutableStateOf<CatalogPackSummary?>(null) }
+
+    Scaffold(
+        containerColor = BingoColors.Bg,
+        topBar = {
+            TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = BingoColors.Card),
+                title = {
+                    Column {
+                        Text("My Bingo Libraries", fontWeight = FontWeight.ExtraBold, fontSize = 17.sp, color = BingoColors.Text)
+                        Text(
+                            if (cast.connected) "Casting to ${cast.deviceName}" else "@${ui.user?.username.orEmpty()}",
+                            fontSize = 12.sp,
+                            color = if (cast.connected) BingoColors.Success else BingoColors.Muted
+                        )
+                    }
+                },
+                actions = {
+                    NativeCastButton()
+                    IconButton(onClick = onRefresh) {
+                        Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = BingoColors.Text)
+                    }
+                    IconButton(onClick = onSignOut) {
+                        Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = "Sign Out", tint = BingoColors.Muted)
+                    }
+                }
+            )
+        }
+    ) { padding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Active Live Session Resume/End Banners
+            items(ui.activeSessions, key = { it.code }) { sess ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(BingoColors.Success.copy(alpha = 0.18f), BingoColors.Primary.copy(alpha = 0.18f))
+                            )
+                        )
+                        .border(1.dp, BingoColors.Success.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
+                        .padding(14.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                Modifier
+                                    .size(10.dp)
+                                    .clip(CircleShape)
+                                    .background(BingoColors.Success)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                "Live Session ${sess.code} — ${sess.libraryName}",
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color(0xFFD1FAE5),
+                                fontSize = 14.5.sp
+                            )
+                        }
+                        Text(
+                            "${sess.drawnCount} drawn · ${sess.seedCounts.mobile} phone card(s) · ${if (sess.started) "In Progress" else "Open for Joins"}",
+                            color = BingoColors.Muted,
+                            fontSize = 12.5.sp
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = { onResumeSession(sess) },
+                                shape = RoundedCornerShape(9.dp)
+                            ) {
+                                Icon(Icons.Default.PlayArrow, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Resume Game")
+                            }
+                            OutlinedButton(
+                                onClick = { pendingEndCode = sess.code },
+                                shape = RoundedCornerShape(9.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFCA5A5))
+                            ) {
+                                Text("End Session")
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                OutlinedButton(
+                    onClick = onOpenCatalog,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(Icons.Default.LibraryBooks, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Browse Shared Catalog Packs", fontWeight = FontWeight.Bold)
+                }
+            }
+
+            if (ui.libraries.isEmpty() && !ui.busy) {
+                item {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = BingoColors.Card),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text("No Libraries Yet", fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                "Tap \"Browse Shared Catalog Packs\" above to import a ready-to-play pack, or build custom libraries in the web Studio.",
+                                color = BingoColors.Muted,
+                                fontSize = 13.sp
+                            )
+                        }
+                    }
+                }
+            }
+
+            items(ui.libraries, key = { it.id }) { lib ->
+                val shortCodes = BingoPrng.resolveColumnShortCodes(lib.columns.labels)
+                val colors = BingoPrng.resolveColumnColors(lib.columns.colors)
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpenLibrary(lib) },
+                    colors = CardDefaults.cardColors(containerColor = BingoColors.Card),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        // Show library name cleanly without distracting fingerprint
+                        Text(lib.name, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp, color = BingoColors.Text)
+                        Text(
+                            "${lib.items.size} items · ${if (lib.hasFreeSpace) "FREE space ON" else "25 labels (no FREE)"} · ${lib.paperSeeds.size} paper seeds",
+                            fontSize = 12.5.sp,
+                            color = BingoColors.Muted
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            for (i in 0 until 5) {
+                                val bg = parseHexColor(colors[i])
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(bg)
+                                        .padding(horizontal = 9.dp, vertical = 2.dp)
+                                ) {
+                                    Text(shortCodes[i], color = contrastTextFor(bg), fontSize = 11.sp, fontWeight = FontWeight.Black)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // End Session Confirmation
+    pendingEndCode?.let { code ->
+        AlertDialog(
+            onDismissRequest = { pendingEndCode = null },
+            title = { Text("End Session $code?") },
+            text = { Text("Phone cards issued for code $code will no longer pass verification.") },
+            confirmButton = {
+                TextButton(onClick = { onEndSession(code); pendingEndCode = null }) {
+                    Text("End Session", color = BingoColors.Danger, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingEndCode = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    // Shared Catalog Modal Sheet
+    if (ui.showCatalogSheet) {
+        ModalBottomSheet(
+            onDismissRequest = onCloseCatalog,
+            containerColor = BingoColors.Card
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("Shared Catalog Packs", fontWeight = FontWeight.ExtraBold, fontSize = 19.sp)
+                Text(
+                    "Import any curated pack into your libraries. You choose whether your copy uses a FREE center space.",
+                    color = BingoColors.Muted,
+                    fontSize = 13.sp
+                )
+                LazyColumn(
+                    modifier = Modifier.height(380.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(ui.catalogPacks, key = { it.id }) { pack ->
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = BingoColors.Bg),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(pack.name, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                    if (pack.description.isNotBlank()) {
+                                        Text(pack.description, color = BingoColors.Muted, fontSize = 12.sp)
+                                    }
+                                    Text("${pack.itemCount} items", color = BingoColors.Primary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Button(onClick = { pendingImportPack = pack }, shape = RoundedCornerShape(9.dp)) {
+                                    Text("Import")
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+            }
+        }
+    }
+
+    // Import Pack Dialog (User chooses hasFreeSpace!)
+    pendingImportPack?.let { pack ->
+        var customName by remember(pack.id) { mutableStateOf(pack.name) }
+        var hasFree by remember(pack.id) { mutableStateOf(true) }
+        AlertDialog(
+            onDismissRequest = { pendingImportPack = null },
+            title = { Text("Import \"${pack.name}\"") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = customName,
+                        onValueChange = { customName = it },
+                        label = { Text("Library Name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.clickable { hasFree = !hasFree }
+                    ) {
+                        Checkbox(checked = hasFree, onCheckedChange = { hasFree = it })
+                        Text("Include FREE Center Space (24 labels + FREE)", fontSize = 13.sp)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    onImportPack(pack, customName, hasFree)
+                    pendingImportPack = null
+                }) { Text("Import") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingImportPack = null }) { Text("Cancel") }
+            }
+        )
+    }
+}
