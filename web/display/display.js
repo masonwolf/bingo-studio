@@ -130,9 +130,10 @@
     if (cellH <= 0) return;
 
     const scale = Math.max(0.5, Math.min(2.0, parseFloat(localDisplayConfig.boardFontScale) || 1.0));
-    const basePx = Math.max(9.5, Math.min(22, cellH * 0.52));
-    const maxAllowed = Math.max(9.5, cellH * 0.9);
-    const uniformPx = Math.max(6.5, Math.min(maxAllowed, Math.min(44, basePx * scale)));
+    // Calibrated so 100% equals the previous 75% size (compact, readable baseline; scales 50%–200% from here)
+    const basePx = Math.max(7.1, Math.min(16.5, cellH * 0.39));
+    const maxAllowed = Math.max(8, cellH * 0.9);
+    const uniformPx = Math.max(5.5, Math.min(maxAllowed, Math.min(36, basePx * scale)));
     dom.boardColumns.style.setProperty('--board-font-size', uniformPx.toFixed(1) + 'px');
   }
 
@@ -943,18 +944,52 @@
     resizeTimer = setTimeout(fitBoardText, 80);
   });
 
+  function showFullscreenUnavailableHint() {
+    const prev = dom.fullscreenBtn.textContent;
+    dom.fullscreenBtn.textContent = '⚠ Open in Chrome/Edge (F11)';
+    dom.fullscreenBtn.title = 'Embedded browsers block Fullscreen API — open this URL in a normal browser window or press F11.';
+    setTimeout(function () {
+      if (!document.fullscreenElement && !document.webkitFullscreenElement) {
+        dom.fullscreenBtn.textContent = prev === '⚠ Open in Chrome/Edge (F11)' ? '⛶ Fullscreen' : prev;
+      }
+    }, 3200);
+  }
+
   dom.fullscreenBtn.addEventListener('click', function () {
-    if (!document.fullscreenElement) {
-      document.documentElement.requestFullscreen().catch(function () {});
+    const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+    if (!fsEl) {
+      const el = document.documentElement;
+      const req = el.requestFullscreen || el.webkitRequestFullscreen;
+      if (!req || document.fullscreenEnabled === false) {
+        showFullscreenUnavailableHint();
+        return;
+      }
+      try {
+        const p = req.call(el);
+        if (p && typeof p.catch === 'function') {
+          p.catch(showFullscreenUnavailableHint);
+        }
+      } catch (e) {
+        showFullscreenUnavailableHint();
+      }
     } else {
-      document.exitFullscreen().catch(function () {});
+      const exit = document.exitFullscreen || document.webkitExitFullscreen;
+      if (exit) {
+        try {
+          const p = exit.call(document);
+          if (p && typeof p.catch === 'function') p.catch(function () {});
+        } catch (e) {}
+      }
     }
   });
 
-  document.addEventListener('fullscreenchange', function () {
-    dom.fullscreenBtn.textContent = document.fullscreenElement ? '✕ Exit Fullscreen' : '⛶ Fullscreen';
+  function onFullscreenChange() {
+    const active = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+    dom.fullscreenBtn.textContent = active ? '✕ Exit Fullscreen' : '⛶ Fullscreen';
     setTimeout(fitBoardText, 120);
-  });
+  }
+  document.addEventListener('fullscreenchange', onFullscreenChange);
+  document.addEventListener('webkitfullscreenchange', onFullscreenChange);
 
   // Expose hook for automated visual verification
   window.__bingoRenderDisplayState = renderState;
