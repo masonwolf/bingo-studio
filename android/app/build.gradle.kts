@@ -30,7 +30,10 @@ android {
             buildConfigField("String", "PLAY_BASE_URL", "\"https://dykata.com/bingo\"")
         }
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            // Uses debug keystore for local sideload testing until Play Store upload key in Milestone 6
+            signingConfig = signingConfigs.getByName("debug")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
