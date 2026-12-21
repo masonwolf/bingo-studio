@@ -1333,19 +1333,33 @@
   }
   $('addImageUrl').addEventListener('input', updateAddImgPreview);
 
-  async function uploadCuratedFiles(filesList) {
+  async function uploadCuratedFiles(filesList, onProgress) {
     const lib = getActiveLib();
     const folder = (lib && lib.slug) ? lib.slug : 'curated';
     const allUploaded = [];
     const arr = Array.from(filesList || []);
-    const chunkSize = 15;
-    for (let i = 0; i < arr.length; i += chunkSize) {
+    const maxChunkFiles = 6;
+    const maxChunkBytes = 4 * 1024 * 1024; // stay safely under shared PHP post_max_size
+    let idx = 0;
+    while (idx < arr.length) {
+      const batch = [];
+      let bytes = 0;
+      while (idx < arr.length && batch.length < maxChunkFiles) {
+        const f = arr[idx];
+        if (batch.length > 0 && (bytes + f.size) > maxChunkBytes) break;
+        batch.push(f);
+        bytes += f.size;
+        idx++;
+      }
       const fd = new FormData();
       fd.append('folder', folder);
-      arr.slice(i, i + chunkSize).forEach((f) => fd.append('files[]', f));
+      batch.forEach((f) => fd.append('files[]', f));
       const res = await Api.uploadFormData('/curated/upload', fd);
       if (Array.isArray(res.uploaded)) {
         allUploaded.push.apply(allUploaded, res.uploaded);
+      }
+      if (typeof onProgress === 'function') {
+        onProgress(allUploaded.length, arr.length);
       }
     }
     return allUploaded;
@@ -1397,15 +1411,18 @@
 
   $('btnOwnerBatchUpload').addEventListener('click', () => $('ownerBatchImgInput').click());
   $('ownerBatchImgInput').addEventListener('change', async (e) => {
-    const files = e.target.files;
+    // Snapshot FileList into an array BEFORE clearing e.target.value (FileList is live!)
+    const files = Array.from(e.target.files || []);
     e.target.value = '';
     const lib = getActiveLib();
-    if (!files || files.length === 0 || !lib) return;
+    if (files.length === 0 || !lib) return;
     const btn = $('btnOwnerBatchUpload');
     btn.disabled = true;
-    btn.textContent = 'Uploading ' + files.length + '…';
+    btn.textContent = 'Uploading 0 / ' + files.length + '…';
     try {
-      const uploaded = await uploadCuratedFiles(files);
+      const uploaded = await uploadCuratedFiles(files, (done, total) => {
+        btn.textContent = 'Uploading ' + done + ' / ' + total + '…';
+      });
       const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
       const byExact = new Map();
       const byBase = new Map();
