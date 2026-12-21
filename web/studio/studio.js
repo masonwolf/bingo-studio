@@ -1508,6 +1508,14 @@
     $('verifySeedInput').value = '';
     $('verifyVerdict').style.display = 'none';
     $('verifyGridWrap').style.display = 'none';
+    if (state.overlayState) {
+      state.overlayState = null;
+      $('btnDismissOverlay').style.display = 'none';
+      if (Cast && Cast.isConnected()) {
+        Cast.sendMessage('VERIFY_OVERLAY', { status: 'clear' });
+      }
+      broadcastDisplayState();
+    }
   }
 
   function runCardVerification(rawSeed, silent, opts) {
@@ -2449,6 +2457,9 @@
   $('btnDismissOverlay').addEventListener('click', () => {
     state.overlayState = null;
     $('btnDismissOverlay').style.display = 'none';
+    if (Cast && Cast.isConnected()) {
+      Cast.sendMessage('VERIFY_OVERLAY', { status: 'clear' });
+    }
     broadcastDisplayState();
   });
   $('btnVerifyCard').addEventListener('click', () => runCardVerification($('verifySeedInput').value, false, { triggerOverlay: true }));
