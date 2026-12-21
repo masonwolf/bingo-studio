@@ -198,6 +198,15 @@
         });
         const idx = state.libraries.findIndex((l) => l.id === lib.id);
         if (idx !== -1 && res.library) {
+          // Preserve in-memory _csvImageHint across saves so subsequent batch uploads can match exact CSV filenames
+          const hintByKey = new Map();
+          (lib.items || []).forEach((it) => {
+            if (it._csvImageHint) hintByKey.set(Core.getItemKey(it), it._csvImageHint);
+          });
+          (res.library.items || []).forEach((it) => {
+            const h = hintByKey.get(Core.getItemKey(it));
+            if (h) it._csvImageHint = h;
+          });
           state.libraries[idx] = res.library;
         }
         $('libSaveIndicator').textContent = 'Saved';
@@ -301,6 +310,7 @@
     $('btnPublishCatalog').style.display = (hasLib && isOwnerUser()) ? 'inline-flex' : 'none';
     $('btnOwnerUploadSingleImg').style.display = (hasLib && isOwnerUser()) ? 'inline-flex' : 'none';
     $('btnOwnerBatchUpload').style.display = (hasLib && isOwnerUser()) ? 'inline-flex' : 'none';
+    $('btnOwnerMatchUploaded').style.display = (hasLib && isOwnerUser()) ? 'inline-flex' : 'none';
 
     if (!lib) {
       $('libraryStatusBanner').className = 'status-banner info';
@@ -1409,6 +1419,109 @@
     }
   });
 
+  function parseCsvLine(line) {
+    const out = [];
+    let cur = '';
+    let inQuotes = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (inQuotes) {
+        if (ch === '"') {
+          if (line[i + 1] === '"') { cur += '"'; i++; }
+          else { inQuotes = false; }
+        } else {
+          cur += ch;
+        }
+      } else {
+        if (ch === '"') { inQuotes = true; }
+        else if (ch === ',') { out.push(cur.trim()); cur = ''; }
+        else { cur += ch; }
+      }
+    }
+    out.push(cur.trim());
+    return out;
+  }
+
+  /**
+   * Smart multi-signal matcher: links uploaded/server curated images to library items
+   * by exact CSV hint, normalized filename containment, label-word overlap, or unique item number.
+   */
+  function matchCuratedImagesToLibrary(lib, mediaEntries) {
+    const norm = (s) => String(s || '').toLowerCase().replace(/&/g, 'and').replace(/[^a-z0-9]/g, '');
+    const wordsOf = (s) => String(s || '').toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').trim().split(/\s+/).filter((w) => w.length >= 2);
+    const numsOf = (s) => (String(s || '').match(/\d+/g) || []).map((n) => parseInt(n, 10)).filter((n) => Number.isFinite(n));
+
+    const candidates = (mediaEntries || []).map((u) => {
+      const orig = String(u.originalName || u.filename || '');
+      const fname = String(u.filename || orig);
+      const base = orig.replace(/\.[^.]+$/, '');
+      const fBase = fname.replace(/\.[^.]+$/, '');
+      return {
+        imageRef: u.imageRef,
+        origLower: orig.toLowerCase(),
+        fnameLower: fname.toLowerCase(),
+        baseNorm: norm(base),
+        fBaseNorm: norm(fBase),
+        words: new Set(wordsOf(base + ' ' + fBase)),
+        nums: new Set(numsOf(base + ' ' + fBase))
+      };
+    });
+
+    // Index numbers that appear in exactly ONE candidate image for unambiguous numeric matching
+    const byNum = new Map();
+    candidates.forEach((c) => {
+      c.nums.forEach((n) => {
+        if (!byNum.has(n)) byNum.set(n, []);
+        byNum.get(n).push(c);
+      });
+    });
+
+    let matched = 0;
+    (lib.items || []).forEach((it) => {
+      let hit = null;
+
+      // 1. Exact/normalized match on CSV image filename hint
+      if (it._csvImageHint) {
+        const leaf = String(it._csvImageHint).replace(/^.*[\\/]/, '').toLowerCase();
+        const leafBaseNorm = norm(leaf.replace(/\.[^.]+$/, ''));
+        hit = candidates.find((c) => c.origLower === leaf || c.fnameLower === leaf || c.baseNorm === leafBaseNorm || c.fBaseNorm === leafBaseNorm);
+      }
+
+      // 2. Number + label overlap (e.g. #160 "Love To Ride" -> bikeparty-160-love-to-ride.jpg, or #29 "Costa Mesa Lodge #29" -> CostaMesa29.jpg)
+      const itNum = Number(it.number);
+      const lblNorm = norm(it.label);
+      const lblWords = wordsOf(it.label);
+
+      if (!hit && Number.isFinite(itNum)) {
+        const numHits = byNum.get(itNum) || [];
+        if (numHits.length === 1) {
+          hit = numHits[0];
+        } else if (numHits.length > 1) {
+          let best = null;
+          let bestScore = 0;
+          numHits.forEach((c) => {
+            let score = 0;
+            if (lblNorm && (c.baseNorm.includes(lblNorm) || c.fBaseNorm.includes(lblNorm))) score += 100;
+            lblWords.forEach((w) => { if (c.words.has(w) || c.baseNorm.includes(w)) score += 10; });
+            if (score > bestScore) { bestScore = score; best = c; }
+          });
+          if (best) hit = best;
+        }
+      }
+
+      // 3. Full normalized label containment (even without number in filename)
+      if (!hit && lblNorm.length >= 4) {
+        hit = candidates.find((c) => c.baseNorm === lblNorm || c.fBaseNorm === lblNorm || c.baseNorm.includes(lblNorm) || c.fBaseNorm.includes(lblNorm));
+      }
+
+      if (hit) {
+        it.imageRef = hit.imageRef;
+        matched++;
+      }
+    });
+    return matched;
+  }
+
   $('btnOwnerBatchUpload').addEventListener('click', () => $('ownerBatchImgInput').click());
   $('ownerBatchImgInput').addEventListener('change', async (e) => {
     // Snapshot FileList into an array BEFORE clearing e.target.value (FileList is live!)
@@ -1423,15 +1536,6 @@
       const uploaded = await uploadCuratedFiles(files, (done, total) => {
         btn.textContent = 'Uploading ' + done + ' / ' + total + '…';
       });
-      const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-      const byExact = new Map();
-      const byBase = new Map();
-      uploaded.forEach((u) => {
-        byExact.set(u.originalName.toLowerCase(), u.imageRef);
-        byExact.set(u.filename.toLowerCase(), u.imageRef);
-        const base = u.originalName.replace(/\.[^.]+$/, '');
-        byBase.set(norm(base), u.imageRef);
-      });
 
       let matched = 0;
       let created = 0;
@@ -1444,32 +1548,48 @@
           created++;
         });
       } else {
-        lib.items.forEach((it) => {
-          const pending = it._csvImageHint ? String(it._csvImageHint).toLowerCase() : '';
-          const pendingBase = pending ? norm(pending.replace(/^.*[\\/]/, '').replace(/\.[^.]+$/, '')) : '';
-          const lblNorm = norm(it.label);
-          const hit = (pending && byExact.get(pending.replace(/^.*[\\/]/, '')))
-            || (pendingBase && byBase.get(pendingBase))
-            || byBase.get(lblNorm)
-            || byBase.get(norm(it.label + String(it.number)))
-            || byBase.get(norm(String(it.number)));
-          if (hit) {
-            it.imageRef = hit;
-            matched++;
-          }
-        });
+        matched = matchCuratedImagesToLibrary(lib, uploaded);
       }
 
       scheduleLibrarySave(created > 0);
       renderLibraryTab();
       toast(created > 0
         ? ('Uploaded ' + uploaded.length + ' image(s) & created ' + created + ' items!')
-        : ('Uploaded ' + uploaded.length + ' image(s) & matched ' + matched + ' item(s)!'), 'ok');
+        : ('Uploaded ' + uploaded.length + ' image(s) & matched ' + matched + ' of ' + lib.items.length + ' item(s)!'), 'ok');
     } catch (err) {
       toast(err.message, 'err');
     } finally {
       btn.disabled = false;
       btn.textContent = '📤 Batch Upload Images';
+    }
+  });
+
+  $('btnOwnerMatchUploaded').addEventListener('click', async () => {
+    const lib = getActiveLib();
+    if (!lib || (lib.items || []).length === 0) return toast('Add or import items first, then match uploaded images.', 'err');
+    const btn = $('btnOwnerMatchUploaded');
+    btn.disabled = true;
+    btn.textContent = 'Matching…';
+    try {
+      let res = await Api.request('/curated/list?folder=' + encodeURIComponent(lib.slug || ''));
+      let imgs = res.images || [];
+      if (imgs.length === 0) {
+        res = await Api.request('/curated/list');
+        imgs = res.images || [];
+      }
+      if (imgs.length === 0) {
+        toast('No curated images found on the server yet. Use Batch Upload Images first.', 'err');
+        return;
+      }
+      const matched = matchCuratedImagesToLibrary(lib, imgs);
+      scheduleLibrarySave(false);
+      renderLibraryTab();
+      toast('Matched ' + matched + ' of ' + lib.items.length + ' items from ' + imgs.length + ' server image(s)!', matched > 0 ? 'ok' : 'err');
+    } catch (err) {
+      toast(err.message, 'err');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '🔗 Match Uploaded Images';
     }
   });
 
@@ -1515,7 +1635,7 @@
 
   $('itemSearchInput').addEventListener('input', renderLibraryTab);
 
-  // Simple CSV Import/Export
+  // RFC-4180 CSV Import/Export (auto-links already-uploaded Owner curated images!)
   $('btnImportCsv').addEventListener('click', () => $('csvFileInput').click());
   $('csvFileInput').addEventListener('change', async (e) => {
     const file = e.target.files && e.target.files[0];
@@ -1527,7 +1647,7 @@
     const lines = text.split(/\r?\n/).filter((l) => l.trim() !== '');
     let added = 0;
     lines.forEach((line, idx) => {
-      const cols = line.split(',').map((s) => s.trim().replace(/^"|"$/g, ''));
+      const cols = parseCsvLine(line);
       if (idx === 0 && /label/i.test(cols.join(','))) return;
       const num = parseInt(cols[0], 10);
       const lbl = cols[1] || cols[0] || '';
@@ -1548,9 +1668,20 @@
         added++;
       }
     });
+
+    let autoMatched = 0;
+    if (isOwnerUser() && added > 0) {
+      try {
+        const res = await Api.request('/curated/list?folder=' + encodeURIComponent(lib.slug || ''));
+        if (res.images && res.images.length > 0) {
+          autoMatched = matchCuratedImagesToLibrary(lib, res.images);
+        }
+      } catch (e2) {}
+    }
+
     scheduleLibrarySave(true);
     renderLibraryTab();
-    toast('Imported ' + added + ' item(s) from CSV.', 'ok');
+    toast('Imported ' + added + ' item(s) from CSV' + (autoMatched > 0 ? (' · auto-linked ' + autoMatched + ' server image(s)!') : '.'), 'ok');
   });
 
   $('btnExportCsv').addEventListener('click', () => {
