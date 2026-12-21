@@ -60,7 +60,13 @@
     const s = String(ref || '').trim();
     if (!s) return '';
     if (/^https?:\/\//i.test(s) || /^data:/i.test(s) || s.startsWith('/')) return s;
-    if (s.startsWith('assets/')) return '../' + s;
+    if (s.startsWith('assets/')) {
+      try {
+        return new URL('../' + s, window.location.href).href;
+      } catch (e) {
+        return '../' + s;
+      }
+    }
     return s;
   }
 
@@ -1740,7 +1746,8 @@
 
   // Caller controls
   $('btnLaunchDisplay').addEventListener('click', () => {
-    window.open('../display/', 'BingoStudioDisplay', 'width=1280,height=760');
+    const w = window.open('../display/', 'BingoStudioDisplay', 'width=1280,height=760');
+    if (w) sync.registerPeerWindow(w);
     setTimeout(broadcastDisplayState, 600);
   });
   $('btnDrawNext').addEventListener('click', handleDrawNext);
