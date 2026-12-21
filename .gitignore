@@ -1,0 +1,41 @@
+# Secrets & environment config (NEVER commit!)
+/config.php
+/backend/config.php
+/backend/config.local.php
+config.local.php
+.env
+.env.*
+env.json
+bingo-secrets/
+
+# PHP & Composer
+vendor/
+composer.phar
+*.log
+
+# Node / Web tooling
+node_modules/
+dist/
+.cache/
+
+# Android / Gradle / IntelliJ
+android/local.properties
+android/.gradle/
+android/build/
+android/app/build/
+android/.idea/
+*.iml
+*.jks
+*.keystore
+*.aab
+*.apk
+google-services.json
+
+# OS & Editor clutter
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*~
+.vscode/
+.idea/
