@@ -1,5 +1,6 @@
 # Google Cast Custom Message Protocol
 
+- **Application ID:** `1FFED2B5`
 - **Namespace:** `urn:x-cast:com.custombingo.game`
 - **Transport:** UTF-8 JSON over Google Cast CAF Custom Message Bus
 - **Receiver:** `web/cast-receiver/index.html` (Chromecast, Google TV, Android TV, Nest Hub)

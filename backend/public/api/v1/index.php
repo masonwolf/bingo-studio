@@ -50,7 +50,7 @@ try {
             'needsOwnerSetup' => Auth::needsOwnerSetup($pdo),
             'user' => $ctx['user'],
             'csrfToken' => $csrf,
-            'defaultCastAppId' => (string)Config::get('cast_app_id', ''),
+            'defaultCastAppId' => (trim((string)Config::get('cast_app_id', '')) ?: '1FFED2B5'),
         ]);
     }
 
