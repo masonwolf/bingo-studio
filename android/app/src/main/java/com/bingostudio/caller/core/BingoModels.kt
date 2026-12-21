@@ -62,6 +62,7 @@ data class CatalogPackSummary(
     val id: Int,
     val name: String,
     val description: String = "",
+    val isPublished: Boolean = true,
     val itemCount: Int = 0,
     val defaultColumns: LibraryColumns = LibraryColumns()
 )

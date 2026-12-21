@@ -1598,6 +1598,9 @@
   // ==================== SHARED CATALOG MODAL ====================
   async function openCatalogModal() {
     $('catalogModal').style.display = 'flex';
+    $('catalogModalDesc').textContent = isOwnerUser()
+      ? 'Import any Published or Unpublished (Admin Only) catalog pack into your own playable & printable library. Non-admin users only see published packs.'
+      : 'Import any curated pack into your own playable & printable library. Choose whether your copy uses a FREE center space.';
     const grid = $('catalogPacksGrid');
     grid.innerHTML = '<div class="card-desc">Loading Shared Catalog…</div>';
     try {
@@ -1615,7 +1618,7 @@
         const cols = (p.defaultColumns && p.defaultColumns.labels) || Core.DEFAULT_COLUMN_CODES;
         const colors = (p.defaultColumns && p.defaultColumns.colors) || Core.DEFAULT_COLUMN_COLORS;
         const pills = colors.map((c, i) => '<span class="col-badge" style="background:' + c + '; color:' + Core.getContrastTextColor(c) + ';">' + esc(cols[i] || Core.DEFAULT_COLUMN_CODES[i]) + '</span>').join(' ');
-        const draftBadge = !p.isPublished ? ' <span class="catalog-badge-draft">Draft</span>' : '';
+        const draftBadge = !p.isPublished ? ' <span class="catalog-badge-draft">Unpublished (Admin)</span>' : '';
         card.innerHTML =
           '<div>' +
             '<div style="display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap;">' +
@@ -1638,7 +1641,8 @@
 
   async function openImportPackModal(packSummary) {
     $('importPackId').value = String(packSummary.id);
-    $('importPackTitle').textContent = 'Import "' + packSummary.name + '"';
+    const isDraft = packSummary.isPublished === false;
+    $('importPackTitle').textContent = 'Import "' + packSummary.name + '"' + (isDraft ? ' (Unpublished)' : '');
     $('importPackName').value = packSummary.name;
     $('importPackFree').checked = true;
     const thSel = $('importPackTheme');
@@ -1740,45 +1744,60 @@
     }
   }
 
+  async function saveCatalogPackNow(pack) {
+    if (!pack || !isOwnerUser()) return;
+    clearTimeout(state.catalogSaveTimer);
+    state.catalogSaveTimer = null;
+    $('catalogSaveIndicator').textContent = 'Saving…';
+    try {
+      const res = await Api.request('/catalog/save', {
+        method: 'POST',
+        body: {
+          id: pack.id,
+          name: (pack.name || '').trim() || 'Untitled Pack',
+          description: pack.description || '',
+          isPublished: Boolean(pack.isPublished),
+          defaultColumns: pack.defaultColumns,
+          items: pack.items || []
+        }
+      });
+      if (res.pack && state.activeCatalogPack && Number(state.activeCatalogPack.id) === Number(pack.id)) {
+        // Preserve in-memory _csvImageHint across saves so subsequent batch uploads can strictly match exact CSV filenames
+        const hintByKey = new Map();
+        (pack.items || []).forEach((it) => {
+          if (it._csvImageHint) hintByKey.set(Core.getItemKey(it), it._csvImageHint);
+        });
+        (res.pack.items || []).forEach((it) => {
+          const h = hintByKey.get(Core.getItemKey(it));
+          if (h) it._csvImageHint = h;
+        });
+        state.activeCatalogPack = res.pack;
+        updateCatalogSummaryInList(res.pack);
+      }
+      $('catalogSaveIndicator').textContent = 'Saved';
+      renderCatalogSelectDropdown();
+      updateCatalogStatusBanner();
+    } catch (err) {
+      $('catalogSaveIndicator').textContent = 'Save failed';
+      toast('Could not save catalog pack: ' + err.message, 'err');
+    }
+  }
+
   function scheduleCatalogSave() {
     const pack = state.activeCatalogPack;
     if (!pack || !isOwnerUser()) return;
     $('catalogSaveIndicator').textContent = 'Saving…';
     clearTimeout(state.catalogSaveTimer);
-    state.catalogSaveTimer = setTimeout(async () => {
-      try {
-        const res = await Api.request('/catalog/save', {
-          method: 'POST',
-          body: {
-            id: pack.id,
-            name: (pack.name || '').trim() || 'Untitled Pack',
-            description: pack.description || '',
-            isPublished: Boolean(pack.isPublished),
-            defaultColumns: pack.defaultColumns,
-            items: pack.items || []
-          }
-        });
-        if (res.pack && state.activeCatalogPack && Number(state.activeCatalogPack.id) === Number(pack.id)) {
-          // Preserve in-memory _csvImageHint across saves so subsequent batch uploads can strictly match exact CSV filenames
-          const hintByKey = new Map();
-          (pack.items || []).forEach((it) => {
-            if (it._csvImageHint) hintByKey.set(Core.getItemKey(it), it._csvImageHint);
-          });
-          (res.pack.items || []).forEach((it) => {
-            const h = hintByKey.get(Core.getItemKey(it));
-            if (h) it._csvImageHint = h;
-          });
-          state.activeCatalogPack = res.pack;
-          updateCatalogSummaryInList(res.pack);
-        }
-        $('catalogSaveIndicator').textContent = 'Saved';
-        renderCatalogSelectDropdown();
-        updateCatalogStatusBanner();
-      } catch (err) {
-        $('catalogSaveIndicator').textContent = 'Save failed';
-        toast('Could not save catalog pack: ' + err.message, 'err');
-      }
+    state.catalogSaveTimer = setTimeout(() => {
+      state.catalogSaveTimer = null;
+      saveCatalogPackNow(pack);
     }, 350);
+  }
+
+  async function flushPendingCatalogSave() {
+    if (state.catalogSaveTimer && state.activeCatalogPack) {
+      await saveCatalogPackNow(state.activeCatalogPack);
+    }
   }
 
   function renderCatalogSelectDropdown() {
@@ -1813,7 +1832,7 @@
     banner.className = 'status-banner';
     if (items.length < 24) {
       banner.classList.add('info');
-      txt.textContent = 'Draft in progress — add ' + (24 - items.length) + ' more item(s) to reach the 24-item minimum required to publish. (' + withImgs + ' with images · ' + importStr + ')';
+      txt.textContent = 'Unpublished Draft (Admin Only) — add ' + (24 - items.length) + ' more item(s) to publish for all users. Admins can still import drafts to their own Libraries anytime. (' + withImgs + ' with images · ' + importStr + ')';
     } else if (!val.valid) {
       banner.classList.add('warn');
       txt.textContent = 'Column balance warning — ensure at least 5 items per column (4 in middle column) so imported libraries play cleanly. (' + items.length + ' items · ' + importStr + ')';
@@ -1822,7 +1841,7 @@
       txt.textContent = 'Published in Shared Catalog! ' + items.length + ' items (' + (withImgs === 0 ? 'text-only gradients' : (withImgs + ' with curated/HTTPS images')) + ') · ' + importStr + '. Users pick FREE space & card theme on import.';
     } else {
       banner.classList.add('warn');
-      txt.textContent = 'Draft (Admin Only) — ' + items.length + ' items ready (' + (withImgs === 0 ? 'text-only gradients' : (withImgs + ' with images')) + ') · Check "Published" above to share with all Studio users.';
+      txt.textContent = 'Unpublished (Admin Only) — ' + items.length + ' items ready (' + (withImgs === 0 ? 'text-only gradients' : (withImgs + ' with images')) + '). Admins can import this pack to their own Libraries now, or check "Published" to share with all users.';
     }
   }
 
@@ -2499,6 +2518,7 @@
 
   // ==================== CATALOG BUILDER EVENT WIRING (ADMIN ONLY) ====================
   $('catalogSelect').addEventListener('change', async (e) => {
+    await flushPendingCatalogSave();
     const id = parseInt(e.target.value, 10) || null;
     if (id) await loadActiveCatalogPack(id);
   });
@@ -2550,12 +2570,14 @@
   $('btnSeedStarterPacks').addEventListener('click', handleSeedStarterPacks);
   $('btnEmptySeedStarters').addEventListener('click', handleSeedStarterPacks);
 
-  $('btnImportActivePack').addEventListener('click', () => {
+  $('btnImportActivePack').addEventListener('click', async () => {
+    await flushPendingCatalogSave();
     const pack = state.activeCatalogPack;
     if (!pack) return;
     openImportPackModal({
       id: pack.id,
       name: pack.name,
+      isPublished: Boolean(pack.isPublished),
       itemCount: (pack.items || []).length
     });
   });

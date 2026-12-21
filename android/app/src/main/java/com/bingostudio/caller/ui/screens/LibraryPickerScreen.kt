@@ -315,7 +315,22 @@ fun LibraryPickerScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(pack.name, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(pack.name, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                        if (!pack.isPublished) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(999.dp))
+                                                    .background(Color(0x33F59E0B))
+                                                    .padding(horizontal = 7.dp, vertical = 2.dp)
+                                            ) {
+                                                Text("Unpublished", color = Color(0xFFFDE68A), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                            }
+                                        }
+                                    }
                                     if (pack.description.isNotBlank()) {
                                         Text(pack.description, color = BingoColors.Muted, fontSize = 12.sp)
                                     }
