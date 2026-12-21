@@ -1,0 +1,982 @@
+/**
+ * Custom Bingo Studio — Second-Screen Audience Display Controller
+ *
+ * Renders:
+ *  - Left stage (default 50%): Most recently drawn picture with label overlaid on top + Column 1-5 badge
+ *  - Draggable divider (20%-80%, double-click to reset to 50/50)
+ *  - Right board (default 50%): All library labels across 5 columns (black = uncalled, rainbow pastel = called)
+ *  - Bottom bar: 5 most recent calls, ordered most-recent on the furthest left
+ *  - Full-screen configurable flashing BINGO / No-Bingo overlay + single-screen Verify modal
+ *
+ * Keyboard Shortcuts (works in both 2-screen synced mode & 1-screen standalone mode):
+ *  - "+" (or "=" / Numpad +): Draw Next (and dismiss any active BINGO/No-Bingo overlay)
+ *  - "v": Open Verify Card modal
+ *  - "x": Reset game (clears drawn calls & overlay)
+ *  - "Esc": Close Verify modal or dismiss overlay
+ */
+(function () {
+  'use strict';
+
+  const dom = {
+    title: document.getElementById('displayTitle'),
+    counter: document.getElementById('displayCounter'),
+    gameCodeBadge: document.getElementById('displayGameCodeBadge'),
+    gameCodeUrl: document.getElementById('displayJoinUrl'),
+    gameCodeVal: document.getElementById('displayGameCodeVal'),
+    displayGrid: document.getElementById('displayGrid'),
+    splitDivider: document.getElementById('splitDivider'),
+    stageBox: document.getElementById('stageBox'),
+    stageWaiting: document.getElementById('stageWaiting'),
+    stageWaitingDefault: document.getElementById('stageWaitingDefault'),
+    stageJoinQrWrap: document.getElementById('stageJoinQrWrap'),
+    stageJoinQrBox: document.getElementById('stageJoinQrBox'),
+    stageJoinQrUrl: document.getElementById('stageJoinQrUrl'),
+    stageJoinQrCode: document.getElementById('stageJoinQrCode'),
+    stageBackdrop: document.getElementById('stageBackdrop'),
+    stageImageWrap: document.getElementById('stageImageWrap'),
+    stageImage: document.getElementById('stageImage'),
+    stageOverlay: document.getElementById('stageOverlay'),
+    stageColumnBadge: document.getElementById('stageColumnBadge'),
+    stageNumberBadge: document.getElementById('stageNumberBadge'),
+    stageLabel: document.getElementById('stageLabel'),
+    boardColumns: document.getElementById('boardColumns'),
+    recentCallsTrack: document.getElementById('recentCallsTrack'),
+    fullscreenBtn: document.getElementById('fullscreenBtn'),
+    resultOverlay: document.getElementById('resultOverlay'),
+    resultOverlayTitle: document.getElementById('resultOverlayTitle'),
+    resultOverlayDetail: document.getElementById('resultOverlayDetail'),
+    resultOverlayHints: document.getElementById('resultOverlayHints'),
+    verifyModalBackdrop: document.getElementById('verifyModalBackdrop'),
+    modalCloseBtn: document.getElementById('modalCloseBtn'),
+    modalSeedInput: document.getElementById('modalSeedInput'),
+    modalVerifyBtn: document.getElementById('modalVerifyBtn'),
+    modalInlineFeedback: document.getElementById('modalInlineFeedback')
+  };
+
+  let lastRenderedDrawKey = null;
+  let lastRenderedQrUrl = null;
+  let lastState = null;
+  let receivedCallerState = false;
+  let lastCallerContactTs = 0;
+
+  // Read optional ?code=XXXX directly from the display URL (works even across devices/browsers)
+  const urlGameCode = (function () {
+    try {
+      const p = new URLSearchParams(window.location.search);
+      const raw = (p.get('code') || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+      return (raw.length >= 3 && raw.length <= 10) ? raw : null;
+    } catch (e) {
+      return null;
+    }
+  })();
+
+  function readLocalStorageGameCode() {
+    try {
+      const raw = (window.localStorage.getItem('custom-bingo-active-game-code') || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+      return (raw.length >= 3 && raw.length <= 10) ? raw : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  // Standalone 1-screen local cache (loaded from IndexedDB)
+  let localLib = null;
+  let localGameState = { libraryId: null, drawnKeys: [] };
+  let localDisplayConfig = {};
+  let localFreeSpace = true;
+  let localOverlayState = null;
+  let localPublishedGame = null;
+  let displayCsrfToken = null;
+
+  // Fetch CSRF token silently (shares browser session cookie with Studio) for standalone mode
+  (function initDisplayAuthToken() {
+    try {
+      fetch('api.php?action=auth_status', { credentials: 'same-origin', cache: 'no-store' })
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          if (d && d.ok && d.csrfToken) displayCsrfToken = d.csrfToken;
+        })
+        .catch(function () {});
+    } catch (e) {}
+  })();
+
+  function isCallerConnected() {
+    return (Date.now() - lastCallerContactTs) < 8500;
+  }
+
+  function applyTheme(theme) {
+    document.body.classList.remove('theme-dark', 'theme-light', 'theme-hall');
+    if (theme === 'light') document.body.classList.add('theme-light');
+    else if (theme === 'hall') document.body.classList.add('theme-hall');
+    else document.body.classList.add('theme-dark');
+  }
+
+  function itemKey(it) {
+    if (!it) return '';
+    if (it.key) return it.key;
+    return String(Number(it.number)) + '|' + String(it.label || '').trim().toLowerCase();
+  }
+
+  /**
+   * Compute one uniform font size for ALL cells on the 5-column flashboard
+   * based on available cell height. Labels longer than their cell cleanly clip
+   * at the right boundary via CSS overflow: hidden / text-overflow: clip.
+   */
+  function fitBoardText() {
+    const sampleCell = dom.boardColumns.querySelector('.board-cell:not(.filler)');
+    if (!sampleCell) return;
+
+    const cellH = sampleCell.getBoundingClientRect().height;
+    if (cellH <= 0) return;
+
+    const scale = Math.max(0.5, Math.min(2.0, parseFloat(localDisplayConfig.boardFontScale) || 1.0));
+    const basePx = Math.max(9.5, Math.min(22, cellH * 0.52));
+    const maxAllowed = Math.max(9.5, cellH * 0.9);
+    const uniformPx = Math.max(6.5, Math.min(maxAllowed, Math.min(44, basePx * scale)));
+    dom.boardColumns.style.setProperty('--board-font-size', uniformPx.toFixed(1) + 'px');
+  }
+
+  /**
+   * Draggable 50/50 split divider between current call picture (left)
+   * and labels flashboard (right). Persists preference in localStorage;
+   * double-click resets cleanly to 50%.
+   */
+  function setupSplitDivider() {
+    const SPLIT_STORAGE_KEY = 'custom-bingo-display-split-pct';
+    let currentPct = 50;
+
+    function applySplit(pct, save) {
+      currentPct = Math.max(20, Math.min(80, Math.round(pct * 10) / 10));
+      dom.displayGrid.style.setProperty('--split-left', currentPct + '%');
+      if (save) {
+        try { localStorage.setItem(SPLIT_STORAGE_KEY, String(currentPct)); } catch (e) {}
+      }
+    }
+
+    try {
+      const saved = parseFloat(localStorage.getItem(SPLIT_STORAGE_KEY));
+      if (Number.isFinite(saved) && saved >= 20 && saved <= 80) {
+        applySplit(saved, false);
+      } else {
+        applySplit(50, false);
+      }
+    } catch (e) {
+      applySplit(50, false);
+    }
+
+    let dragging = false;
+
+    dom.splitDivider.addEventListener('pointerdown', function (evt) {
+      dragging = true;
+      document.body.classList.add('is-resizing');
+      dom.splitDivider.setPointerCapture(evt.pointerId);
+      evt.preventDefault();
+    });
+
+    dom.splitDivider.addEventListener('pointermove', function (evt) {
+      if (!dragging) return;
+      const rect = dom.displayGrid.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const pct = ((evt.clientX - rect.left) / rect.width) * 100;
+      applySplit(pct, false);
+    });
+
+    function stopDrag() {
+      if (!dragging) return;
+      dragging = false;
+      document.body.classList.remove('is-resizing');
+      applySplit(currentPct, true);
+    }
+
+    dom.splitDivider.addEventListener('pointerup', stopDrag);
+    dom.splitDivider.addEventListener('pointercancel', stopDrag);
+
+    dom.splitDivider.addEventListener('dblclick', function () {
+      applySplit(50, true);
+    });
+  }
+
+  setupSplitDivider();
+
+  function resolveColumnLabels(arr) {
+    if (window.BingoCore && window.BingoCore.resolveColumnShortCodes) {
+      return window.BingoCore.resolveColumnShortCodes(arr);
+    }
+    const defaults = ['B', 'I', 'N', 'G', 'O'];
+    const out = [];
+    for (let i = 0; i < 5; i++) {
+      const raw = (Array.isArray(arr) && arr[i] !== undefined && arr[i] !== null) ? String(arr[i]).trim() : '';
+      out.push(raw || defaults[i]);
+    }
+    return out;
+  }
+
+  function resolveColumnFullNames(arr) {
+    if (window.BingoCore && window.BingoCore.resolveColumnFullNames) {
+      return window.BingoCore.resolveColumnFullNames(arr);
+    }
+    const out = [];
+    for (let i = 0; i < 5; i++) {
+      const raw = (Array.isArray(arr) && arr[i] !== undefined && arr[i] !== null) ? String(arr[i]).trim() : '';
+      out.push(raw);
+    }
+    return out;
+  }
+
+  function resolveColumnColors(arr) {
+    if (window.BingoCore && window.BingoCore.resolveColumnColors) {
+      return window.BingoCore.resolveColumnColors(arr);
+    }
+    const defaults = ['#fca5a5', '#fdba74', '#fef08a', '#86efac', '#93c5fd'];
+    const out = [];
+    for (let i = 0; i < 5; i++) {
+      const raw = (Array.isArray(arr) && arr[i] !== undefined && arr[i] !== null) ? String(arr[i]).trim() : '';
+      out.push(/^#[0-9a-fA-F]{6}$/.test(raw) ? raw : defaults[i]);
+    }
+    return out;
+  }
+
+  function applyColumnColorsToRoot(colors) {
+    const resolved = resolveColumnColors(colors);
+    const root = document.documentElement;
+    for (let i = 0; i < 5; i++) {
+      const hex = resolved[i];
+      const text = (window.BingoCore && window.BingoCore.getContrastTextColor)
+        ? window.BingoCore.getContrastTextColor(hex)
+        : '#111827';
+      root.style.setProperty('--col' + (i + 1) + '-bg', hex);
+      root.style.setProperty('--col' + (i + 1) + '-text', text);
+    }
+    return resolved;
+  }
+
+  function renderBoard(allItems, calledKeySet, currentKey, columnLabels, columnFullNames) {
+    if (!Array.isArray(allItems) || allItems.length === 0) {
+      dom.boardColumns.innerHTML = '<div class="board-empty">Load a library in the Caller Console to show all labels here.</div>';
+      return;
+    }
+
+    const colNames = resolveColumnLabels(columnLabels);
+    const colFull = resolveColumnFullNames(columnFullNames);
+    const cols = [[], [], [], [], []];
+    for (let i = 0; i < allItems.length; i++) {
+      const it = allItems[i];
+      const cIdx = Math.max(0, Math.min(4, (Number(it.column) || 1) - 1));
+      cols[cIdx].push(it);
+    }
+
+    let maxRows = 1;
+    for (let c = 0; c < 5; c++) {
+      cols[c].sort(function (a, b) {
+        const diff = Number(a.number) - Number(b.number);
+        if (diff !== 0) return diff;
+        return String(a.label || '').localeCompare(String(b.label || ''));
+      });
+      if (cols[c].length > maxRows) maxRows = cols[c].length;
+    }
+
+    const frag = document.createDocumentFragment();
+    for (let c = 0; c < 5; c++) {
+      const colNum = c + 1;
+      const colWrap = document.createElement('div');
+      colWrap.className = 'board-col';
+
+      const hdr = document.createElement('div');
+      hdr.className = 'board-col-header col-' + colNum;
+      hdr.textContent = colNames[c];
+      hdr.title = colFull[c] ? (colNames[c] + ' — ' + colFull[c]) : colNames[c];
+      colWrap.appendChild(hdr);
+
+      const cellsWrap = document.createElement('div');
+      cellsWrap.className = 'board-col-cells';
+      cellsWrap.style.gridTemplateRows = 'repeat(' + maxRows + ', minmax(0, 1fr))';
+
+      for (let r = 0; r < maxRows; r++) {
+        const cell = document.createElement('div');
+        if (r < cols[c].length) {
+          const it = cols[c][r];
+          const k = itemKey(it);
+          const isCalled = calledKeySet.has(k);
+          const isLatest = currentKey && k === currentKey;
+
+          cell.className = 'board-cell col-' + colNum +
+            (isCalled ? ' called' : '') +
+            (isLatest ? ' latest' : '');
+          cell.title = '#' + it.number + ' — ' + it.label;
+
+          const span = document.createElement('span');
+          span.className = 'board-cell-text';
+          span.textContent = it.label;
+          cell.appendChild(span);
+        } else {
+          cell.className = 'board-cell filler';
+        }
+        cellsWrap.appendChild(cell);
+      }
+
+      colWrap.appendChild(cellsWrap);
+      frag.appendChild(colWrap);
+    }
+
+    dom.boardColumns.innerHTML = '';
+    dom.boardColumns.appendChild(frag);
+
+    fitBoardText();
+    requestAnimationFrame(fitBoardText);
+  }
+
+  function renderRecentCallsBar(drawnItems, includeCurrent, columnLabels) {
+    const colNames = resolveColumnLabels(columnLabels);
+    const allDrawn = Array.isArray(drawnItems) ? drawnItems : [];
+    const pool = (includeCurrent === false && allDrawn.length > 0)
+      ? allDrawn.slice(0, -1)
+      : allDrawn;
+    const recent = pool.slice(-5).reverse();
+    const frag = document.createDocumentFragment();
+
+    for (let i = 0; i < 5; i++) {
+      const slot = document.createElement('div');
+      if (i < recent.length) {
+        const it = recent[i];
+        const colNum = Math.max(1, Math.min(5, Number(it.column) || 1));
+        slot.className = 'recent-slot col-' + colNum + (i === 0 && includeCurrent !== false ? ' most-recent' : '');
+
+        const tag = document.createElement('span');
+        tag.className = 'recent-col-tag';
+        tag.textContent = colNames[colNum - 1];
+
+        const lbl = document.createElement('span');
+        lbl.className = 'recent-label';
+        lbl.textContent = it.label;
+
+        slot.appendChild(tag);
+        slot.appendChild(lbl);
+      } else {
+        slot.className = 'recent-slot empty';
+        slot.innerHTML = '<span class="recent-empty-dash">—</span>';
+      }
+      frag.appendChild(slot);
+    }
+
+    dom.recentCallsTrack.innerHTML = '';
+    dom.recentCallsTrack.appendChild(frag);
+  }
+
+  function renderResultOverlay(overlayState, cfg) {
+    const enabled = cfg.enableBingoFlash !== false;
+    if (!overlayState || !enabled) {
+      dom.resultOverlay.style.display = 'none';
+      dom.resultOverlay.classList.remove('is-bingo', 'is-no-bingo');
+      return;
+    }
+
+    const isBingo = overlayState.type === 'bingo';
+    const speedSec = Math.max(0.15, Math.min(3, parseFloat(cfg.bingoFlashSpeed) || 0.65));
+
+    dom.resultOverlay.style.display = 'flex';
+    dom.resultOverlay.classList.toggle('is-bingo', isBingo);
+    dom.resultOverlay.classList.toggle('is-no-bingo', !isBingo);
+
+    if (isBingo) {
+      const msg = (cfg.bingoMessage !== undefined && String(cfg.bingoMessage).trim() !== '')
+        ? String(cfg.bingoMessage).trim()
+        : 'BINGO';
+      const color = cfg.bingoColor || '#fbbf24';
+      dom.resultOverlay.style.setProperty('--overlay-color', color);
+      dom.resultOverlay.style.setProperty('--flash-speed', speedSec + 's');
+      dom.resultOverlayTitle.textContent = msg;
+      dom.resultOverlayDetail.textContent = overlayState.detailText || ('Card #' + overlayState.seed);
+      dom.resultOverlayHints.innerHTML =
+        'Press <kbd>+</kbd> to continue current game · Press <kbd>X</kbd> to reset game · <kbd>Esc</kbd> to dismiss';
+    } else {
+      const msg = (cfg.noBingoMessage !== undefined && String(cfg.noBingoMessage).trim() !== '')
+        ? String(cfg.noBingoMessage).trim()
+        : 'No Bingo';
+      const color = cfg.noBingoColor || '#f87171';
+      dom.resultOverlay.style.setProperty('--overlay-color', color);
+      dom.resultOverlayTitle.textContent = msg;
+      dom.resultOverlayDetail.textContent = overlayState.detailText || ('Card #' + overlayState.seed);
+      dom.resultOverlayHints.innerHTML =
+        'Press <kbd>+</kbd> to draw next · Press <kbd>V</kbd> to verify another · <kbd>Esc</kbd> to dismiss';
+    }
+  }
+
+  function buildFallbackJoinUrl(code) {
+    try {
+      const base = new URL('./', window.location.href);
+      if (base.protocol === 'http:' || base.protocol === 'https:') {
+        if (code) base.searchParams.set('code', code);
+        return base.toString();
+      }
+      const u = new URL('play.html', window.location.href);
+      if (code) u.searchParams.set('code', code);
+      return u.toString();
+    } catch (e) {
+      return code ? ('play.html?code=' + encodeURIComponent(code)) : 'play.html';
+    }
+  }
+
+  function renderPreGameQr(showCode, gameCode, joinUrlFull, joinUrlShort) {
+    if (!dom.stageJoinQrWrap || !dom.stageWaitingDefault) return;
+    if (showCode && gameCode && window.BingoQR) {
+      const targetUrl = joinUrlFull || buildFallbackJoinUrl(gameCode);
+      dom.stageWaitingDefault.style.display = 'none';
+      dom.stageJoinQrWrap.style.display = 'flex';
+      dom.stageJoinQrCode.textContent = String(gameCode);
+      dom.stageJoinQrUrl.textContent = targetUrl.replace(/^https?:\/\//i, '');
+      if (targetUrl !== lastRenderedQrUrl) {
+        try {
+          dom.stageJoinQrBox.innerHTML = window.BingoQR.toSvgString(targetUrl, { quietZone: 4 });
+          lastRenderedQrUrl = targetUrl;
+        } catch (e) {
+          dom.stageJoinQrBox.innerHTML = '';
+          lastRenderedQrUrl = null;
+        }
+      }
+    } else {
+      dom.stageJoinQrWrap.style.display = 'none';
+      dom.stageWaitingDefault.style.display = 'flex';
+    }
+  }
+
+  function renderState(state) {
+    if (!state) return;
+    lastState = state;
+    const cfg = state.displayConfig || {};
+    localDisplayConfig = Object.assign({}, localDisplayConfig, cfg);
+    if (typeof state.freeSpace === 'boolean') {
+      localFreeSpace = state.freeSpace;
+    }
+
+    const current = state.currentItem || null;
+    const drawnItems = Array.isArray(state.drawnItems) ? state.drawnItems : [];
+    const allItems = Array.isArray(state.allItems) && state.allItems.length > 0
+      ? state.allItems
+      : drawnItems;
+    const totalCount = Number(state.totalLibraryCount) || allItems.length || 0;
+
+    applyTheme(cfg.theme || 'dark');
+    dom.title.textContent = cfg.title || 'CUSTOM BINGO';
+    dom.counter.textContent = totalCount > 0
+      ? (drawnItems.length + ' / ' + totalCount + ' called')
+      : (drawnItems.length + ' called');
+
+    // Projected Game Code badge for mobile players (always shown when a Game Code is active)
+    const effectiveGameCode = state.gameCode || urlGameCode || null;
+    const showCode = Boolean(effectiveGameCode);
+    if (showCode) {
+      dom.gameCodeBadge.style.display = 'inline-flex';
+      dom.gameCodeVal.textContent = String(effectiveGameCode);
+      if (state.joinUrlShort && !/^127\.0\.0\.1|^localhost/i.test(state.joinUrlShort)) {
+        dom.gameCodeUrl.textContent = state.joinUrlShort + ' ·';
+        dom.gameCodeUrl.style.display = 'inline';
+      } else {
+        dom.gameCodeUrl.textContent = 'Phone Play ·';
+        dom.gameCodeUrl.style.display = 'inline';
+      }
+    } else {
+      dom.gameCodeBadge.style.display = 'none';
+    }
+
+    const resolvedColors = applyColumnColorsToRoot(state.columnColors);
+    const colNames = resolveColumnLabels(state.columnLabels);
+    const colFullNames = resolveColumnFullNames(state.columnFullNames);
+
+    // Left Stage: Current drawn picture with label overlaid on top (or column gradient for text-only, or pre-game QR)
+    if (!current) {
+      lastRenderedDrawKey = null;
+      dom.stageBox.classList.remove('text-only-draw');
+      dom.stageBox.style.background = '';
+      dom.stageLabel.style.color = '';
+      dom.stageLabel.style.textShadow = '';
+      dom.stageWaiting.style.display = 'flex';
+      dom.stageBackdrop.style.display = 'none';
+      dom.stageImageWrap.style.display = 'none';
+      dom.stageOverlay.style.display = 'none';
+      renderPreGameQr(showCode, effectiveGameCode, state.joinUrlFull || null, state.joinUrlShort || null);
+    } else {
+      dom.stageWaiting.style.display = 'none';
+      dom.stageOverlay.style.display = 'flex';
+
+      const drawKey = itemKey(current) + ':' + drawnItems.length;
+      if (drawKey !== lastRenderedDrawKey) {
+        lastRenderedDrawKey = drawKey;
+        dom.stageBox.classList.remove('animate-draw');
+        void dom.stageBox.offsetWidth;
+        dom.stageBox.classList.add('animate-draw');
+      }
+
+      const colIdx = (current.column >= 1 && current.column <= 5) ? (current.column - 1) : 0;
+
+      function applyTextOnlyGradientStage() {
+        dom.stageBox.classList.add('text-only-draw');
+        dom.stageBackdrop.style.display = 'none';
+        dom.stageImageWrap.style.display = 'none';
+        const grad = (window.BingoCore && window.BingoCore.buildColumnGradient)
+          ? window.BingoCore.buildColumnGradient(resolvedColors[colIdx])
+          : { background: resolvedColors[colIdx], textColor: '#111827', textShadow: 'none' };
+        dom.stageBox.style.background = grad.background;
+        dom.stageLabel.style.color = grad.textColor;
+        dom.stageLabel.style.textShadow = grad.textShadow;
+      }
+
+      if (current.imageDataUrl) {
+        dom.stageBox.classList.remove('text-only-draw');
+        dom.stageBox.style.background = '';
+        dom.stageLabel.style.color = '';
+        dom.stageLabel.style.textShadow = '';
+        dom.stageBackdrop.style.display = 'block';
+        dom.stageBackdrop.style.backgroundImage = 'url("' + current.imageDataUrl + '")';
+        dom.stageImageWrap.style.display = 'flex';
+        dom.stageImage.onerror = function () {
+          applyTextOnlyGradientStage();
+        };
+        dom.stageImage.src = current.imageDataUrl;
+        dom.stageImage.alt = current.label || '';
+        dom.stageImage.classList.toggle('fit-contain', cfg.imageFit === 'contain');
+      } else {
+        dom.stageImage.onerror = null;
+        applyTextOnlyGradientStage();
+      }
+
+      dom.stageColumnBadge.className = 'stage-column-badge';
+      if (current.column >= 1 && current.column <= 5) {
+        dom.stageColumnBadge.style.display = 'inline-flex';
+        dom.stageColumnBadge.classList.add('col-' + current.column);
+        dom.stageColumnBadge.textContent = colFullNames[colIdx] || colNames[colIdx];
+      } else {
+        dom.stageColumnBadge.style.display = 'none';
+      }
+
+      if (cfg.showNumberOnOverlay === false) {
+        dom.stageNumberBadge.style.display = 'none';
+      } else {
+        dom.stageNumberBadge.style.display = 'inline-flex';
+        dom.stageNumberBadge.textContent = '#' + current.number;
+      }
+
+      dom.stageLabel.textContent = current.label || '';
+    }
+
+    const calledKeySet = new Set();
+    for (let i = 0; i < drawnItems.length; i++) {
+      calledKeySet.add(itemKey(drawnItems[i]));
+    }
+    const currentKey = current ? itemKey(current) : null;
+
+    renderBoard(allItems, calledKeySet, currentKey, colNames, colFullNames);
+    renderRecentCallsBar(drawnItems, cfg.includeCurrentInHistory !== false, colNames);
+    renderResultOverlay(state.overlayState || null, cfg);
+  }
+
+  // ==================== VERIFY MODAL & SINGLE-SCREEN ACTIONS ====================
+  function isVerifyModalOpen() {
+    return dom.verifyModalBackdrop.style.display === 'flex';
+  }
+
+  function openVerifyModal() {
+    dom.modalInlineFeedback.style.display = 'none';
+    dom.verifyModalBackdrop.style.display = 'flex';
+    dom.modalSeedInput.value = '';
+    setTimeout(function () {
+      dom.modalSeedInput.focus();
+    }, 20);
+  }
+
+  function closeVerifyModal() {
+    dom.verifyModalBackdrop.style.display = 'none';
+  }
+
+  function showModalFeedback(kind, text) {
+    dom.modalInlineFeedback.className = 'modal-feedback ' + kind;
+    dom.modalInlineFeedback.textContent = text;
+    dom.modalInlineFeedback.style.display = 'block';
+  }
+
+  function buildStandalonePayload() {
+    const items = localLib ? (localLib.items || []) : [];
+    const Core = window.BingoCore;
+    const part = Core ? Core.partitionLibraryIntoColumns(items) : null;
+    const byKey = new Map();
+    const byNum = new Map();
+    items.forEach(function (it) {
+      if (Core) byKey.set(Core.getItemKey(it), it);
+      if (!byNum.has(Number(it.number))) byNum.set(Number(it.number), it);
+    });
+
+    let drawnItems = [];
+    if (localGameState && Array.isArray(localGameState.drawnKeys)) {
+      drawnItems = localGameState.drawnKeys.map(function (k) { return byKey.get(k); }).filter(Boolean);
+    } else if (localGameState && Array.isArray(localGameState.drawnNumbers)) {
+      drawnItems = localGameState.drawnNumbers.map(function (n) { return byNum.get(Number(n)); }).filter(Boolean);
+    }
+
+    const currentItem = drawnItems.length > 0 ? drawnItems[drawnItems.length - 1] : null;
+    const allItems = (part ? part.sorted : items).map(function (it) {
+      const k = Core ? Core.getItemKey(it) : '';
+      return {
+        key: k,
+        number: it.number,
+        label: it.label,
+        column: (part && Core) ? part.columnByKey.get(k) : 1
+      };
+    });
+
+    const effectiveStandaloneCode = (localPublishedGame && localPublishedGame.code) || readLocalStorageGameCode() || urlGameCode || null;
+    return {
+      displayConfig: Object.assign({}, localDisplayConfig),
+      overlayState: localOverlayState ? Object.assign({}, localOverlayState) : null,
+      columnLabels: resolveColumnLabels(localLib && localLib.columnLabels),
+      columnFullNames: resolveColumnFullNames(localLib && localLib.columnFullNames),
+      columnColors: resolveColumnColors(localLib && localLib.columnColors),
+      gameCode: effectiveStandaloneCode,
+      joinUrlFull: effectiveStandaloneCode ? buildFallbackJoinUrl(effectiveStandaloneCode) : null,
+      joinUrlShort: (function () {
+        try {
+          const u = new URL('./', window.location.href);
+          return (u.protocol === 'http:' || u.protocol === 'https:') ? (u.host + u.pathname.replace(/\/+$/, '')) : 'play.html';
+        } catch (e) { return 'play.html'; }
+      })(),
+      freeSpace: localFreeSpace,
+      currentItem: currentItem ? {
+        key: Core ? Core.getItemKey(currentItem) : '',
+        number: currentItem.number,
+        label: currentItem.label,
+        column: (part && Core) ? part.columnByKey.get(Core.getItemKey(currentItem)) : null,
+        imageDataUrl: currentItem.imageDataUrl || ''
+      } : null,
+      allItems: allItems,
+      drawnItems: drawnItems.map(function (it) {
+        const k = Core ? Core.getItemKey(it) : '';
+        return {
+          key: k,
+          number: it.number,
+          label: it.label,
+          column: (part && Core) ? part.columnByKey.get(k) : null
+        };
+      }),
+      totalLibraryCount: items.length
+    };
+  }
+
+  function notifyServerStartedStatus(started) {
+    const code = (localPublishedGame && localPublishedGame.code) || readLocalStorageGameCode() || urlGameCode;
+    if (!code) return;
+    try {
+      const headers = { 'Content-Type': 'application/json' };
+      if (displayCsrfToken) headers['X-CSRF-Token'] = displayCsrfToken;
+      fetch('api.php?action=set_status', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: headers,
+        body: JSON.stringify({ code: code, started: Boolean(started) })
+      }).catch(function () {});
+    } catch (e) {}
+  }
+
+  function triggerDrawNext() {
+    if (isCallerConnected()) {
+      sync.send('CMD_DRAW_NEXT', { ts: Date.now() });
+      return;
+    }
+    // Standalone 1-screen draw
+    if (!localLib || !localLib.items || localLib.items.length === 0) return;
+    localOverlayState = null;
+    const drawnSet = new Set(localGameState.drawnKeys || []);
+    const nextItem = window.BingoCore.drawRandomUnselected(localLib.items, drawnSet);
+    if (nextItem) {
+      localGameState.libraryId = localLib.id;
+      if (!Array.isArray(localGameState.drawnKeys)) localGameState.drawnKeys = [];
+      localGameState.drawnKeys.push(window.BingoCore.getItemKey(nextItem));
+      window.BingoStorage.setKV('gameState', localGameState);
+      if (localGameState.drawnKeys.length === 1) {
+        notifyServerStartedStatus(true);
+      }
+    }
+    renderState(buildStandalonePayload());
+  }
+
+  function triggerResetGame() {
+    if (isCallerConnected()) {
+      sync.send('CMD_RESET_GAME', { ts: Date.now() });
+      return;
+    }
+    localOverlayState = null;
+    localGameState = { libraryId: localLib ? localLib.id : null, drawnKeys: [] };
+    window.BingoStorage.setKV('gameState', localGameState);
+    notifyServerStartedStatus(false);
+    renderState(buildStandalonePayload());
+  }
+
+  function triggerDismissOverlay() {
+    if (isCallerConnected()) {
+      sync.send('CMD_DISMISS_OVERLAY', { ts: Date.now() });
+    }
+    localOverlayState = null;
+    if (lastState) {
+      lastState = Object.assign({}, lastState, { overlayState: null });
+      renderResultOverlay(null, lastState.displayConfig || localDisplayConfig);
+    }
+  }
+
+  function handleModalVerifyResult(res) {
+    if (!res) return;
+    if (!res.ok) {
+      showModalFeedback('err', res.error || 'Could not verify card seed.');
+      return;
+    }
+    const cfg = (lastState && lastState.displayConfig) || localDisplayConfig || {};
+    const flashEnabled = cfg.enableBingoFlash !== false;
+    if (flashEnabled) {
+      closeVerifyModal();
+    } else {
+      const msg = res.hasBingo
+        ? ((cfg.bingoMessage || 'BINGO').trim() || 'BINGO')
+        : ((cfg.noBingoMessage || 'No Bingo').trim() || 'No Bingo');
+      showModalFeedback(res.hasBingo ? 'win' : 'no-win', msg + ' — ' + (res.detailText || ('Card #' + res.seed)));
+    }
+  }
+
+  function submitModalVerification() {
+    const rawSeed = dom.modalSeedInput.value.trim();
+    const freeSpace = Boolean(localFreeSpace);
+    if (!rawSeed) {
+      showModalFeedback('err', 'Please enter a card seed number.');
+      dom.modalSeedInput.focus();
+      return;
+    }
+
+    if (isCallerConnected()) {
+      sync.send('CMD_VERIFY_CARD', { seed: rawSeed, freeSpace: freeSpace });
+      return;
+    }
+
+    // Standalone 1-screen verification
+    try {
+      const items = localLib ? (localLib.items || []) : [];
+      const drawnKeys = localGameState.drawnKeys || [];
+      const lastKey = drawnKeys.length > 0 ? drawnKeys[drawnKeys.length - 1] : null;
+      const result = window.BingoCore.verifyCardBingo(items, rawSeed, drawnKeys, {
+        freeSpace: freeSpace,
+        freeText: 'FREE',
+        lastDrawnKey: lastKey
+      });
+      const linesText = result.winningLines.map(function (w) { return w.name; }).join(' · ');
+      const detailText = result.hasBingo
+        ? ('Card #' + result.seed + ' · ' + linesText + ' (' + result.totalMatched + '/25 matched)')
+        : ('Card #' + result.seed + ' · ' + result.totalMatched + '/25 matched · Closest: ' + result.bestLine.name + ' (' + result.bestLine.matchedCount + '/5)');
+
+      if (localDisplayConfig.enableBingoFlash !== false) {
+        localOverlayState = {
+          type: result.hasBingo ? 'bingo' : 'no-bingo',
+          seed: result.seed,
+          linesText: linesText,
+          detailText: detailText,
+          ts: Date.now()
+        };
+        closeVerifyModal();
+        renderState(buildStandalonePayload());
+      } else {
+        handleModalVerifyResult({ ok: true, hasBingo: result.hasBingo, seed: result.seed, detailText: detailText });
+      }
+    } catch (err) {
+      showModalFeedback('err', err.message);
+    }
+  }
+
+  // Modal UI bindings
+  dom.modalVerifyBtn.addEventListener('click', submitModalVerification);
+  dom.modalCloseBtn.addEventListener('click', closeVerifyModal);
+  dom.modalSeedInput.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      submitModalVerification();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      closeVerifyModal();
+    }
+  });
+  dom.verifyModalBackdrop.addEventListener('click', function (e) {
+    if (e.target === dom.verifyModalBackdrop) closeVerifyModal();
+  });
+
+  // Keyboard shortcuts on Audience Display:
+  // "+" (or "=" / Numpad +) = Draw Next (and dismiss BINGO/No-Bingo overlay to continue)
+  // "v" = Open Verify Card modal
+  // "x" = Reset game
+  // "Esc" = Close modal / dismiss overlay
+  document.addEventListener('keydown', function (e) {
+    if (isVerifyModalOpen()) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeVerifyModal();
+      }
+      return;
+    }
+
+    const tag = (document.activeElement && document.activeElement.tagName || '').toLowerCase();
+    if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+
+    if (e.key === '+' || e.key === '=' || e.code === 'NumpadAdd') {
+      e.preventDefault();
+      triggerDrawNext();
+      return;
+    }
+
+    if (e.key === 'v' || e.key === 'V') {
+      e.preventDefault();
+      openVerifyModal();
+      return;
+    }
+
+    if (e.key === 'x' || e.key === 'X') {
+      e.preventDefault();
+      triggerResetGame();
+      return;
+    }
+
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      triggerDismissOverlay();
+    }
+  });
+
+  // Initialize sync node
+  const sync = window.BingoSync.createSyncNode('display', function (msg) {
+    if (msg.type === 'STATE_UPDATE') {
+      lastCallerContactTs = Date.now();
+      receivedCallerState = true;
+      renderState(msg.payload);
+      sync.send('PONG', { ts: Date.now() });
+    } else if (msg.type === 'PING') {
+      lastCallerContactTs = Date.now();
+      sync.send('PONG', { ts: Date.now() });
+    } else if (msg.type === 'VERIFY_RESULT') {
+      lastCallerContactTs = Date.now();
+      handleModalVerifyResult(msg.payload);
+    }
+  });
+
+  // Fallback load from IndexedDB (supports standalone 1-screen mode & page refresh)
+  async function loadFallbackFromDB() {
+    try {
+      const activeLibId = await window.BingoStorage.getKV('activeLibraryId', null);
+      const libs = await window.BingoStorage.getAllLibraries();
+      localLib = libs.find(function (l) { return l.id === activeLibId; }) || libs[0] || null;
+      const savedGame = await window.BingoStorage.getKV('gameState', null);
+      const savedDisp = await window.BingoStorage.getKV('displayConfig', null);
+      const savedTpl = await window.BingoStorage.getKV('templateConfig', null);
+      const savedPub = await window.BingoStorage.getKV('publishedGame', null);
+      const lsCode = readLocalStorageGameCode();
+      if (savedPub && savedPub.code) {
+        localPublishedGame = savedPub;
+      } else if (lsCode) {
+        localPublishedGame = { code: lsCode };
+      } else if (urlGameCode) {
+        localPublishedGame = { code: urlGameCode };
+      } else {
+        localPublishedGame = null;
+      }
+
+      localDisplayConfig = Object.assign({
+        title: 'CUSTOM BINGO',
+        theme: 'dark',
+        imageFit: 'cover',
+        boardFontScale: 1.0,
+        showNumberOnOverlay: true,
+        includeCurrentInHistory: true,
+        enableBingoFlash: true,
+        bingoMessage: 'BINGO',
+        bingoColor: '#fbbf24',
+        bingoFlashSpeed: 0.65,
+        noBingoMessage: 'No Bingo',
+        noBingoColor: '#f87171',
+        showGameCode: true
+      }, savedDisp || {});
+
+      if (savedTpl && typeof savedTpl.freeSpace === 'boolean') {
+        localFreeSpace = savedTpl.freeSpace;
+        dom.modalFreeSpace.checked = localFreeSpace;
+      }
+
+      if (localLib && savedGame && savedGame.libraryId === localLib.id) {
+        if (Array.isArray(savedGame.drawnKeys)) {
+          localGameState = savedGame;
+        } else if (Array.isArray(savedGame.drawnNumbers)) {
+          const byNum = new Map();
+          (localLib.items || []).forEach(function (it) {
+            if (!byNum.has(Number(it.number))) byNum.set(Number(it.number), window.BingoCore.getItemKey(it));
+          });
+          localGameState = {
+            libraryId: localLib.id,
+            drawnKeys: savedGame.drawnNumbers.map(function (n) { return byNum.get(Number(n)); }).filter(Boolean)
+          };
+        }
+      } else {
+        localGameState = { libraryId: localLib ? localLib.id : null, drawnKeys: [] };
+      }
+
+      // Only render DB fallback if a live STATE_UPDATE from the caller hasn't already arrived
+      if (!receivedCallerState && (localLib || (localPublishedGame && localPublishedGame.code))) {
+        renderState(buildStandalonePayload());
+      }
+    } catch (e) {
+      // ignore fallback errors
+    }
+  }
+
+  // Instant cross-tab fallback if active Game Code changes in localStorage
+  window.addEventListener('storage', function (evt) {
+    if (evt.key !== 'custom-bingo-active-game-code') return;
+    const code = readLocalStorageGameCode();
+    localPublishedGame = code ? { code: code } : null;
+    if (lastState) {
+      renderState(Object.assign({}, lastState, { gameCode: code || urlGameCode || null }));
+    } else {
+      renderState(buildStandalonePayload());
+    }
+  });
+
+  let resizeTimer = null;
+  window.addEventListener('resize', function () {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(fitBoardText, 80);
+  });
+
+  dom.fullscreenBtn.addEventListener('click', function () {
+    if (!document.fullscreenElement) {
+      document.documentElement.requestFullscreen().catch(function () {});
+    } else {
+      document.exitFullscreen().catch(function () {});
+    }
+  });
+
+  document.addEventListener('fullscreenchange', function () {
+    dom.fullscreenBtn.textContent = document.fullscreenElement ? '✕ Exit Fullscreen' : '⛶ Fullscreen';
+    setTimeout(fitBoardText, 120);
+  });
+
+  // Expose hook for automated visual verification
+  window.__bingoRenderDisplayState = renderState;
+  window.__bingoOpenVerifyModal = openVerifyModal;
+
+  // Request live state immediately (don't wait for IndexedDB), and show URL/localStorage code right away if present
+  const instantCode = urlGameCode || readLocalStorageGameCode();
+  if (instantCode) {
+    localPublishedGame = { code: instantCode };
+    renderState(buildStandalonePayload());
+  }
+  sync.send('REQUEST_STATE', { ts: Date.now() });
+  sync.send('PONG', { ts: Date.now() });
+
+  loadFallbackFromDB().then(function () {
+    if (!receivedCallerState) {
+      sync.send('REQUEST_STATE', { ts: Date.now() });
+    }
+    sync.send('PONG', { ts: Date.now() });
+  });
+
+  setInterval(function () {
+    sync.send('PONG', { ts: Date.now() });
+  }, 3000);
+})();

@@ -1,0 +1,28 @@
+DirectoryIndex play.html index.html
+
+<IfModule mod_headers.c>
+  <FilesMatch "\.(html|css|js)$">
+    Header set Cache-Control "no-cache, must-revalidate"
+  </FilesMatch>
+</IfModule>
+
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+
+  # Block direct web access to private PHP classes & legacy flat data
+  RewriteRule ^src(/|$) - [F,L]
+  RewriteRule ^data(/|$) - [F,L]
+
+  # Ensure trailing slash on real app subdirectories so relative asset/API paths resolve cleanly
+  RewriteCond %{REQUEST_URI} ^(.*)/(studio|admin|display)$
+  RewriteRule ^(studio|admin|display)$ %1/$1/ [R=301,L]
+
+  # Short player join links: /bingo/play/ABC or /bingo/ABC -> /bingo/?code=ABC
+  RewriteCond %{REQUEST_URI} ^(.*)/play/([A-Za-z]{3})/?$
+  RewriteRule ^play/([A-Za-z]{3})/?$ %1/?code=%2 [R=302,QSA,L]
+
+  RewriteCond %{REQUEST_FILENAME} !-f
+  RewriteCond %{REQUEST_FILENAME} !-d
+  RewriteCond %{REQUEST_URI} ^(.*)/([A-Za-z]{3})/?$
+  RewriteRule ^([A-Za-z]{3})/?$ %1/?code=%2 [R=302,QSA,L]
+</IfModule>

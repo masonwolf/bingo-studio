@@ -11,8 +11,10 @@ require_once __DIR__ . '/bootstrap.php';
 
 use BingoStudio\AdminRepo;
 use BingoStudio\Auth;
+use BingoStudio\CatalogRepo;
 use BingoStudio\Database;
 use BingoStudio\Http;
+use BingoStudio\LibraryRepo;
 
 Http::sendSecurityHeaders();
 
@@ -186,6 +188,147 @@ try {
             ':id' => (int)$user['id'],
         ]);
         Http::json(200, ['ok' => true, 'displaySettings' => $normalized]);
+    }
+
+    // ==================== SHARED CATALOG PACKS ====================
+    if ($route === '/catalog' && $method === 'GET') {
+        $user = Auth::requireUser($pdo, false);
+        $isOwner = ($user['role'] ?? 'user') === 'owner';
+        Http::json(200, ['ok' => true, 'packs' => CatalogRepo::listPacks($pdo, $isOwner)]);
+    }
+
+    if (preg_match('#^/catalog/(\d+)$#', $route, $m) && $method === 'GET') {
+        $user = Auth::requireUser($pdo, false);
+        $isOwner = ($user['role'] ?? 'user') === 'owner';
+        $pack = CatalogRepo::getPack($pdo, (int)$m[1], $isOwner);
+        if ($pack === null) {
+            Http::json(404, ['ok' => false, 'error' => 'Catalog pack not found.']);
+        }
+        Http::json(200, ['ok' => true, 'pack' => $pack]);
+    }
+
+    if ($route === '/catalog/import' && $method === 'POST') {
+        $user = Auth::requireUser($pdo, true);
+        $body = Http::readJsonBody();
+        $packId = isset($body['packId']) ? (int)$body['packId'] : 0;
+        if ($packId <= 0) {
+            Http::json(400, ['ok' => false, 'error' => 'Valid packId is required.']);
+        }
+        $hasFreeSpace = array_key_exists('hasFreeSpace', $body) ? (bool)$body['hasFreeSpace'] : true;
+        $customName = isset($body['name']) ? (string)$body['name'] : null;
+        $themeId = isset($body['themeId']) ? (string)$body['themeId'] : null;
+        $lib = CatalogRepo::importToUserLibrary($pdo, $user, $packId, $hasFreeSpace, $customName, $themeId);
+        Http::json(201, ['ok' => true, 'library' => $lib]);
+    }
+
+    if ($route === '/catalog/save' && $method === 'POST') {
+        $owner = Auth::requireOwner($pdo, true);
+        $body = Http::readJsonBody();
+        $pack = CatalogRepo::savePack($pdo, (int)$owner['id'], $body);
+        Http::json(200, ['ok' => true, 'pack' => $pack]);
+    }
+
+    if ($route === '/catalog/publish-from-library' && $method === 'POST') {
+        $owner = Auth::requireOwner($pdo, true);
+        $body = Http::readJsonBody();
+        $libId = isset($body['libraryId']) ? (int)$body['libraryId'] : 0;
+        if ($libId <= 0) {
+            Http::json(400, ['ok' => false, 'error' => 'Valid libraryId is required.']);
+        }
+        $desc = (string)($body['description'] ?? '');
+        $pub = array_key_exists('isPublished', $body) ? (bool)$body['isPublished'] : true;
+        $pack = CatalogRepo::publishFromOwnerLibrary($pdo, (int)$owner['id'], $libId, $desc, $pub);
+        Http::json(201, ['ok' => true, 'pack' => $pack]);
+    }
+
+    if ($route === '/catalog/delete' && $method === 'POST') {
+        $owner = Auth::requireOwner($pdo, true);
+        $body = Http::readJsonBody();
+        $packId = isset($body['packId']) ? (int)$body['packId'] : 0;
+        if ($packId <= 0) {
+            Http::json(400, ['ok' => false, 'error' => 'Valid packId is required.']);
+        }
+        CatalogRepo::deletePack($pdo, (int)$owner['id'], $packId);
+        Http::json(200, ['ok' => true]);
+    }
+
+    if ($route === '/catalog/seed-starters' && $method === 'POST') {
+        $owner = Auth::requireOwner($pdo, true);
+        $created = CatalogRepo::seedStarterPacks($pdo, (int)$owner['id']);
+        Http::json(200, ['ok' => true, 'created' => $created, 'packs' => CatalogRepo::listPacks($pdo, true)]);
+    }
+
+    // ==================== USER-OWNED LIBRARIES ====================
+    if ($route === '/libraries' && $method === 'GET') {
+        $user = Auth::requireUser($pdo, false);
+        Http::json(200, ['ok' => true, 'libraries' => LibraryRepo::listForUser($pdo, (int)$user['id'])]);
+    }
+
+    if (preg_match('#^/libraries/(\d+)$#', $route, $m) && $method === 'GET') {
+        $user = Auth::requireUser($pdo, false);
+        $lib = LibraryRepo::getForUser($pdo, (int)$user['id'], (int)$m[1]);
+        if ($lib === null) {
+            Http::json(404, ['ok' => false, 'error' => 'Library not found.']);
+        }
+        Http::json(200, ['ok' => true, 'library' => $lib]);
+    }
+
+    if ($route === '/libraries/save' && $method === 'POST') {
+        $user = Auth::requireUser($pdo, true);
+        $body = Http::readJsonBody();
+        $saved = LibraryRepo::saveForUser($pdo, $user, $body);
+        Http::json(200, ['ok' => true, 'library' => $saved]);
+    }
+
+    if ($route === '/libraries/duplicate' && $method === 'POST') {
+        $user = Auth::requireUser($pdo, true);
+        $body = Http::readJsonBody();
+        $srcId = isset($body['libraryId']) ? (int)$body['libraryId'] : 0;
+        if ($srcId <= 0) {
+            Http::json(400, ['ok' => false, 'error' => 'Valid libraryId is required.']);
+        }
+        $copy = LibraryRepo::duplicateForUser($pdo, $user, $srcId, isset($body['name']) ? (string)$body['name'] : null);
+        Http::json(201, ['ok' => true, 'library' => $copy]);
+    }
+
+    if ($route === '/libraries/delete' && $method === 'POST') {
+        $user = Auth::requireUser($pdo, true);
+        $body = Http::readJsonBody();
+        $libId = isset($body['libraryId']) ? (int)$body['libraryId'] : 0;
+        if ($libId <= 0) {
+            Http::json(400, ['ok' => false, 'error' => 'Valid libraryId is required.']);
+        }
+        LibraryRepo::deleteForUser($pdo, (int)$user['id'], $libId);
+        Http::json(200, ['ok' => true]);
+    }
+
+    if ($route === '/libraries/paper-seeds/register' && $method === 'POST') {
+        $user = Auth::requireUser($pdo, true);
+        $body = Http::readJsonBody();
+        $libId = isset($body['libraryId']) ? (int)$body['libraryId'] : 0;
+        $seeds = is_array($body['seeds'] ?? null) ? $body['seeds'] : [];
+        if ($libId <= 0) {
+            Http::json(400, ['ok' => false, 'error' => 'Valid libraryId is required.']);
+        }
+        $res = LibraryRepo::registerPaperSeeds(
+            $pdo,
+            (int)$user['id'],
+            $libId,
+            $seeds,
+            isset($body['batchLabel']) ? (string)$body['batchLabel'] : null
+        );
+        Http::json(200, array_merge(['ok' => true], $res));
+    }
+
+    if ($route === '/libraries/paper-seeds/clear' && $method === 'POST') {
+        $user = Auth::requireUser($pdo, true);
+        $body = Http::readJsonBody();
+        $libId = isset($body['libraryId']) ? (int)$body['libraryId'] : 0;
+        if ($libId <= 0) {
+            Http::json(400, ['ok' => false, 'error' => 'Valid libraryId is required.']);
+        }
+        $cleared = LibraryRepo::clearPaperSeeds($pdo, (int)$user['id'], $libId);
+        Http::json(200, ['ok' => true, 'clearedCount' => $cleared]);
     }
 
     // ==================== OWNER ADMIN ENDPOINTS (role === 'owner') ====================

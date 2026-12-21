@@ -8,6 +8,7 @@
     user: null,
     csrfToken: null,
     users: [],
+    packs: [],
     sessions: [],
     audit: []
   };
@@ -78,9 +79,10 @@
   }
 
   async function loadDashboardData() {
-    const [ov, us, se, au] = await Promise.all([
+    const [ov, us, cp, se, au] = await Promise.all([
       api('/admin/overview'),
       api('/admin/users'),
+      api('/catalog'),
       api('/admin/sessions'),
       api('/admin/audit?limit=100')
     ]);
@@ -95,12 +97,44 @@
     $('statTokensSub').textContent = (o.activeApiTokens || 0) + ' Android tokens active';
 
     state.users = us.users || [];
+    state.packs = cp.packs || [];
     state.sessions = se.sessions || [];
     state.audit = au.audit || [];
 
     renderUsersTable();
+    renderCatalogTable();
     renderSessionsTable();
     renderAuditTable();
+  }
+
+  function renderCatalogTable() {
+    const tbody = $('catalogTableBody');
+    if (state.packs.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="6" class="empty-cell">No shared catalog packs yet. Click "Seed 3 Starter Packs" or publish one from Studio.</td></tr>';
+      return;
+    }
+    tbody.innerHTML = '';
+    state.packs.forEach((p) => {
+      const tr = document.createElement('tr');
+      tr.innerHTML =
+        '<td><strong>' + esc(p.name) + '</strong><div class="muted" style="font-size:12px;">' + esc(p.description || '') + '</div></td>' +
+        '<td><span class="pill ' + (p.isPublished ? 'pill-active' : 'pill-suspended') + '">' + (p.isPublished ? 'Published' : 'Draft') + '</span></td>' +
+        '<td>' + p.itemCount + '</td>' +
+        '<td>' + (p.importCount || 0) + '</td>' +
+        '<td style="font-size:12px; color:var(--muted);">' + esc(p.updatedAt || '') + '</td>' +
+        '<td><button class="btn btn-sm btn-danger btn-del-pack" type="button">Delete</button></td>';
+      tr.querySelector('.btn-del-pack').addEventListener('click', async () => {
+        if (!window.confirm('Delete Shared Catalog pack "' + p.name + '"? Existing user libraries imported from it will NOT be affected.')) return;
+        try {
+          await api('/catalog/delete', { method: 'POST', body: { packId: p.id } });
+          toast('Deleted catalog pack ' + p.name, 'ok');
+          await loadDashboardData();
+        } catch (err) {
+          toast(err.message, 'err');
+        }
+      });
+      tbody.appendChild(tr);
+    });
   }
 
   function renderUsersTable() {
@@ -356,6 +390,21 @@
       toast('Refreshed dashboard', 'ok');
     } catch (err) {
       toast(err.message, 'err');
+    }
+  });
+
+  $('btnSeedStarters').addEventListener('click', async () => {
+    const btn = $('btnSeedStarters');
+    btn.disabled = true;
+    try {
+      const res = await api('/catalog/seed-starters', { method: 'POST', body: {} });
+      const created = res.created || [];
+      toast(created.length > 0 ? ('Seeded ' + created.length + ' starter pack(s)!') : 'All 3 starter packs already exist.', 'ok');
+      await loadDashboardData();
+    } catch (err) {
+      toast(err.message, 'err');
+    } finally {
+      btn.disabled = false;
     }
   });
 

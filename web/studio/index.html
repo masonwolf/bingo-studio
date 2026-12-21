@@ -1,0 +1,687 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Bingo Studio</title>
+  <link rel="stylesheet" href="studio.css?v=1" />
+</head>
+<body class="auth-locked">
+  <!-- Multi-User Sign In / Create Account Gate -->
+  <div id="authGate" class="auth-gate">
+    <div class="auth-card">
+      <div class="brand-icon lg">B</div>
+      <h1 id="authHeading" class="auth-title">Bingo Studio</h1>
+      <p id="authSub" class="auth-sub">Sign in or create an account to build custom bingo libraries, print cards, and host live games.</p>
+
+      <div id="authModeTabs" class="seg-tabs">
+        <button id="tabAuthLogin" class="seg-tab active" type="button">Sign In</button>
+        <button id="tabAuthRegister" class="seg-tab" type="button">Create Account</button>
+      </div>
+
+      <div id="authError" class="alert-error" style="display:none;"></div>
+
+      <form id="loginForm" class="stack-form">
+        <div class="field">
+          <label for="loginId">Username or Email</label>
+          <input id="loginId" class="input" type="text" autocomplete="username" required />
+        </div>
+        <div class="field">
+          <label for="loginPw">Password</label>
+          <input id="loginPw" class="input" type="password" autocomplete="current-password" required />
+        </div>
+        <button id="btnLogin" class="btn btn-primary btn-full" type="submit">Sign In</button>
+      </form>
+
+      <form id="registerForm" class="stack-form" style="display:none;">
+        <div class="field">
+          <label for="regEmail">Email Address</label>
+          <input id="regEmail" class="input" type="email" autocomplete="email" required placeholder="you@example.com" />
+        </div>
+        <div class="field">
+          <label for="regUser">Username</label>
+          <input id="regUser" class="input" type="text" autocomplete="username" minlength="3" maxlength="40" required placeholder="letters, numbers, ., _, -" />
+        </div>
+        <div class="field">
+          <label for="regPw">Password (min 8 chars)</label>
+          <input id="regPw" class="input" type="password" autocomplete="new-password" minlength="8" required />
+        </div>
+        <div class="field">
+          <label for="regPw2">Confirm Password</label>
+          <input id="regPw2" class="input" type="password" autocomplete="new-password" minlength="8" required />
+        </div>
+        <button id="btnRegister" class="btn btn-primary btn-full" type="submit">Create Account</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Main Studio App -->
+  <div id="studioShell" style="display:none;">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon">B</div>
+        <div>
+          <h1>Bingo Studio</h1>
+          <div class="brand-sub">Custom Card PDFs &amp; Live Caller</div>
+        </div>
+      </div>
+
+      <nav class="nav-tabs" role="tablist">
+        <button class="nav-tab active" data-tab="library" role="tab" aria-selected="true">
+          1. Library <span id="tabLibraryCount" class="tab-badge">0</span>
+        </button>
+        <button class="nav-tab" data-tab="designer" role="tab" aria-selected="false">
+          2. Card Designer &amp; PDF
+        </button>
+        <button class="nav-tab" data-tab="caller" role="tab" aria-selected="false">
+          3. Live Caller <span id="tabDrawnCount" class="tab-badge">0</span>
+        </button>
+        <button class="nav-tab" data-tab="settings" role="tab" aria-selected="false">
+          ⚙️ Settings
+        </button>
+      </nav>
+
+      <div class="topbar-meta">
+        <div class="library-pill" title="Active library">
+          <span id="topbarLibName"><strong>No Library</strong></span>
+        </div>
+        <a id="linkOwnerAdmin" class="btn btn-sm btn-warn" href="../admin/" style="display:none; text-decoration:none;">👑 Admin</a>
+        <span id="userPill" class="user-pill">user</span>
+        <button id="btnSignOut" class="btn btn-sm btn-ghost" type="button">Sign Out</button>
+      </div>
+    </header>
+
+    <main class="main">
+      <!-- ==================== TAB 1: LIBRARY ==================== -->
+      <section id="panel-library" class="tab-panel active" role="tabpanel">
+        <div class="card" style="margin-bottom:16px;">
+          <div class="toolbar">
+            <div class="toolbar-group">
+              <label for="librarySelect" class="inline-lbl">Library:</label>
+              <select id="librarySelect" class="input" style="min-width:220px; width:auto;"></select>
+              <button id="btnBrowseCatalog" class="btn btn-primary btn-sm" type="button">📚 Shared Catalog</button>
+              <button id="btnNewLib" class="btn btn-sm" type="button">+ New</button>
+              <button id="btnDupLib" class="btn btn-sm" type="button">⧉ Duplicate</button>
+              <button id="btnRenameLib" class="btn btn-sm" type="button">Rename</button>
+              <button id="btnDeleteLib" class="btn btn-sm btn-danger" type="button">Delete</button>
+              <button id="btnPublishCatalog" class="btn btn-sm btn-warn" type="button" style="display:none;" title="Owner only: publish a snapshot of this library to the Shared Catalog">📢 Publish to Catalog</button>
+            </div>
+            <div id="libSaveIndicator" class="save-pill">Saved</div>
+          </div>
+
+          <div id="libraryStatusBanner" class="status-banner info" style="margin-top:12px;">
+            <span id="libraryStatusText">Create a library or import a starter pack from the Shared Catalog to begin.</span>
+          </div>
+        </div>
+
+        <!-- 5-Column Customization Bar -->
+        <div id="columnsBarCard" class="card" style="margin-bottom:16px; display:none;">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">5 Columns — Short Codes, Optional Full Names &amp; Colors</h2>
+              <p class="card-desc">Items auto-split into 5 numeric quintiles by default, or pin any item to a specific column below.</p>
+            </div>
+            <button id="btnResetAutoCols" class="btn btn-sm" type="button">Reset All to Auto</button>
+          </div>
+          <div id="quintileBar" class="quintile-bar"></div>
+        </div>
+
+        <!-- Add Item & CSV Import -->
+        <div id="libraryEditorWrap" class="grid-2-uneven" style="display:none;">
+          <div class="card">
+            <h2 class="card-title" style="margin-bottom:10px;">Add Label</h2>
+            <form id="addItemForm" class="stack-form">
+              <div class="form-grid-2">
+                <div class="field">
+                  <label for="addNum">Number</label>
+                  <input id="addNum" class="input" type="number" required placeholder="1" />
+                </div>
+                <div class="field">
+                  <label for="addCol">Column</label>
+                  <select id="addCol" class="input">
+                    <option value="">Auto (Quintile)</option>
+                    <option value="1">Col 1</option>
+                    <option value="2">Col 2</option>
+                    <option value="3">Col 3</option>
+                    <option value="4">Col 4</option>
+                    <option value="5">Col 5</option>
+                  </select>
+                </div>
+              </div>
+              <div class="field">
+                <label for="addLabel">Label Text</label>
+                <input id="addLabel" class="input" type="text" maxlength="200" required placeholder="e.g. Golden Gate Bridge" />
+              </div>
+              <div class="field">
+                <label for="addImageUrl">Optional Public HTTPS Image URL</label>
+                <input id="addImageUrl" class="input" type="url" maxlength="512" placeholder="https://… (leave blank for column gradient)" />
+                <div id="addImgPreviewWrap" class="url-preview" style="display:none;">
+                  <img id="addImgPreview" alt="Preview" />
+                  <span id="addImgPreviewStatus">Checking URL…</span>
+                </div>
+              </div>
+              <button class="btn btn-primary" type="submit">+ Add Item</button>
+            </form>
+
+            <div class="section-label">Bulk Import (.csv)</div>
+            <p class="card-desc" style="margin-bottom:8px;">Columns: <code>number,label,image_url,column</code> (header optional; image URLs must be <code>https://</code>).</p>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <input id="csvFileInput" type="file" accept=".csv,text/csv" style="display:none;" />
+              <button id="btnImportCsv" class="btn btn-sm" type="button">📄 Import CSV</button>
+              <button id="btnExportCsv" class="btn btn-sm" type="button">⬇ Export CSV</button>
+              <button id="btnClearItems" class="btn btn-sm btn-danger" type="button">Clear All Items</button>
+            </div>
+          </div>
+
+          <!-- Items Table -->
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">Library Items (<span id="itemsCountLbl">0</span>)</h2>
+                <p id="paperSeedsLibNote" class="card-desc">0 registered paper seeds</p>
+              </div>
+              <input id="itemSearchInput" class="input" type="search" placeholder="Filter items…" style="width:200px;" />
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th style="width:74px;">#</th>
+                    <th>Label</th>
+                    <th style="width:110px;">Column</th>
+                    <th>Image URL (Optional)</th>
+                    <th style="width:54px;"></th>
+                  </tr>
+                </thead>
+                <tbody id="itemsTableBody">
+                  <tr><td colspan="5" class="empty-cell">No items yet.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- Empty State if User Has 0 Libraries -->
+        <div id="noLibsEmptyState" class="card empty-hero" style="display:none;">
+          <h2>Welcome to Bingo Studio!</h2>
+          <p class="card-desc" style="max-width:520px; margin:8px auto 18px;">
+            Start immediately by importing a ready-to-play pack from the <strong>Shared Catalog</strong>, or create your own custom library from scratch.
+          </p>
+          <div style="display:flex; gap:10px; justify-content:center; flex-wrap:wrap;">
+            <button id="btnEmptyCatalog" class="btn btn-primary btn-lg" type="button">📚 Browse Shared Catalog</button>
+            <button id="btnEmptyNewLib" class="btn btn-lg" type="button">+ Create Blank Library</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 2: CARD DESIGNER & PDF ==================== -->
+      <section id="panel-designer" class="tab-panel" role="tabpanel">
+        <div class="designer-layout">
+          <aside class="card designer-sidebar">
+            <h2 class="card-title" style="margin-bottom:4px;">Card Theme &amp; Layout</h2>
+            <p class="card-desc" style="margin-bottom:12px;">Pick a curated card theme and tune typography, colors, and spacing.</p>
+
+            <div class="section-label">Built-In Card Themes</div>
+            <div id="themePickerGrid" class="theme-grid"></div>
+
+            <div class="section-label">Game Rule: Center Cell</div>
+            <label class="checkbox-row" style="margin-bottom:10px;">
+              <input id="tplFreeSpace" type="checkbox" checked />
+              <span><strong>FREE Center Space</strong> (24 labels + FREE; uncheck for 25 labels)</span>
+            </label>
+            <div class="form-grid-3">
+              <div class="field">
+                <label for="tplFreeText">FREE Text</label>
+                <input id="tplFreeText" class="input" type="text" value="FREE" />
+              </div>
+              <div class="field">
+                <label>FREE BG</label>
+                <input id="tplFreeBg" type="color" />
+              </div>
+              <div class="field">
+                <label>FREE Text</label>
+                <input id="tplFreeColor" type="color" />
+              </div>
+            </div>
+
+            <div class="section-label">Header &amp; Typography</div>
+            <div class="field" style="margin-bottom:8px;">
+              <label for="tplHeaderTitle">Card Header Title</label>
+              <input id="tplHeaderTitle" class="input" type="text" />
+            </div>
+            <div class="field" style="margin-bottom:8px;">
+              <label for="tplSubtitle">Subtitle (Optional)</label>
+              <input id="tplSubtitle" class="input" type="text" />
+            </div>
+            <div class="form-grid-2">
+              <div class="field">
+                <label for="tplFontFamily">Font Family</label>
+                <select id="tplFontFamily" class="input">
+                  <option value='"Segoe UI", system-ui, -apple-system, sans-serif'>Clean Sans (Segoe UI)</option>
+                  <option value='Georgia, "Times New Roman", serif'>Classic Serif (Georgia)</option>
+                  <option value='"Trebuchet MS", "Arial Black", sans-serif'>Bold Display (Trebuchet)</option>
+                  <option value='Consolas, "Courier New", monospace'>Monospace</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="tplCellMode">Printed Cell Content</label>
+                <select id="tplCellMode" class="input">
+                  <option value="label">Label text only</option>
+                  <option value="number-label">Number + Label text</option>
+                  <option value="image-label">Label over Image (if CORS allows)</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="section-label">Colors &amp; Borders</div>
+            <div class="form-grid-3">
+              <div class="field">
+                <label>Card BG</label>
+                <input id="tplBgColor" type="color" />
+              </div>
+              <div class="field">
+                <label>Header Text</label>
+                <input id="tplHeaderColor" type="color" />
+              </div>
+              <div class="field">
+                <label>Strip BG</label>
+                <input id="tplColBg" type="color" />
+              </div>
+            </div>
+            <div class="form-grid-3" style="margin-top:8px;">
+              <div class="field">
+                <label>Strip Text</label>
+                <input id="tplColText" type="color" />
+              </div>
+              <div class="field">
+                <label>Cell BG</label>
+                <input id="tplCellBg" type="color" />
+              </div>
+              <div class="field">
+                <label>Cell Text</label>
+                <input id="tplTextColor" type="color" />
+              </div>
+            </div>
+            <div class="form-grid-2" style="margin-top:8px;">
+              <div class="field">
+                <label>Grid Border Color</label>
+                <input id="tplGridBorderColor" type="color" />
+              </div>
+              <div class="field">
+                <label>Font Scale <span id="valFontScale">100%</span></label>
+                <input id="tplFontScale" type="range" min="0.65" max="1.5" step="0.05" value="1" />
+              </div>
+            </div>
+
+            <div class="section-label">Print Sheet Setup</div>
+            <div class="form-grid-2">
+              <div class="field">
+                <label for="tplPagePreset">Paper Size</label>
+                <select id="tplPagePreset" class="input">
+                  <option value="letter">US Letter (8.5" × 11")</option>
+                  <option value="a4">A4 (210 × 297 mm)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="tplOrientation">Orientation</label>
+                <select id="tplOrientation" class="input">
+                  <option value="portrait">Portrait</option>
+                  <option value="landscape">Landscape</option>
+                </select>
+              </div>
+            </div>
+          </aside>
+
+          <div class="designer-preview-col">
+            <div class="card" style="margin-bottom:16px;">
+              <div class="card-header">
+                <div>
+                  <h2 class="card-title">Live Card Preview</h2>
+                  <p id="layoutSummaryText" class="card-desc">Sheet: 8.5" × 11.0" · 2 cards per page</p>
+                </div>
+                <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                  <button id="btnShufflePreview" class="btn btn-sm" type="button">🎲 Shuffle Seed</button>
+                  <span id="previewSeedBadge" class="user-pill" style="font-family:ui-monospace,Consolas,monospace;">Seed #482917</span>
+                </div>
+              </div>
+              <div class="preview-stage">
+                <canvas id="cardPreviewCanvas" width="700" height="500"></canvas>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h2 class="card-title">Generate Printable PDF</h2>
+                  <p id="pdfReadySummary" class="card-desc">Generates unique verifiable cards and registers every paper seed in your library.</p>
+                </div>
+                <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                  <button id="btnDownloadSeeds" class="btn btn-sm" type="button" style="display:none;">⬇ Seed List (.csv)</button>
+                  <button id="btnGeneratePdf" class="btn btn-primary" type="button">📄 Generate PDF</button>
+                </div>
+              </div>
+
+              <div class="toolbar" style="margin-top:10px;">
+                <div class="toolbar-group">
+                  <label for="pdfCardCount" class="inline-lbl">Cards:</label>
+                  <input id="pdfCardCount" class="input" type="number" min="1" max="500" value="20" style="width:90px;" />
+                  <div class="seg-tabs" style="margin:0;">
+                    <button id="btnPerPage1" class="seg-tab" type="button">1 / Page</button>
+                    <button id="btnPerPage2" class="seg-tab active" type="button">2 / Page</button>
+                  </div>
+                </div>
+                <div class="toolbar-group">
+                  <span id="registeredSeedsBadge" class="card-desc" style="margin:0;">0 paper seeds registered</span>
+                  <button id="btnClearPaperSeeds" class="btn btn-sm btn-danger" type="button" style="display:none;">🗑 Clear Old Seeds</button>
+                </div>
+              </div>
+
+              <div id="pdfProgressWrap" class="progress-wrap" style="display:none; margin-top:12px;">
+                <div class="progress-track"><div id="pdfProgressFill" class="progress-fill"></div></div>
+                <div id="pdfProgressText" class="card-desc" style="margin-top:4px;">Preparing…</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 3: LIVE CALLER ==================== -->
+      <section id="panel-caller" class="tab-panel" role="tabpanel">
+        <!-- 2-Screen Display Banner (Desktop Only) -->
+        <div class="screen-banner caller-desktop-only" style="margin-bottom:18px;">
+          <div>
+            <strong style="font-size:15.5px;">2-Screen Audience Display</strong>
+            <div class="card-desc">Open the Audience Display on a second monitor or projector. Title automatically matches your active library.</div>
+          </div>
+          <button id="btnLaunchDisplay" class="btn btn-primary" type="button">🖥️ Launch Audience Display</button>
+        </div>
+
+        <div class="caller-layout">
+          <div class="caller-stack">
+            <!-- 1. Game Controls -->
+            <div id="callerControlsCard" class="card caller-order-1">
+              <div class="card-header">
+                <h2 class="card-title">Game Controls</h2>
+                <span id="callerFreeBadge" class="user-pill">FREE Space On</span>
+              </div>
+              <button id="btnDrawNext" class="btn btn-draw-next" type="button">Draw Next</button>
+
+              <div class="caller-stats">
+                <div class="stat-box"><div id="statDrawn" class="stat-val">0</div><div class="stat-lbl">Drawn</div></div>
+                <div class="stat-box"><div id="statRemaining" class="stat-val">0</div><div class="stat-lbl">Remaining</div></div>
+                <div class="stat-box"><div id="statTotal" class="stat-val">0</div><div class="stat-lbl">Total</div></div>
+              </div>
+
+              <div id="callerPreviewBox" class="caller-current-preview">
+                <div id="callerPreviewEmpty" class="card-desc" style="text-align:center; padding:24px;">
+                  No label drawn yet.<br />Press <strong>Draw Next</strong> to begin!
+                </div>
+                <img id="callerPreviewImg" alt="" style="display:none;" />
+                <div id="callerPreviewOverlay" class="caller-current-overlay" style="display:none;">
+                  <div class="caller-current-badges">
+                    <span id="callerPreviewCol" class="caller-current-col col-1">B</span>
+                    <span id="callerPreviewNum" class="caller-current-num">#1</span>
+                  </div>
+                  <div id="callerPreviewLabel" class="caller-current-label"></div>
+                </div>
+              </div>
+
+              <div class="toolbar-group" style="margin-top:12px;">
+                <button id="btnUndoDraw" class="btn btn-sm" type="button" disabled>↩ Undo</button>
+                <button id="btnResetGame" class="btn btn-sm btn-danger" type="button">↻ New Game / Reset</button>
+                <button id="btnDismissOverlay" class="btn btn-sm" type="button" style="display:none;">✕ Dismiss Display Banner</button>
+              </div>
+            </div>
+
+            <!-- 2. Card Bingo Verifier (Zero mobile clutter!) -->
+            <div id="callerVerifierCard" class="card caller-order-2">
+              <div class="card-header">
+                <div>
+                  <h2 class="card-title">Card Bingo Verifier</h2>
+                  <p class="card-desc mobile-hide-desc">Enter the card seed printed at the bottom of a player's card to verify bingo automatically.</p>
+                </div>
+              </div>
+              <div class="verify-input-row">
+                <input id="verifySeedInput" class="input" type="text" inputmode="numeric" placeholder="Card Seed (e.g. 482917)" />
+                <button id="btnVerifyCard" class="btn btn-success" type="button">Verify Card</button>
+                <button id="btnClearVerify" class="btn" type="button">Clear</button>
+              </div>
+              <div id="verifyVerdict" class="verify-verdict" style="display:none;">
+                <div id="verdictTitle" style="font-weight:800; font-size:15px;"></div>
+                <div id="verdictDetail" style="font-size:12.5px; margin-top:3px;"></div>
+              </div>
+              <div id="verifyGridWrap" style="display:none; margin-top:12px;">
+                <div id="verifyColHeaders" class="verify-col-headers"></div>
+                <div id="verifyGrid" class="verify-grid"></div>
+              </div>
+            </div>
+
+            <!-- 5. Phone Digital Cards (Bottom below Drawn History on mobile!) -->
+            <div id="callerPhoneCardsCard" class="card caller-order-5">
+              <div class="card-header">
+                <div>
+                  <h2 class="card-title">📱 Phone Digital Cards (Game Code)</h2>
+                  <p class="card-desc">Live MySQL game sessions, 3-letter QR join codes, and Resume/End will activate here in Milestone 3.</p>
+                </div>
+              </div>
+              <div class="status-banner info">
+                <span>Milestone 2 active — Libraries, Shared Catalog, PDFs, 2-Screen Display &amp; Paper Seed Verification are live on MySQL. Mobile Game Sessions arrive in Milestone 3.</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="caller-stack">
+            <!-- 3. All Labels Board -->
+            <div id="callerFlashboardCard" class="card caller-order-3">
+              <div class="card-header">
+                <h2 class="card-title">All Labels Board</h2>
+              </div>
+              <div id="callerBoardColumns" class="caller-board-columns">
+                <div class="caller-board-empty">Select a library to populate the 5-column board.</div>
+              </div>
+            </div>
+
+            <!-- 4. Drawn History (Collapsible on mobile!) -->
+            <div id="callerHistoryCard" class="card caller-order-4">
+              <div class="card-header">
+                <h2 class="card-title">Drawn History (Most Recent First)</h2>
+                <div style="display:flex; align-items:center; gap:8px; flex-shrink:0;">
+                  <span id="callerHistoryCount" class="card-desc" style="margin:0;">0 items</span>
+                  <button id="btnToggleCallerHistory" class="btn btn-sm mobile-only-toggle" type="button" aria-expanded="true">Hide</button>
+                </div>
+              </div>
+              <div id="callerHistoryList" class="caller-history-chips">
+                <span class="card-desc">No labels drawn yet.</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 4: GLOBAL SETTINGS ==================== -->
+      <section id="panel-settings" class="tab-panel" role="tabpanel">
+        <div class="settings-layout">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">🖥️ Audience Display Settings</h2>
+                <p class="card-desc">Saved to your account and applied globally across all libraries. The Audience Display title automatically uses the active library's name.</p>
+              </div>
+              <span id="settingsSavePill" class="save-pill">Synced</span>
+            </div>
+
+            <div class="form-grid-2">
+              <div class="field">
+                <label for="dispTheme">Stage Theme</label>
+                <select id="dispTheme" class="input">
+                  <option value="dark">Dark Stage (Projector)</option>
+                  <option value="light">Clean Light</option>
+                  <option value="hall">Classic Bingo Hall</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="dispImageFit">Image Fit</label>
+                <select id="dispImageFit" class="input">
+                  <option value="cover">Fill Box (Cover)</option>
+                  <option value="contain">Show Full Image (Contain)</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="field" style="margin-top:12px;">
+              <div style="display:flex; justify-content:space-between; align-items:center;">
+                <label for="dispBoardFontScale">Flashboard Label Font Size <strong id="valDispBoardFontScale">100%</strong></label>
+                <button id="btnResetBoardFontScale" class="btn btn-sm btn-ghost" type="button">Reset</button>
+              </div>
+              <input id="dispBoardFontScale" type="range" min="0.5" max="2.0" step="0.05" value="1" />
+            </div>
+
+            <div style="display:flex; gap:18px; flex-wrap:wrap; margin-top:12px;">
+              <label class="checkbox-row">
+                <input id="dispShowNum" type="checkbox" checked />
+                <span>Show #number badge on overlay</span>
+              </label>
+              <label class="checkbox-row">
+                <input id="dispIncludeCurrent" type="checkbox" checked />
+                <span>Include current draw in recent calls bar</span>
+              </label>
+            </div>
+
+            <div class="section-label">Bingo Verification Overlay</div>
+            <label class="checkbox-row" style="margin-bottom:10px;">
+              <input id="dispEnableBingoFlash" type="checkbox" checked />
+              <span>Flash BINGO / No Bingo overlay on Audience Display when verified</span>
+            </label>
+            <div class="form-grid-3">
+              <div class="field">
+                <label for="dispBingoMsg">BINGO Message</label>
+                <input id="dispBingoMsg" class="input" type="text" value="BINGO" />
+              </div>
+              <div class="field">
+                <label for="dispFlashSpeed">Flash Speed</label>
+                <select id="dispFlashSpeed" class="input">
+                  <option value="1.2">Slow (1.2s)</option>
+                  <option value="0.65">Medium (0.65s)</option>
+                  <option value="0.35">Fast (0.35s)</option>
+                  <option value="0.2">Rapid (0.2s)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>BINGO Color</label>
+                <input id="dispBingoColor" type="color" value="#fbbf24" />
+              </div>
+            </div>
+            <div class="form-grid-2" style="margin-top:10px;">
+              <div class="field">
+                <label for="dispNoBingoMsg">Not-a-Bingo Message</label>
+                <input id="dispNoBingoMsg" class="input" type="text" value="No Bingo" />
+              </div>
+              <div class="field">
+                <label>Not-a-Bingo Color</label>
+                <input id="dispNoBingoColor" type="color" value="#f87171" />
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">💳 Payments (Stripe Connect)</h2>
+                <p class="card-desc">Free games are always free. Connecting Stripe later enables paid digital cards (\$1.00 platform fee, you keep the rest after Stripe processing).</p>
+              </div>
+              <span class="user-pill">Not Connected</span>
+            </div>
+            <button class="btn btn-primary" type="button" disabled>Connect Stripe Account (Coming Soon)</button>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">📱 Signed-In Android / API Devices</h2>
+                <p class="card-desc">Active Bearer tokens linked to your account. Revoke any lost device immediately.</p>
+              </div>
+              <button id="btnRefreshTokens" class="btn btn-sm" type="button">↻ Refresh</button>
+            </div>
+            <div id="apiTokensList" class="stack-form">
+              <div class="card-desc">No active Android API tokens.</div>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2 class="card-title" style="margin-bottom:10px;">🔑 Change Password</h2>
+            <form id="changePwForm" class="stack-form" style="max-width:420px;">
+              <div class="field">
+                <label for="curPw">Current Password</label>
+                <input id="curPw" class="input" type="password" required />
+              </div>
+              <div class="field">
+                <label for="newPw">New Password (min 8 chars)</label>
+                <input id="newPw" class="input" type="password" minlength="8" required />
+              </div>
+              <div class="field">
+                <label for="newPw2">Confirm New Password</label>
+                <input id="newPw2" class="input" type="password" minlength="8" required />
+              </div>
+              <button class="btn btn-primary" type="submit" style="align-self:flex-start;">Update Password</button>
+            </form>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Shared Catalog Modal -->
+  <div id="catalogModal" class="modal-backdrop" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="catalogModalTitle">
+    <div class="modal-card lg">
+      <div class="card-header">
+        <div>
+          <h2 id="catalogModalTitle" class="card-title">📚 Shared Catalog Packs</h2>
+          <p class="card-desc">Import any curated pack into your own playable &amp; printable library. Choose whether your copy uses a FREE center space.</p>
+        </div>
+        <button id="btnCloseCatalogModal" class="btn btn-sm btn-ghost" type="button">✕</button>
+      </div>
+      <div id="catalogPacksGrid" class="catalog-grid"></div>
+    </div>
+  </div>
+
+  <!-- Import Catalog Pack Confirmation Modal (User picks has_free_space!) -->
+  <div id="importPackModal" class="modal-backdrop" style="display:none;" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="card-header">
+        <h2 id="importPackTitle" class="card-title">Import Pack</h2>
+        <button id="btnCloseImportModal" class="btn btn-sm btn-ghost" type="button">✕</button>
+      </div>
+      <form id="importPackForm" class="stack-form">
+        <input id="importPackId" type="hidden" />
+        <div class="field">
+          <label for="importPackName">Your Library Name</label>
+          <input id="importPackName" class="input" type="text" maxlength="160" required />
+        </div>
+        <label class="checkbox-row">
+          <input id="importPackFree" type="checkbox" checked />
+          <span><strong>Include FREE Center Space</strong> (24 labels + FREE; uncheck for all 25 labels)</span>
+        </label>
+        <div class="field">
+          <label for="importPackTheme">Starting Card Theme</label>
+          <select id="importPackTheme" class="input"></select>
+        </div>
+        <div id="importPackPreview" class="card-desc" style="max-height:140px; overflow-y:auto; padding:8px; border-radius:8px; background:var(--bg); border:1px solid var(--border);"></div>
+        <div style="display:flex; justify-content:flex-end; gap:8px;">
+          <button id="btnCancelImportModal" class="btn btn-sm" type="button">Cancel</button>
+          <button id="btnConfirmImportPack" class="btn btn-primary" type="submit">Import to My Libraries</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="toastStack" class="toast-stack" aria-live="polite"></div>
+
+  <script src="../shared/api-client.js?v=1"></script>
+  <script src="../shared/prng.js?v=1"></script>
+  <script src="../shared/themes.js?v=1"></script>
+  <script src="../shared/card-renderer.js?v=1"></script>
+  <script src="../shared/pdf-builder.js?v=1"></script>
+  <script src="../shared/sync.js?v=1"></script>
+  <script src="studio.js?v=1"></script>
+</body>
+</html>

@@ -23,7 +23,13 @@ $repoRoot = $PSScriptRoot
 $mappings = @(
     @{ Local = 'backend\src'; Remote = 'src' },
     @{ Local = 'backend\public\api\v1'; Remote = 'api/v1' },
+    @{ Local = 'web\shared'; Remote = 'shared' },
+    @{ Local = 'web\studio'; Remote = 'studio' },
+    @{ Local = 'web\display'; Remote = 'display' },
     @{ Local = 'web\admin'; Remote = 'admin' }
+)
+$singleFiles = @(
+    @{ Local = 'web\.htaccess'; Remote = '.htaccess' }
 )
 
 function New-FtpReq([string]$relUri, [string]$method) {
@@ -88,6 +94,15 @@ foreach ($m in $mappings) {
         $remoteRel = ($m.Remote.TrimEnd('/') + '/' + $rel)
         if ($Only.Count -gt 0 -and ($Only -notcontains $remoteRel)) { return }
         $filesToUpload += [pscustomobject]@{ Local = $_.FullName; Remote = $remoteRel }
+    }
+}
+
+foreach ($sf in $singleFiles) {
+    $full = Join-Path $repoRoot $sf.Local
+    if (Test-Path -LiteralPath $full -PathType Leaf) {
+        if ($Only.Count -eq 0 -or ($Only -contains $sf.Remote)) {
+            $filesToUpload += [pscustomobject]@{ Local = $full; Remote = $sf.Remote }
+        }
     }
 }
 

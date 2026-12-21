@@ -68,6 +68,7 @@
         </div>
       </div>
       <div class="topbar-actions">
+        <a class="btn btn-sm" href="../studio/" style="text-decoration:none;">← Open Studio</a>
         <span id="ownerBadge" class="pill pill-owner">👑 owner</span>
         <button id="btnRefreshAll" class="btn btn-sm" type="button">↻ Refresh</button>
         <button id="btnOpenChangePw" class="btn btn-sm" type="button">🔑 Password</button>
@@ -103,6 +104,7 @@
       <!-- Section Tabs -->
       <nav class="tabs" role="tablist">
         <button class="tab active" data-tab="users" role="tab" aria-selected="true">Users</button>
+        <button class="tab" data-tab="catalog" role="tab" aria-selected="false">Shared Catalog</button>
         <button class="tab" data-tab="sessions" role="tab" aria-selected="false">Live Sessions</button>
         <button class="tab" data-tab="audit" role="tab" aria-selected="false">Audit Log</button>
       </nav>
@@ -132,6 +134,36 @@
               </thead>
               <tbody id="usersTableBody">
                 <tr><td colspan="7" class="empty-cell">Loading users…</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB: SHARED CATALOG -->
+      <section id="tab-catalog" class="panel">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>Shared Catalog Packs</h2>
+              <p class="muted">Curated content packs available for all Studio users to import into their own playable libraries.</p>
+            </div>
+            <button id="btnSeedStarters" class="btn btn-sm btn-primary" type="button">✨ Seed 3 Starter Packs</button>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Pack Name</th>
+                  <th>Status</th>
+                  <th>Items</th>
+                  <th>User Imports</th>
+                  <th>Updated</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="catalogTableBody">
+                <tr><td colspan="6" class="empty-cell">No shared catalog packs yet. Click "Seed 3 Starter Packs" or publish a library from Studio.</td></tr>
               </tbody>
             </table>
           </div>

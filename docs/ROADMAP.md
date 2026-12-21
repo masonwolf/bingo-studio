@@ -20,8 +20,8 @@
   - Monorepo scaffold, `PolyForm Shield 1.0.0`, `.gitignore`, docs, `001_initial_schema.sql`, `Config.php`, `Database.php`, `health.php`, initial GitHub push
 - [x] **Milestone 1 — MySQL Schema, Multi-User Auth & Owner Admin Panel**
   - User registration, login/logout (HttpOnly web sessions + hashed revocable Bearer tokens for Android), rate limiting, password change, global display settings API, `/admin` owner dashboard + audit log
-- [ ] **Milestone 2 — Multi-Tenant Web Studio v2 & Shared Catalog**
-  - Catalog Pack publishing & user Import (choosing `has_free_space`), My Libraries CRUD, external HTTPS image URL previews with gradient fallback, streamlined Card Designer + PDF generator, per-library paper seed tracking & invalidation warnings
+- [x] **Milestone 2 — Multi-Tenant Web Studio v2 & Shared Catalog**
+  - Catalog Pack publishing & user Import (choosing `has_free_space`), My Libraries CRUD, external HTTPS image URL previews with gradient fallback, streamlined Card Designer (5 built-in themes, zero template image uploads) + PDF generator, per-library paper seed tracking & invalidation warnings
 - [ ] **Milestone 3 — MySQL Game Sessions, Resume/End & Mobile Player Cards**
   - Transactional `issue_card` (`SELECT ... FOR UPDATE`), live `drawn_keys` persistence, cross-device Resume/End banners, New Code rollover, stateless `play` client
 - [ ] **Milestone 4 — Google Cast Custom Web Receiver (`web/cast-receiver/`)**
