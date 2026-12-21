@@ -206,26 +206,6 @@ final class CatalogRepo
         return self::getPack($pdo, $packId, true) ?? [];
     }
 
-    /**
-     * Owner-only: snapshots one of the Owner's libraries into a Shared Catalog Pack.
-     *
-     * @return array<string, mixed>
-     */
-    public static function publishFromOwnerLibrary(PDO $pdo, int $ownerId, int $libraryId, string $description = '', bool $isPublished = true): array
-    {
-        $lib = LibraryRepo::getForUser($pdo, $ownerId, $libraryId);
-        if ($lib === null) {
-            Http::json(404, ['ok' => false, 'error' => 'Owner library not found.']);
-        }
-        return self::savePack($pdo, $ownerId, [
-            'name' => $lib['name'],
-            'description' => $description !== '' ? $description : ('Curated bingo pack: ' . $lib['name']),
-            'isPublished' => $isPublished,
-            'defaultColumns' => $lib['columns'],
-            'items' => $lib['items'],
-        ]);
-    }
-
     public static function deletePack(PDO $pdo, int $ownerId, int $packId): void
     {
         $sel = $pdo->prepare('SELECT id, name FROM catalog_packs WHERE id = :id LIMIT 1');

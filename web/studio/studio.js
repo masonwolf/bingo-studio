@@ -385,15 +385,6 @@
         });
         const idx = state.libraries.findIndex((l) => l.id === lib.id);
         if (idx !== -1 && res.library) {
-          // Preserve in-memory _csvImageHint across saves so subsequent batch uploads can match exact CSV filenames
-          const hintByKey = new Map();
-          (lib.items || []).forEach((it) => {
-            if (it._csvImageHint) hintByKey.set(Core.getItemKey(it), it._csvImageHint);
-          });
-          (res.library.items || []).forEach((it) => {
-            const h = hintByKey.get(Core.getItemKey(it));
-            if (h) it._csvImageHint = h;
-          });
           state.libraries[idx] = res.library;
         }
         $('libSaveIndicator').textContent = 'Saved';

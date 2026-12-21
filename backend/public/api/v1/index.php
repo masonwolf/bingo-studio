@@ -232,19 +232,6 @@ try {
         Http::json(200, ['ok' => true, 'pack' => $pack]);
     }
 
-    if ($route === '/catalog/publish-from-library' && $method === 'POST') {
-        $owner = Auth::requireOwner($pdo, true);
-        $body = Http::readJsonBody();
-        $libId = isset($body['libraryId']) ? (int)$body['libraryId'] : 0;
-        if ($libId <= 0) {
-            Http::json(400, ['ok' => false, 'error' => 'Valid libraryId is required.']);
-        }
-        $desc = (string)($body['description'] ?? '');
-        $pub = array_key_exists('isPublished', $body) ? (bool)$body['isPublished'] : true;
-        $pack = CatalogRepo::publishFromOwnerLibrary($pdo, (int)$owner['id'], $libId, $desc, $pub);
-        Http::json(201, ['ok' => true, 'pack' => $pack]);
-    }
-
     if ($route === '/catalog/delete' && $method === 'POST') {
         $owner = Auth::requireOwner($pdo, true);
         $body = Http::readJsonBody();
