@@ -21,7 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
-import androidx.compose.material.icons.filled.LibraryBooks
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
@@ -193,7 +193,7 @@ fun LibraryPickerScreen(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp)
                 ) {
-                    Icon(Icons.Default.LibraryBooks, null, Modifier.size(18.dp))
+                    Icon(Icons.AutoMirrored.Filled.List, null, Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text("Browse Shared Catalog Packs", fontWeight = FontWeight.Bold)
                 }

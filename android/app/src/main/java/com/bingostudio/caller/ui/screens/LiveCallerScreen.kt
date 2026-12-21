@@ -22,8 +22,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.QrCode2
-import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -143,7 +143,7 @@ fun LiveCallerScreen(
                 actions = {
                     NativeCastButton()
                     IconButton(onClick = { onShowCastSettings(true) }) {
-                        Icon(Icons.Default.Tune, contentDescription = "TV Display Settings", tint = BingoColors.Text)
+                        Icon(Icons.Default.Settings, contentDescription = "TV Display Settings", tint = BingoColors.Text)
                     }
                 }
             )
@@ -592,7 +592,7 @@ fun LiveCallerScreen(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(10.dp)
                         ) {
-                            Icon(Icons.Default.QrCode2, null, Modifier.size(18.dp))
+                            Icon(Icons.Default.Share, null, Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
                             Text("Publish Game Code & Show QR", fontWeight = FontWeight.Bold)
                         }
@@ -623,7 +623,7 @@ fun LiveCallerScreen(
                                         )
                                     }
                                     Button(onClick = { onShowQr(true) }, shape = RoundedCornerShape(9.dp)) {
-                                        Icon(Icons.Default.QrCode2, null, Modifier.size(18.dp))
+                                        Icon(Icons.Default.Share, null, Modifier.size(18.dp))
                                         Spacer(Modifier.width(4.dp))
                                         Text("Show QR")
                                     }
