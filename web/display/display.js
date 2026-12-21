@@ -676,43 +676,15 @@
   }
 
   function triggerDrawNext() {
-    if (isCallerConnected()) {
-      sync.send('CMD_DRAW_NEXT', { ts: Date.now() });
-      return;
-    }
-    // Standalone 1-screen draw
-    if (!localLib || !localLib.items || localLib.items.length === 0) return;
-    localOverlayState = null;
-    const drawnSet = new Set(localGameState.drawnKeys || []);
-    const nextItem = window.BingoCore.drawRandomUnselected(localLib.items, drawnSet);
-    if (nextItem) {
-      localGameState.libraryId = localLib.id;
-      if (!Array.isArray(localGameState.drawnKeys)) localGameState.drawnKeys = [];
-      localGameState.drawnKeys.push(window.BingoCore.getItemKey(nextItem));
-      window.BingoStorage.setKV('gameState', localGameState);
-      if (localGameState.drawnKeys.length === 1) {
-        notifyServerStartedStatus(true);
-      }
-    }
-    renderState(buildStandalonePayload());
+    sync.send('CMD_DRAW_NEXT', { ts: Date.now() });
   }
 
   function triggerResetGame() {
-    if (isCallerConnected()) {
-      sync.send('CMD_RESET_GAME', { ts: Date.now() });
-      return;
-    }
-    localOverlayState = null;
-    localGameState = { libraryId: localLib ? localLib.id : null, drawnKeys: [] };
-    window.BingoStorage.setKV('gameState', localGameState);
-    notifyServerStartedStatus(false);
-    renderState(buildStandalonePayload());
+    sync.send('CMD_RESET_GAME', { ts: Date.now() });
   }
 
   function triggerDismissOverlay() {
-    if (isCallerConnected()) {
-      sync.send('CMD_DISMISS_OVERLAY', { ts: Date.now() });
-    }
+    sync.send('CMD_DISMISS_OVERLAY', { ts: Date.now() });
     localOverlayState = null;
     if (lastState) {
       lastState = Object.assign({}, lastState, { overlayState: null });
@@ -746,43 +718,7 @@
       dom.modalSeedInput.focus();
       return;
     }
-
-    if (isCallerConnected()) {
-      sync.send('CMD_VERIFY_CARD', { seed: rawSeed, freeSpace: freeSpace });
-      return;
-    }
-
-    // Standalone 1-screen verification
-    try {
-      const items = localLib ? (localLib.items || []) : [];
-      const drawnKeys = localGameState.drawnKeys || [];
-      const lastKey = drawnKeys.length > 0 ? drawnKeys[drawnKeys.length - 1] : null;
-      const result = window.BingoCore.verifyCardBingo(items, rawSeed, drawnKeys, {
-        freeSpace: freeSpace,
-        freeText: 'FREE',
-        lastDrawnKey: lastKey
-      });
-      const linesText = result.winningLines.map(function (w) { return w.name; }).join(' · ');
-      const detailText = result.hasBingo
-        ? ('Card #' + result.seed + ' · ' + linesText + ' (' + result.totalMatched + '/25 matched)')
-        : ('Card #' + result.seed + ' · ' + result.totalMatched + '/25 matched · Closest: ' + result.bestLine.name + ' (' + result.bestLine.matchedCount + '/5)');
-
-      if (localDisplayConfig.enableBingoFlash !== false) {
-        localOverlayState = {
-          type: result.hasBingo ? 'bingo' : 'no-bingo',
-          seed: result.seed,
-          linesText: linesText,
-          detailText: detailText,
-          ts: Date.now()
-        };
-        closeVerifyModal();
-        renderState(buildStandalonePayload());
-      } else {
-        handleModalVerifyResult({ ok: true, hasBingo: result.hasBingo, seed: result.seed, detailText: detailText });
-      }
-    } catch (err) {
-      showModalFeedback('err', err.message);
-    }
+    sync.send('CMD_VERIFY_CARD', { seed: rawSeed, freeSpace: freeSpace });
   }
 
   // Modal UI bindings
@@ -995,23 +931,14 @@
   window.__bingoRenderDisplayState = renderState;
   window.__bingoOpenVerifyModal = openVerifyModal;
 
-  // Request live state immediately (don't wait for IndexedDB), and show URL/localStorage code right away if present
-  const instantCode = urlGameCode || readLocalStorageGameCode();
-  if (instantCode) {
-    localPublishedGame = { code: instantCode };
-    renderState(buildStandalonePayload());
-  }
+  // Request live state immediately from Studio Caller (never load legacy prototype IndexedDB)
   sync.send('REQUEST_STATE', { ts: Date.now() });
   sync.send('PONG', { ts: Date.now() });
 
-  loadFallbackFromDB().then(function () {
+  setInterval(function () {
+    sync.send('PONG', { ts: Date.now() });
     if (!receivedCallerState) {
       sync.send('REQUEST_STATE', { ts: Date.now() });
     }
-    sync.send('PONG', { ts: Date.now() });
-  });
-
-  setInterval(function () {
-    sync.send('PONG', { ts: Date.now() });
   }, 3000);
 })();

@@ -135,11 +135,20 @@
       handleDrawNext();
     } else if (msg.type === 'CMD_RESET_GAME') {
       handleResetGame(true);
-    } else if (msg.type === 'CMD_VERIFY_SEED' && msg.payload) {
+    } else if (msg.type === 'CMD_DISMISS_OVERLAY') {
+      state.overlayState = null;
+      $('btnDismissOverlay').style.display = 'none';
+      broadcastDisplayState();
+    } else if ((msg.type === 'CMD_VERIFY_CARD' || msg.type === 'CMD_VERIFY_SEED') && msg.payload) {
       const res = runCardVerification(msg.payload.seed, true, { triggerOverlay: true });
       sync.send('VERIFY_RESULT', res);
     }
   });
+
+  // Keep Audience Display connection alive continuously so +, V, and X shortcuts always route to Studio
+  setInterval(() => {
+    if (state.user) sync.send('PING', { ts: Date.now() });
+  }, 3000);
 
   function buildDisplayPayload() {
     const lib = getActiveLib();
