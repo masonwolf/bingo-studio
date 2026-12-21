@@ -667,9 +667,15 @@ body.theme-light .tv-code-val { background: #1e3a8a; color: #ffffff; }
 /* ==================== FULLSCREEN BINGO / NO-BINGO OVERLAY ==================== */
 .result-overlay {
   position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  width: 100vw;
+  height: 100vh;
   inset: 0;
-  z-index: 80;
-  background: rgba(3, 6, 16, 0.86);
+  z-index: 9999;
+  background: rgba(3, 6, 16, 0.9);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -700,8 +706,8 @@ body.theme-light .tv-code-val { background: #1e3a8a; color: #ffffff; }
 }
 
 .result-overlay.is-no-bingo .result-overlay-title {
-  font-size: clamp(58px, 10vw, 156px);
-  animation: noBingoPop 0.28s cubic-bezier(0.2, 0.9, 0.25, 1);
+  font-size: clamp(64px, 11vw, 168px);
+  animation: bingoFlash var(--flash-speed, 0.65s) ease-in-out infinite alternate;
 }
 
 @keyframes bingoFlash {

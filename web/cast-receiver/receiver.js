@@ -288,7 +288,7 @@
   }
 
   function renderResultOverlay() {
-    const cfg = state.displaySettings;
+    const cfg = state.displaySettings || {};
     const ov = state.overlayState;
     if (!ov || cfg.enableBingoFlash === false) {
       dom.resultOverlay.style.display = 'none';
@@ -299,13 +299,14 @@
     const isBingo = ov.status === 'bingo' || ov.type === 'bingo';
     const speedSec = Math.max(0.15, Math.min(3, parseFloat(cfg.bingoFlashSpeed) || 0.65));
 
+    dom.resultOverlay.classList.remove('is-bingo', 'is-no-bingo');
     dom.resultOverlay.style.display = 'flex';
-    dom.resultOverlay.classList.toggle('is-bingo', isBingo);
-    dom.resultOverlay.classList.toggle('is-no-bingo', !isBingo);
+    void dom.resultOverlay.offsetWidth;
+    dom.resultOverlay.classList.add(isBingo ? 'is-bingo' : 'is-no-bingo');
+    dom.resultOverlay.style.setProperty('--flash-speed', speedSec + 's');
 
     if (isBingo) {
       dom.resultOverlay.style.setProperty('--overlay-color', cfg.bingoColor || '#fbbf24');
-      dom.resultOverlay.style.setProperty('--flash-speed', speedSec + 's');
       dom.resultOverlayTitle.textContent = (cfg.bingoMessage || 'BINGO').trim() || 'BINGO';
       dom.resultOverlayDetail.textContent = ov.detailText || (ov.linesText ? ('Card #' + ov.seed + ' · ' + ov.linesText) : ('Card #' + ov.seed));
     } else {
@@ -504,11 +505,15 @@
     }
 
     if (msg.type === 'VERIFY_OVERLAY') {
-      if (!p.status || p.status === 'clear') {
+      const st = p.status || p.type || '';
+      if (!st || st === 'clear') {
         state.overlayState = null;
       } else {
+        state.inStandby = false;
+        dom.standbyScreen.style.display = 'none';
+        dom.tvShell.style.display = 'grid';
         state.overlayState = {
-          status: p.status,
+          status: st,
           seed: p.seed,
           linesText: p.linesText || '',
           detailText: p.detailText || ''

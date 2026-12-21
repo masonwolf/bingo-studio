@@ -136,7 +136,8 @@ class BingoCastManager(
     }
 
     private fun sendEnvelope(type: String, payload: JsonObject) {
-        val session = activeSession ?: return
+        val session = activeSession ?: castContext?.sessionManager?.currentCastSession ?: return
+        if (activeSession == null) activeSession = session
         val envelope = buildJsonObject {
             put("type", type)
             put("payload", payload)
