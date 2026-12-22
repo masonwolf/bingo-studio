@@ -22,8 +22,15 @@ bingo-studio/
 │   ├── src/                  # PHP 8.2 PDO backend classes
 │   └── public/api/v1/        # Versioned REST API entrypoints
 ├── web/                      # Web Studio, Player Cards, Display & Cast Receiver
+│   └── assets/curated/       # Bundled royalty-free starter pack images
 └── android/                  # Native Android Caller App (Kotlin + Jetpack Compose + Google Cast)
 ```
+
+## Built-in Starter Packs
+
+Self-hosted instances include 6 starter catalog packs out of the box via `CatalogRepo::seedStarterPacks()`:
+- **Classic 75-Ball Bingo**, **U.S. Presidents**, and **U.S. State Flags** (with bundled royalty-free images in `web/assets/curated/`)
+- **World Geography**, **World Cities**, and **Comfort Food & Dinner Night** (text-only themed packs)
 
 ## Production Secrets Setup (Shared cPanel / HostMonster)
 

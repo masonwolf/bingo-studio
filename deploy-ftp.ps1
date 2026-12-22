@@ -27,7 +27,8 @@ $mappings = @(
     @{ Local = 'web\studio'; Remote = 'studio' },
     @{ Local = 'web\display'; Remote = 'display' },
     @{ Local = 'web\cast-receiver'; Remote = 'cast-receiver' },
-    @{ Local = 'web\admin'; Remote = 'admin' }
+    @{ Local = 'web\admin'; Remote = 'admin' },
+    @{ Local = 'web\assets\curated'; Remote = 'assets/curated' }
 )
 $singleFiles = @(
     @{ Local = 'web\.htaccess'; Remote = '.htaccess' },
