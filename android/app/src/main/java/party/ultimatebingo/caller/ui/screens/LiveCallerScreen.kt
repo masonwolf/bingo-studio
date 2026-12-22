@@ -1549,6 +1549,39 @@ fun LiveCallerScreen(
                     }
                 }
 
+                val hostNameLocked = ui.playAlongEnabled && ui.drawnKeys.isNotEmpty() && !ui.roundSummaryMode
+                if (playAlongEligible || ui.playAlongEnabled) {
+                    OutlinedTextField(
+                        value = ui.hostPlayerName,
+                        onValueChange = { onSetHostPlayerName(it.take(40)) },
+                        label = { Text("Your Player Name") },
+                        enabled = !hostNameLocked,
+                        supportingText = if (hostNameLocked) {
+                            { Text("Locked until the next round.") }
+                        } else null,
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(
+                            onDone = { sheetDismissKeyboard() },
+                            onNext = { sheetDismissKeyboard() },
+                            onGo = { sheetDismissKeyboard() },
+                            onSend = { sheetDismissKeyboard() }
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onPreviewKeyEvent { ev ->
+                                if (ev.key == Key.Enter || ev.key == Key.NumPadEnter) {
+                                    if (ev.type == KeyEventType.KeyUp) {
+                                        sheetDismissKeyboard()
+                                    }
+                                    true
+                                } else {
+                                    false
+                                }
+                            }
+                    )
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -1572,41 +1605,14 @@ fun LiveCallerScreen(
                                     "Only available for free games (\$0.00)."
                             }
                             Text(reason, fontSize = 12.sp, color = BingoColors.Muted)
+                        } else if (!ui.playAlongEnabled && ui.hostPlayerName.isBlank()) {
+                            Text("Enter your name above to join.", fontSize = 12.sp, color = BingoColors.Muted)
                         }
                     }
                     Switch(
                         checked = ui.playAlongEnabled,
                         onCheckedChange = onSetPlayAlongEnabled,
-                        enabled = playAlongEligible || ui.playAlongEnabled
-                    )
-                }
-
-                if (ui.playAlongEnabled) {
-                    OutlinedTextField(
-                        value = ui.hostPlayerName,
-                        onValueChange = { onSetHostPlayerName(it.take(40)) },
-                        label = { Text("Your Player Name") },
-                        placeholder = { Text("Host") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(
-                            onDone = { sheetDismissKeyboard() },
-                            onNext = { sheetDismissKeyboard() },
-                            onGo = { sheetDismissKeyboard() },
-                            onSend = { sheetDismissKeyboard() }
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .onPreviewKeyEvent { ev ->
-                                if (ev.key == Key.Enter || ev.key == Key.NumPadEnter) {
-                                    if (ev.type == KeyEventType.KeyUp) {
-                                        sheetDismissKeyboard()
-                                    }
-                                    true
-                                } else {
-                                    false
-                                }
-                            }
+                        enabled = (playAlongEligible && ui.hostPlayerName.isNotBlank()) || ui.playAlongEnabled
                     )
                 }
 

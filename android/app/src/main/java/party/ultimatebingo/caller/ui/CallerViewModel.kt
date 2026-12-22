@@ -529,6 +529,10 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setPlayAlongEnabled(enabled: Boolean) {
         if (enabled) {
+            if (_ui.value.hostPlayerName.isBlank()) {
+                showToast("Enter your player name first.")
+                return
+            }
             val ds = _ui.value.displaySettings
             if (ds.cardPriceCents > 0) {
                 showToast("Play-Along Mode is only available on free games (\$0.00/card).")
@@ -714,6 +718,12 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setHostPlayerName(name: String) {
+        val cur = _ui.value
+        // Name is locked while the host is seated in a game that has started (editable between rounds)
+        if (cur.playAlongEnabled && cur.drawnKeys.isNotEmpty() && !cur.roundSummaryMode) {
+            showToast("Your name can only be changed between rounds.")
+            return
+        }
         val sanitized = name.replace(Regex("[\\u0000-\\u001F\\u007F]+"), "").take(40)
         _ui.update { it.copy(hostPlayerName = sanitized) }
         tokenStore.saveHostPlayerName(sanitized)

@@ -1,6 +1,8 @@
 package party.ultimatebingo.caller.ui.screens
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,6 +37,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -54,6 +63,7 @@ fun AuthScreen(
     var password by remember { mutableStateOf("") }
     var confirmPassword by remember { mutableStateOf("") }
     var localError by remember { mutableStateOf<String?>(null) }
+    var showPassword by remember { mutableStateOf(false) }
 
     val shownError = localError ?: errorMessage
 
@@ -155,7 +165,8 @@ fun AuthScreen(
                         onValueChange = { password = it; localError = null },
                         label = { Text("Password") },
                         singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
+                        visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = { PasswordEyeToggle(showPassword) { showPassword = !showPassword } },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -200,7 +211,8 @@ fun AuthScreen(
                         onValueChange = { password = it; localError = null },
                         label = { Text("Password (min 8 chars)") },
                         singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
+                        visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = { PasswordEyeToggle(showPassword) { showPassword = !showPassword } },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -210,7 +222,8 @@ fun AuthScreen(
                         onValueChange = { confirmPassword = it; localError = null },
                         label = { Text("Confirm Password") },
                         singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
+                        visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = { PasswordEyeToggle(showPassword) { showPassword = !showPassword } },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -234,6 +247,44 @@ fun AuthScreen(
                         else Text("Create Account", fontSize = 16.sp, fontWeight = FontWeight.Bold)
                     }
                 }
+            }
+        }
+    }
+}
+
+/** Eye icon (drawn; no extended-icons dependency). Open eye = password visible, slashed eye = masked. */
+@Composable
+private fun PasswordEyeToggle(visible: Boolean, onToggle: () -> Unit) {
+    val tint = if (visible) Color(0xFF93C5FD) else Color(0xFF94A3B8)
+    Box(
+        modifier = Modifier
+            .size(40.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .clickable(onClick = onToggle)
+            .semantics { contentDescription = if (visible) "Hide password" else "Show password" },
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.size(24.dp)) {
+            val w = size.width
+            val h = size.height
+            val sw = 2.2.dp.toPx()
+            // Eye outline (almond) via oval
+            drawOval(
+                color = tint,
+                topLeft = Offset(w * 0.04f, h * 0.27f),
+                size = Size(w * 0.92f, h * 0.46f),
+                style = Stroke(width = sw)
+            )
+            // Pupil
+            drawCircle(color = tint, radius = w * 0.14f, center = Offset(w / 2f, h / 2f))
+            if (!visible) {
+                drawLine(
+                    color = tint,
+                    start = Offset(w * 0.12f, h * 0.88f),
+                    end = Offset(w * 0.88f, h * 0.12f),
+                    strokeWidth = sw,
+                    cap = StrokeCap.Round
+                )
             }
         }
     }

@@ -409,17 +409,13 @@
       return;
     }
     const rnd = Number(rs.roundNumber) || 1;
-    dom.roundSummaryHeading.textContent = 'Round ' + rnd + ' Champions';
     const winners = Array.isArray(rs.winners) ? rs.winners : [];
+    const trophyEl = dom.roundSummaryOverlay.querySelector('.trophy-wrap');
+    if (trophyEl) trophyEl.style.display = winners.length === 0 ? 'none' : '';
+    dom.roundSummaryHeading.textContent = winners.length === 0 ? 'Round Complete' : ('Round ' + rnd + ' Champions');
     const frag = document.createDocumentFragment();
     if (winners.length === 0) {
-      const li = document.createElement('li');
-      li.className = 'round-summary-item';
-      const left = document.createElement('span');
-      left.className = 'round-summary-rank-name';
-      left.textContent = 'Round Complete';
-      li.appendChild(left);
-      frag.appendChild(li);
+      // No winner: just the Round Complete message (no trophy, no list)
     } else {
       winners.forEach((w, idx) => {
         const li = document.createElement('li');

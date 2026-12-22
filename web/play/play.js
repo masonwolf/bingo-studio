@@ -66,7 +66,6 @@
     btnToggleMultiCardView: document.getElementById('btnToggleMultiCardView'),
     btnBuyMoreCards: document.getElementById('btnBuyMoreCards'),
     btnLockLandscape: document.getElementById('btnLockLandscape'),
-    btnClearDaubs: document.getElementById('btnClearDaubs'),
     btnLeaveGame: document.getElementById('btnLeaveGame'),
     cardViewport: document.getElementById('cardViewport'),
     cardsStage: document.getElementById('cardsStage'),
@@ -518,23 +517,32 @@
   function updateLandscapeLockButton() {
     const btn = dom.btnLockLandscape;
     if (!btn) return;
-    const isStacked = activeCards.length >= 2 && multiCardViewMode === 'stacked';
+    const isMulti = activeCards.length >= 2;
+    const isStacked = isMulti && multiCardViewMode === 'stacked';
     if (isStacked) {
       btn.style.display = 'none';
       return;
     }
     const inFs = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
     if (supportsNativeLandscapeLock()) {
-      // In fullscreen 1-at-a-Time mode, hide this button (no redundant "Exit Full" next to "Stack All")
-      if (inFs) {
-        btn.style.display = 'none';
+      if (isMulti) {
+        // Multi-card: "Stack All (n)" already exits fullscreen, so hide the redundant button
+        if (inFs) {
+          btn.style.display = 'none';
+          btn.classList.remove('active');
+          return;
+        }
+        btn.style.display = '';
         btn.classList.remove('active');
-        return;
+        btn.textContent = '⛶ 1-at-a-Time';
+        btn.title = 'View 1 card at a time in fullscreen';
+      } else {
+        // Single card: Fullscreen / Exit Full
+        btn.style.display = '';
+        btn.classList.toggle('active', inFs);
+        btn.textContent = inFs ? '✕ Exit Full' : '⛶ Fullscreen';
+        btn.title = inFs ? 'Exit fullscreen' : 'View card in fullscreen';
       }
-      btn.style.display = '';
-      btn.classList.remove('active');
-      btn.textContent = '⛶ 1-at-a-Time';
-      btn.title = 'View 1 card at a time in fullscreen';
     } else {
       btn.style.display = '';
       btn.classList.toggle('active', manualRotate90);
@@ -1477,22 +1485,6 @@
       }
     });
   }
-
-  dom.btnClearDaubs.addEventListener('click', function () {
-    if (!activeGame || activeCards.length === 0) return;
-    const n = activeCards.length;
-    const msg = n > 1
-      ? ('Clear all daubed marks on all ' + n + ' cards for a new round?')
-      : 'Clear all daubed marks on this card for a new round?';
-    if (!window.confirm(msg)) return;
-    const tpl = getMergedTemplate(activeGame);
-    activeCards.forEach(function (entry) {
-      entry.markedSet = new Set();
-      if (tpl.freeSpace) entry.markedSet.add(12);
-    });
-    savePlayerSession();
-    renderPlayerCards();
-  });
 
   dom.btnLeaveGame.addEventListener('click', function () {
     handleExplicitExit(false);
