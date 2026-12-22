@@ -781,18 +781,33 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
     private fun startAutoDrawLoop() {
         autoDrawJob?.cancel()
         val interval = _ui.value.autoDrawSeconds.coerceIn(5, 60)
+        val initialRemaining = if (_ui.value.drawnKeys.isEmpty() || _ui.value.autoDrawRemainingSec <= 0) {
+            interval
+        } else {
+            _ui.value.autoDrawRemainingSec.coerceIn(1, interval)
+        }
         _ui.update {
             it.copy(
                 autoDrawRunning = true,
-                autoDrawRemainingSec = interval,
+                autoDrawRemainingSec = initialRemaining,
                 castDisconnectBanner = null
             )
         }
+        // On a fresh round (0 drawn), reveal the first card immediately when Play is tapped
+        if (_ui.value.drawnKeys.isEmpty()) {
+            _ui.update { it.copy(autoDrawRemainingSec = interval) }
+            val drewFirst = drawNext()
+            if (!drewFirst) {
+                pauseAutoDrawInternal()
+                return
+            }
+        }
+        val activeRem = _ui.value.autoDrawRemainingSec.coerceIn(1, interval)
         castManager.sendAutoDrawTimer(
             active = true,
             paused = false,
             durationSec = interval,
-            remainingSec = interval
+            remainingSec = activeRem
         )
         autoDrawJob = viewModelScope.launch {
             while (isActive) {
@@ -810,13 +825,13 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 val nextRem = st.autoDrawRemainingSec - 1
                 if (nextRem <= 0) {
+                    val resetInterval = _ui.value.autoDrawSeconds.coerceIn(5, 60)
+                    _ui.update { it.copy(autoDrawRemainingSec = resetInterval) }
                     val drew = drawNext()
                     if (!drew) {
                         pauseAutoDrawInternal()
                         break
                     }
-                    val resetInterval = _ui.value.autoDrawSeconds.coerceIn(5, 60)
-                    _ui.update { it.copy(autoDrawRemainingSec = resetInterval) }
                     castManager.sendAutoDrawTimer(
                         active = true,
                         paused = false,

@@ -110,29 +110,49 @@
     return (Date.now() - lastCallerContactTs) < 8500;
   }
 
+  let autoDrawRafId = null;
+
+  function stopAutoDrawRaf() {
+    if (autoDrawRafId !== null) {
+      cancelAnimationFrame(autoDrawRafId);
+      autoDrawRafId = null;
+    }
+  }
+
   function applyAutoDrawTimer(timer) {
     if (!dom.autoDrawTimerWrap || !dom.autoDrawTimerFill) return;
+    stopAutoDrawRaf();
     if (!timer || !timer.active || !(Number(timer.durationSec) > 0)) {
       dom.autoDrawTimerWrap.style.display = 'none';
       dom.autoDrawTimerFill.classList.remove('is-paused');
-      dom.autoDrawTimerFill.style.transition = 'none';
-      dom.autoDrawTimerFill.style.transform = 'scaleX(0)';
+      dom.autoDrawTimerFill.style.width = '0%';
       return;
     }
-    const durationSec = Number(timer.durationSec);
-    const remainingSec = Math.max(0, Number(timer.remainingSec) || 0);
-    const frac = Math.max(0, Math.min(1, remainingSec / durationSec));
+    const durationMs = Number(timer.durationSec) * 1000;
+    const remainingMs = Math.max(0, (Number(timer.remainingSec) || 0) * 1000);
+    const startFrac = Math.max(0, Math.min(1, remainingMs / durationMs));
     dom.autoDrawTimerWrap.style.display = 'block';
-    dom.autoDrawTimerFill.style.transition = 'none';
-    dom.autoDrawTimerFill.style.transform = 'scaleX(' + frac + ')';
-    void dom.autoDrawTimerFill.offsetWidth;
-    if (timer.paused || remainingSec <= 0) {
+    dom.autoDrawTimerFill.style.width = (startFrac * 100).toFixed(3) + '%';
+
+    if (timer.paused || remainingMs <= 0) {
       dom.autoDrawTimerFill.classList.add('is-paused');
-    } else {
-      dom.autoDrawTimerFill.classList.remove('is-paused');
-      dom.autoDrawTimerFill.style.transition = 'transform ' + remainingSec + 's linear';
-      dom.autoDrawTimerFill.style.transform = 'scaleX(0)';
+      return;
     }
+
+    dom.autoDrawTimerFill.classList.remove('is-paused');
+    const startedAt = performance.now();
+    function tick(now) {
+      const elapsed = now - startedAt;
+      const leftMs = Math.max(0, remainingMs - elapsed);
+      const frac = Math.max(0, Math.min(1, leftMs / durationMs));
+      dom.autoDrawTimerFill.style.width = (frac * 100).toFixed(3) + '%';
+      if (leftMs > 0) {
+        autoDrawRafId = requestAnimationFrame(tick);
+      } else {
+        autoDrawRafId = null;
+      }
+    }
+    autoDrawRafId = requestAnimationFrame(tick);
   }
 
   function applyTheme(theme) {
