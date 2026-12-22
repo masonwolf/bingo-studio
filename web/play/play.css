@@ -888,4 +888,44 @@ html, body {
     font-size: 11px;
     padding: 5px 6px;
   }
+  .powered-by-play {
+    font-size: 9.5px;
+    margin-top: 1px;
+  }
+}
+
+/* ==================== POWERED BY FOOTER ==================== */
+.powered-by-footer {
+  text-align: center;
+  line-height: 1.2;
+}
+
+.powered-by-join {
+  margin-top: 18px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(148, 163, 184, 0.14);
+  font-size: 11.5px;
+}
+
+.powered-by-play {
+  margin-top: 0;
+  font-size: 10.5px;
+}
+
+.powered-by-link {
+  color: rgba(148, 163, 184, 0.72);
+  text-decoration: none;
+  letter-spacing: 0.01em;
+  transition: color 0.15s ease;
+}
+
+.powered-by-link strong {
+  font-weight: 700;
+  color: rgba(203, 213, 225, 0.88);
+}
+
+.powered-by-link:hover,
+.powered-by-link:focus-visible {
+  color: #93c5fd;
+  text-decoration: underline;
 }

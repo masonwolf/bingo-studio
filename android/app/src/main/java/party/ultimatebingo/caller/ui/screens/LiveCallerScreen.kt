@@ -71,7 +71,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -117,6 +119,7 @@ fun LiveCallerScreen(
     onUpdateDisplaySettings: ((DisplaySettings) -> DisplaySettings) -> Unit,
     onUpdateGamePricing: (Int, Int) -> Unit,
     onSetPlayAlongEnabled: (Boolean) -> Unit,
+    onSetHostPlayerName: (String) -> Unit,
     onSetAutoDrawSeconds: (Int) -> Unit,
     onSetShowQrLobby: (Boolean) -> Unit,
     onToggleAutoDrawPlayPause: () -> Unit,
@@ -132,6 +135,8 @@ fun LiveCallerScreen(
 ) {
     val lib = ui.selectedLibrary ?: return
     val haptic = LocalHapticFeedback.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val part = remember(lib.items) { BingoPrng.partitionLibraryIntoColumns(lib.items) }
     val byKey = remember(lib.items) { lib.items.associateBy { BingoPrng.getItemKey(it) } }
     val colShort = remember(lib.columns) { BingoPrng.resolveColumnShortCodes(lib.columns.labels) }
@@ -723,7 +728,11 @@ fun LiveCallerScreen(
                                 placeholder = { Text("Card Seed (e.g. 482917)") },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
-                                keyboardActions = KeyboardActions(onDone = { onVerify(seedInput) }),
+                                keyboardActions = KeyboardActions(onDone = {
+                                    onVerify(seedInput)
+                                    focusManager.clearFocus()
+                                    keyboardController?.hide()
+                                }),
                                 modifier = Modifier.weight(1f)
                             )
                             Button(
@@ -1228,6 +1237,8 @@ fun LiveCallerScreen(
                                     val cents = if (parsed <= 0.0) 0 else (parsed * 100).roundToInt().coerceIn(100, 50000)
                                     priceText = String.format(Locale.US, "%.2f", cents / 100.0)
                                     onUpdateGamePricing(cents, ds.maxCardsPerPlayer)
+                                    focusManager.clearFocus()
+                                    keyboardController?.hide()
                                 }),
                                 modifier = Modifier.weight(1f)
                             )
@@ -1237,6 +1248,8 @@ fun LiveCallerScreen(
                                     val cents = if (parsed <= 0.0) 0 else (parsed * 100).roundToInt().coerceIn(100, 50000)
                                     priceText = String.format(Locale.US, "%.2f", cents / 100.0)
                                     onUpdateGamePricing(cents, ds.maxCardsPerPlayer)
+                                    focusManager.clearFocus()
+                                    keyboardController?.hide()
                                 },
                                 shape = RoundedCornerShape(9.dp)
                             ) { Text("Set") }
@@ -1275,6 +1288,27 @@ fun LiveCallerScreen(
                 }
 
                 if (ui.playAlongEnabled) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        OutlinedTextField(
+                            value = ui.hostPlayerName,
+                            onValueChange = { onSetHostPlayerName(it.take(40)) },
+                            label = { Text("Your Player Name") },
+                            placeholder = { Text("e.g. Host or your first name") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = {
+                                focusManager.clearFocus()
+                                keyboardController?.hide()
+                            }),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Text(
+                            "Shown on the TV if you press BINGO! (defaults to Host — never uses your login username).",
+                            fontSize = 11.5.sp,
+                            color = BingoColors.Muted
+                        )
+                    }
+
                     var autoSlider by remember(ui.autoDrawSeconds) { mutableStateOf(ui.autoDrawSeconds.toFloat()) }
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(

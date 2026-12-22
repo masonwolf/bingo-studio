@@ -67,6 +67,7 @@ data class CallerUiState(
     val roundWinners: List<RoundWinner> = emptyList(),
     val showQrLobby: Boolean = true,
     val playAlongEnabled: Boolean = false,
+    val hostPlayerName: String = "",
     val autoDrawSeconds: Int = 15,
     val autoDrawRunning: Boolean = false,
     val autoDrawRemainingSec: Int = 15,
@@ -86,7 +87,7 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
     private val tokenStore = TokenStore(application)
     val api = BingoApiClient(tokenStore)
 
-    private val _ui = MutableStateFlow(CallerUiState())
+    private val _ui = MutableStateFlow(CallerUiState(hostPlayerName = tokenStore.getHostPlayerName()))
     val ui: StateFlow<CallerUiState> = _ui.asStateFlow()
 
     val castManager = BingoCastManager(
@@ -535,6 +536,12 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun setHostPlayerName(name: String) {
+        val sanitized = name.replace(Regex("[\\u0000-\\u001F\\u007F]+"), "").take(40)
+        _ui.update { it.copy(hostPlayerName = sanitized) }
+        tokenStore.saveHostPlayerName(sanitized)
+    }
+
     fun setShowQrLobby(show: Boolean) {
         _ui.update { it.copy(showQrLobby = show) }
         if (_ui.value.drawnKeys.isEmpty()) {
@@ -570,7 +577,7 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun joinHostForPlayAlong(code: String) {
-        val hostName = _ui.value.user?.username?.ifBlank { "Host" } ?: "Host"
+        val hostName = _ui.value.hostPlayerName.trim().ifBlank { "Host" }
         val existingTok = _ui.value.hostPlayerToken
         viewModelScope.launch {
             runCatching { api.hostJoinSession(code, displayName = hostName, playerToken = existingTok) }
@@ -649,7 +656,7 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                     runCatching {
                         api.hostJoinSession(
                             sess.code,
-                            displayName = _ui.value.user?.username?.ifBlank { "Host" } ?: "Host"
+                            displayName = _ui.value.hostPlayerName.trim().ifBlank { "Host" }
                         )
                     }.onSuccess { res ->
                         _ui.update {
@@ -665,9 +672,7 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
             }
         } else {
             _ui.update { it.copy(isPlayAlongPlaying = true) }
-            if (s.hostPlayerToken == null || s.hostSeeds.isEmpty()) {
-                joinHostForPlayAlong(currentSess.code)
-            }
+            joinHostForPlayAlong(currentSess.code)
             startAutoDrawLoop()
         }
     }

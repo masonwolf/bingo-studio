@@ -1232,7 +1232,7 @@ final class SessionRepo
         $hostUserId = (int)$hostUser['id'];
         $cleanName = self::sanitizeDisplayName($rawDisplayName);
         if ($cleanName === '') {
-            $cleanName = self::sanitizeDisplayName((string)($hostUser['username'] ?? '')) ?: 'Host';
+            $cleanName = 'Host';
         }
         $playerToken = self::normalizePlayerToken($rawPlayerToken);
 

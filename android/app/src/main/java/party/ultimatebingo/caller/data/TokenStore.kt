@@ -37,9 +37,16 @@ class TokenStore(context: Context) {
         return raw
     }
 
+    fun getHostPlayerName(): String = prefs.getString(KEY_HOST_PLAYER_NAME, "").orEmpty()
+
+    fun saveHostPlayerName(name: String) {
+        prefs.edit().putString(KEY_HOST_PLAYER_NAME, name).apply()
+    }
+
     companion object {
         private const val KEY_TOKEN = "bearer_api_token"
         private const val KEY_DRAWS_PREFIX = "local_draws_"
         private const val KEY_LAST_CRASH = "last_uncaught_crash"
+        private const val KEY_HOST_PLAYER_NAME = "host_player_name"
     }
 }
