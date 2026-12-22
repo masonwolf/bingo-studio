@@ -59,15 +59,15 @@ html, body {
   cursor: none;
 }
 
-/* ==================== AUTO-DRAW TIMER BAR (RIGHT-TO-LEFT) ==================== */
+/* ==================== AUTO-DRAW TIMER BAR (BOTTOM, RIGHT-TO-LEFT) ==================== */
 .auto-draw-timer-wrap {
   position: fixed;
-  top: 0;
+  bottom: 0;
   left: 0;
   right: 0;
   height: 8px;
   z-index: 60;
-  background: rgba(15, 23, 42, 0.55);
+  background: rgba(255, 255, 255, 0.14);
   display: none;
   pointer-events: none;
 }
@@ -77,12 +77,28 @@ html, body {
   height: 100%;
   transform-origin: left center;
   transform: scaleX(1);
-  background: linear-gradient(90deg, #3b82f6, #38bdf8, #fbbf24);
+  background: #f8fafc;
   will-change: transform;
+}
+
+body.theme-hall .auto-draw-timer-fill {
+  background: #fef3c7;
+}
+
+body.theme-light .auto-draw-timer-wrap {
+  background: rgba(15, 23, 42, 0.14);
+}
+
+body.theme-light .auto-draw-timer-fill {
+  background: #0f172a;
 }
 
 .auto-draw-timer-fill.is-paused {
   background: #f59e0b;
+}
+
+body.theme-light .auto-draw-timer-fill.is-paused {
+  background: #b45309;
 }
 
 /* ==================== STANDBY SPLASH ==================== */
