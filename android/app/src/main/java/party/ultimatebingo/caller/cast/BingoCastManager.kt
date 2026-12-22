@@ -5,6 +5,9 @@ import party.ultimatebingo.caller.BuildConfig
 import party.ultimatebingo.caller.core.BingoLibrary
 import party.ultimatebingo.caller.core.BingoPrng
 import party.ultimatebingo.caller.core.DisplaySettings
+import party.ultimatebingo.caller.core.LobbyPlayer
+import party.ultimatebingo.caller.core.RoundSummaryState
+import party.ultimatebingo.caller.core.RoundWinner
 import party.ultimatebingo.caller.core.VerificationResult
 import com.google.android.gms.cast.Cast
 import com.google.android.gms.cast.framework.CastContext
@@ -153,7 +156,10 @@ class BingoCastManager(
         drawnKeys: List<String>,
         gameCode: String?,
         displaySettings: DisplaySettings,
-        overlay: VerificationResult?
+        overlay: VerificationResult?,
+        players: List<LobbyPlayer> = emptyList(),
+        showQrLobby: Boolean = true,
+        roundSummary: RoundSummaryState? = null
     ) {
         val part = BingoPrng.partitionLibraryIntoColumns(library.items)
         val byKey = library.items.associateBy { BingoPrng.getItemKey(it) }
@@ -189,6 +195,13 @@ class BingoCastManager(
                 put("joinUrl", joinUrl ?: "")
                 put("joinUrlShort", joinUrlShort)
             }
+            put("showQrLobby", showQrLobby)
+            put("players", buildPlayersJson(players))
+            if (roundSummary != null) {
+                put("roundSummary", buildRoundSummaryJson(roundSummary.roundNumber, roundSummary.winners))
+            } else {
+                put("roundSummary", kotlinx.serialization.json.JsonNull)
+            }
             put("displaySettings", buildDisplaySettingsJson(displaySettings))
             if (overlay != null) {
                 put("overlayState", buildJsonObject {
@@ -207,7 +220,13 @@ class BingoCastManager(
         sendEnvelope("STATE_SYNC", payload)
     }
 
-    fun sendDrawUpdate(library: BingoLibrary, drawnKeys: List<String>, gameCode: String?) {
+    fun sendDrawUpdate(
+        library: BingoLibrary,
+        drawnKeys: List<String>,
+        gameCode: String?,
+        showQrLobby: Boolean? = null,
+        players: List<LobbyPlayer>? = null
+    ) {
         val byKey = library.items.associateBy { BingoPrng.getItemKey(it) }
         val currentKey = drawnKeys.lastOrNull()
         val currentItem = currentKey?.let { byKey[it] }
@@ -221,17 +240,39 @@ class BingoCastManager(
                 put("joinUrl", "$playBase/?code=$gameCode")
                 put("joinUrlShort", playBase.removePrefix("https://").removePrefix("http://"))
             }
+            if (showQrLobby != null) put("showQrLobby", showQrLobby)
+            if (players != null) put("players", buildPlayersJson(players))
             put("clearOverlay", true)
         }
         sendEnvelope("DRAW_UPDATE", payload)
     }
 
-    fun sendVerifyOverlay(result: VerificationResult?) {
+    fun sendClaimVerifying(claimId: Long, playerName: String, durationMs: Long = 3000L) {
+        val payload = buildJsonObject {
+            put("claimId", claimId)
+            put("playerName", playerName)
+            put("durationMs", durationMs)
+        }
+        sendEnvelope("CLAIM_VERIFYING", payload)
+    }
+
+    fun sendClaimFalseX(claimId: Long, playerName: String, xFlashMs: Long = 700L, noBingoMs: Long = 2000L) {
+        val payload = buildJsonObject {
+            put("claimId", claimId)
+            put("playerName", playerName)
+            put("xFlashMs", xFlashMs)
+            put("noBingoMs", noBingoMs)
+        }
+        sendEnvelope("CLAIM_FALSE_X", payload)
+    }
+
+    fun sendVerifyOverlay(result: VerificationResult?, playerName: String? = null) {
         val payload = if (result == null) {
             buildJsonObject { put("status", "clear") }
         } else {
             buildJsonObject {
                 put("status", if (result.hasBingo) "bingo" else "no-bingo")
+                if (!playerName.isNullOrBlank()) put("playerName", playerName)
                 put("seed", result.seed)
                 put("linesText", result.winningLines.joinToString(", ") { it.name })
                 put(
@@ -243,6 +284,35 @@ class BingoCastManager(
             }
         }
         sendEnvelope("VERIFY_OVERLAY", payload)
+    }
+
+    fun sendRoundSummary(roundNumber: Int, winners: List<RoundWinner>) {
+        sendEnvelope("ROUND_SUMMARY", buildRoundSummaryJson(roundNumber, winners))
+    }
+
+    private fun buildPlayersJson(players: List<LobbyPlayer>) = buildJsonArray {
+        players.forEach { pl ->
+            add(buildJsonObject {
+                put("id", pl.id)
+                put("displayName", pl.displayName)
+                put("isHost", pl.isHost)
+                put("cardCount", pl.cardCount)
+            })
+        }
+    }
+
+    private fun buildRoundSummaryJson(roundNumber: Int, winners: List<RoundWinner>) = buildJsonObject {
+        put("roundNumber", roundNumber)
+        put("winners", buildJsonArray {
+            winners.forEach { w ->
+                add(buildJsonObject {
+                    put("playerName", w.displayName)
+                    put("displayName", w.displayName)
+                    if (w.winningSeed != null) put("winningSeed", w.winningSeed)
+                    if (w.linesText.isNotBlank()) put("linesText", w.linesText)
+                })
+            }
+        })
     }
 
     fun sendDisplaySettings(settings: DisplaySettings) {

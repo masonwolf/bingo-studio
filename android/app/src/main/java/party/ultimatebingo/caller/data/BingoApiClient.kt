@@ -4,9 +4,12 @@ import android.os.Build
 import party.ultimatebingo.caller.BuildConfig
 import party.ultimatebingo.caller.core.BingoLibrary
 import party.ultimatebingo.caller.core.CatalogPackSummary
+import party.ultimatebingo.caller.core.ClaimSubmitResult
 import party.ultimatebingo.caller.core.DisplaySettings
 import party.ultimatebingo.caller.core.GameSession
+import party.ultimatebingo.caller.core.HostJoinResult
 import party.ultimatebingo.caller.core.SessionLedger
+import party.ultimatebingo.caller.core.SessionPollResult
 import party.ultimatebingo.caller.core.UserProfile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -79,6 +82,9 @@ class BingoApiClient(private val tokenStore: TokenStore) {
 
     @Serializable
     private data class DisplaySettingsEnvelope(val ok: Boolean = false, val displaySettings: DisplaySettings? = null)
+
+    @Serializable
+    private data class ClaimSubmitEnvelope(val ok: Boolean = false, val claim: ClaimSubmitResult? = null)
 
     data class AuthMeResult(val authenticated: Boolean, val user: UserProfile?, val defaultCastAppId: String)
 
@@ -197,7 +203,10 @@ class BingoApiClient(private val tokenStore: TokenStore) {
         forceNewCode: Boolean,
         cardPriceCents: Int,
         maxCardsPerPlayer: Int,
-        drawnKeys: List<String>
+        drawnKeys: List<String>,
+        showQrLobby: Boolean = true,
+        playAlongEnabled: Boolean = false,
+        autoDrawSeconds: Int? = null
     ): GameSession {
         val body = buildJsonObject {
             put("libraryId", libraryId)
@@ -206,6 +215,9 @@ class BingoApiClient(private val tokenStore: TokenStore) {
             put("forceNewCode", forceNewCode)
             put("cardPriceCents", cardPriceCents)
             put("maxCardsPerPlayer", maxCardsPerPlayer)
+            put("showQrLobby", showQrLobby)
+            put("playAlongEnabled", playAlongEnabled)
+            if (autoDrawSeconds != null) put("autoDrawSeconds", autoDrawSeconds)
             put("started", !forceNewCode && drawnKeys.isNotEmpty())
             put("drawnKeys", buildJsonArray {
                 if (!forceNewCode) drawnKeys.forEach { add(JsonPrimitive(it)) }
@@ -214,6 +226,68 @@ class BingoApiClient(private val tokenStore: TokenStore) {
         val text = rawRequest("POST", "/sessions/publish", body)
         return json.decodeFromString<SingleSessionEnvelope>(text).session
             ?: throw ApiException(500, "Could not publish game session.")
+    }
+
+    suspend fun pollSession(code: String): SessionPollResult {
+        val text = rawRequest("GET", "/sessions/$code/poll")
+        return json.decodeFromString<SessionPollResult>(text)
+    }
+
+    suspend fun hostJoinSession(
+        code: String,
+        displayName: String? = null,
+        playerToken: String? = null
+    ): HostJoinResult {
+        val body = buildJsonObject {
+            if (!displayName.isNullOrBlank()) put("displayName", displayName.trim())
+            if (!playerToken.isNullOrBlank()) put("playerToken", playerToken.trim())
+        }.toString()
+        val text = rawRequest("POST", "/sessions/$code/host-join", body)
+        return json.decodeFromString<HostJoinResult>(text)
+    }
+
+    suspend fun submitBingoClaim(code: String, playerToken: String): ClaimSubmitResult {
+        val body = buildJsonObject {
+            put("code", code)
+            put("playerToken", playerToken)
+        }.toString()
+        val text = rawRequest("POST", "/play/claim-bingo", body)
+        return json.decodeFromString<ClaimSubmitEnvelope>(text).claim
+            ?: throw ApiException(500, "Invalid claim response from server.")
+    }
+
+    suspend fun resolveClaim(
+        code: String,
+        claimId: Long,
+        result: String,
+        winningSeed: Long? = null,
+        winningDetail: String? = null,
+        supersedeRemaining: Boolean = false
+    ) {
+        val body = buildJsonObject {
+            put("claimId", claimId)
+            put("result", result)
+            if (winningSeed != null && winningSeed > 0L) put("winningSeed", winningSeed)
+            if (!winningDetail.isNullOrBlank()) put("winningDetail", winningDetail)
+            if (supersedeRemaining) put("supersedeRemaining", true)
+        }.toString()
+        rawRequest("POST", "/sessions/$code/claims/resolve", body)
+    }
+
+    suspend fun startNewRound(
+        code: String,
+        showQrLobby: Boolean,
+        playAlongEnabled: Boolean,
+        autoDrawSeconds: Int?
+    ): GameSession {
+        val body = buildJsonObject {
+            put("showQrLobby", showQrLobby)
+            put("playAlongEnabled", playAlongEnabled)
+            if (autoDrawSeconds != null) put("autoDrawSeconds", autoDrawSeconds)
+        }.toString()
+        val text = rawRequest("POST", "/sessions/$code/new-round", body)
+        return json.decodeFromString<SingleSessionEnvelope>(text).session
+            ?: throw ApiException(500, "Could not start new round.")
     }
 
     suspend fun updateSessionProgress(code: String, drawnKeys: List<String>) {

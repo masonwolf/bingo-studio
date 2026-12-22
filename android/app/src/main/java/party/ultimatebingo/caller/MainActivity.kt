@@ -139,11 +139,24 @@ class MainActivity : AppCompatActivity() {
                         onDismissVerify = vm::dismissVerification,
                         onToggleFlashboard = vm::toggleFlashboard,
                         onToggleHistory = vm::toggleHistory,
+                        onTogglePaperVerifier = vm::togglePaperVerifier,
                         onPublishCode = vm::publishGameCode,
                         onEndCode = vm::endSession,
                         onShowQr = vm::setQrSheetVisible,
                         onShowCastSettings = vm::setCastSettingsSheetVisible,
-                        onUpdateDisplaySettings = vm::updateDisplaySettings
+                        onUpdateDisplaySettings = vm::updateDisplaySettings,
+                        onUpdateGamePricing = vm::updateGamePricing,
+                        onSetPlayAlongEnabled = vm::setPlayAlongEnabled,
+                        onSetAutoDrawSeconds = vm::setAutoDrawSeconds,
+                        onSetShowQrLobby = vm::setShowQrLobby,
+                        onToggleAutoDrawPlayPause = vm::toggleAutoDrawPlayPause,
+                        onToggleHostCardDaub = vm::toggleHostCardDaub,
+                        onSubmitHostBingo = vm::submitHostBingoClaim,
+                        onKeepPlayingAfterBingo = vm::keepPlayingAfterBingo,
+                        onEndRoundWithTrophy = vm::endRoundWithTrophy,
+                        onStartNewRound = vm::startNewRoundSameLibrary,
+                        onSwitchLibrary = vm::switchLibraryFromRoundSummary,
+                        onDismissCastDisconnect = vm::dismissCastDisconnectBanner
                     )
                 }
             }

@@ -1,6 +1,18 @@
 package party.ultimatebingo.caller.core
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+
+@Serializable
+data class UserEntitlements(
+    val isPro: Boolean = false,
+    val showStudioAds: Boolean = true,
+    val canPrintPaperCards: Boolean = false,
+    val canSellDigitalCards: Boolean = false
+)
 
 @Serializable
 data class DisplaySettings(
@@ -26,9 +38,14 @@ data class UserProfile(
     val email: String = "",
     val username: String = "",
     val role: String = "user",
+    val plan: String = "free",
+    val entitlements: UserEntitlements? = null,
     val status: String = "active",
     val displaySettings: DisplaySettings = DisplaySettings()
-)
+) {
+    val isPro: Boolean
+        get() = role == "owner" || plan == "pro" || entitlements?.isPro == true
+}
 
 @Serializable
 data class LibraryColumns(
@@ -87,11 +104,98 @@ data class GameSession(
     val libraryId: Int,
     val libraryName: String = "",
     val started: Boolean = false,
+    val roundNumber: Int = 1,
     val drawnKeys: List<String> = emptyList(),
     val drawnCount: Int = 0,
+    val minDrawsForBingo: Int = 4,
     val cardPriceCents: Int = 0,
     val maxCardsPerPlayer: Int = 1,
+    val playAlongEnabled: Boolean = false,
+    val autoDrawSeconds: Int? = null,
+    val showQrLobby: Boolean = true,
     val seedCounts: SeedCounts = SeedCounts()
+)
+
+@Serializable
+data class LobbyPlayer(
+    val id: Int,
+    val displayName: String,
+    val isHost: Boolean = false,
+    val cardCount: Int = 0,
+    val joinedAt: String? = null
+)
+
+@Serializable
+data class PendingBingoClaim(
+    val id: Long,
+    val playerId: Int,
+    val displayName: String,
+    val status: String = "pending",
+    val drawnCountAtClaim: Int = 0,
+    val seeds: List<Long> = emptyList(),
+    val createdAt: String? = null
+)
+
+@Serializable
+data class RoundWinner(
+    val claimId: Long,
+    val playerId: Int = 0,
+    val displayName: String = "",
+    val winningSeed: Long? = null,
+    val winningDetail: JsonElement? = null,
+    val resolvedAt: String? = null
+) {
+    val linesText: String
+        get() = when (val wd = winningDetail) {
+            is JsonObject -> (wd["text"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+            is JsonPrimitive -> wd.contentOrNull.orEmpty()
+            else -> ""
+        }
+}
+
+@Serializable
+data class SessionPollResult(
+    val ok: Boolean = false,
+    val roundNumber: Int = 1,
+    val drawnCount: Int = 0,
+    val minDrawsForBingo: Int = 4,
+    val started: Boolean = false,
+    val showQrLobby: Boolean = true,
+    val playAlongEnabled: Boolean = false,
+    val autoDrawSeconds: Int? = null,
+    val players: List<LobbyPlayer> = emptyList(),
+    val pendingClaims: List<PendingBingoClaim> = emptyList(),
+    val roundWinners: List<RoundWinner> = emptyList()
+)
+
+@Serializable
+data class HostJoinResult(
+    val ok: Boolean = false,
+    val playerToken: String = "",
+    val playerId: Int = 0,
+    val displayName: String = "",
+    val roundNumber: Int = 1,
+    val seeds: List<Long> = emptyList()
+)
+
+@Serializable
+data class ClaimSubmitResult(
+    val id: Long,
+    val status: String = "pending",
+    val drawnCountAtClaim: Int = 0,
+    val queuePosition: Int = 1
+)
+
+data class RoundSummaryState(
+    val roundNumber: Int,
+    val winners: List<RoundWinner> = emptyList()
+)
+
+data class PostBingoWinnerState(
+    val claimId: Long,
+    val playerName: String,
+    val winningSeed: Long? = null,
+    val linesText: String = ""
 )
 
 @Serializable
