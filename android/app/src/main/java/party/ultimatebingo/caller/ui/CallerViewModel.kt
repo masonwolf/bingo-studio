@@ -74,6 +74,7 @@ data class CallerUiState(
     val hostSeeds: List<Long> = emptyList(),
     val hostDaubedKeysBySeed: Map<Long, Set<String>> = emptyMap(),
     val hostLastClaimedDraw: Int = -1,
+    val isPlayAlongPlaying: Boolean = false,
     val activeClaimBanner: String? = null,
     val postBingoWinner: PostBingoWinnerState? = null,
     val roundSummaryMode: Boolean = false,
@@ -319,6 +320,7 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                 hostSeeds = emptyList(),
                 hostDaubedKeysBySeed = emptyMap(),
                 hostLastClaimedDraw = -1,
+                isPlayAlongPlaying = false,
                 activeClaimBanner = null,
                 postBingoWinner = null,
                 roundSummaryMode = false,
@@ -355,6 +357,7 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                 showQrSheet = false,
                 showCastSettingsSheet = false,
                 roundSummaryMode = false,
+                isPlayAlongPlaying = false,
                 postBingoWinner = null,
                 activeClaimBanner = null,
                 castDisconnectBanner = null
@@ -396,7 +399,8 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                 activeClaimBanner = null,
                 roundSummaryMode = false,
                 hostDaubedKeysBySeed = emptyMap(),
-                hostLastClaimedDraw = -1
+                hostLastClaimedDraw = -1,
+                isPlayAlongPlaying = false
             )
         }
         applyDrawList(lib, emptyList())
@@ -454,6 +458,7 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
             it.copy(
                 displaySettings = nextSettings,
                 playAlongEnabled = if (disablePlayAlong) false else it.playAlongEnabled,
+                isPlayAlongPlaying = if (disablePlayAlong) false else it.isPlayAlongPlaying,
                 hostSeeds = if (disablePlayAlong) emptyList() else it.hostSeeds,
                 hostPlayerToken = if (disablePlayAlong) null else it.hostPlayerToken,
                 hostDaubedKeysBySeed = if (disablePlayAlong) emptyMap() else it.hostDaubedKeysBySeed
@@ -510,7 +515,7 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
         } else {
             pauseAutoDrawInternal()
             autoDrawWasRunningBeforeClaim = false
-            _ui.update { it.copy(playAlongEnabled = false) }
+            _ui.update { it.copy(playAlongEnabled = false, isPlayAlongPlaying = false) }
             _ui.value.activeSession?.let { sess ->
                 syncSessionFlagsToServer(sess.code, playAlong = false)
             }
@@ -632,6 +637,7 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                             busy = false,
                             activeSession = sess,
                             playAlongEnabled = true,
+                            isPlayAlongPlaying = true,
                             roundNumber = sess.roundNumber,
                             sessionSeedCounts = sess.seedCounts
                         )
@@ -639,6 +645,7 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                     pushFullCastSync()
                     startLedgerPolling(sess.code)
                     startSessionPolling(sess.code)
+                    startAutoDrawLoop()
                     runCatching {
                         api.hostJoinSession(
                             sess.code,
@@ -648,19 +655,73 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                         _ui.update {
                             it.copy(hostPlayerToken = res.playerToken, hostSeeds = res.seeds)
                         }
+                    }.onFailure { e ->
+                        showToast(e.message ?: "Could not deal host play-along card.")
                     }
-                    startAutoDrawLoop()
                 }.onFailure { e ->
                     _ui.update { it.copy(busy = false) }
                     showToast(e.message ?: "Could not publish Game Code.")
                 }
             }
         } else {
-            if (s.hostPlayerToken == null) {
+            _ui.update { it.copy(isPlayAlongPlaying = true) }
+            if (s.hostPlayerToken == null || s.hostSeeds.isEmpty()) {
                 joinHostForPlayAlong(currentSess.code)
             }
             startAutoDrawLoop()
         }
+    }
+
+    fun exitPlayAlongToPanel() {
+        pauseAutoDrawInternal()
+        autoDrawWasRunningBeforeClaim = false
+        _ui.update {
+            it.copy(
+                isPlayAlongPlaying = false,
+                castDisconnectBanner = null
+            )
+        }
+    }
+
+    fun disconnectAndEndPlayAlongGame() {
+        val code = _ui.value.activeSession?.code
+        val lib = _ui.value.selectedLibrary
+        stopAllSessionLoops()
+        castManager.disconnect()
+        if (lib != null) {
+            tokenStore.saveLocalDraws(lib.id, emptyList())
+        }
+        _ui.update {
+            it.copy(
+                isPlayAlongPlaying = false,
+                playAlongEnabled = false,
+                autoDrawRunning = false,
+                autoDrawRemainingSec = it.autoDrawSeconds,
+                drawnKeys = emptyList(),
+                verifyResult = null,
+                postBingoWinner = null,
+                activeClaimBanner = null,
+                roundSummaryMode = false,
+                castDisconnectBanner = null,
+                hostPlayerToken = null,
+                hostSeeds = emptyList(),
+                hostDaubedKeysBySeed = emptyMap(),
+                hostLastClaimedDraw = -1,
+                activeSession = null,
+                activeSessions = if (code != null) it.activeSessions.filterNot { s -> s.code == code } else it.activeSessions,
+                sessionIssuedSeeds = emptyMap(),
+                sessionSeedCounts = SeedCounts(paper = lib?.paperSeeds?.size ?: 0),
+                lobbyPlayers = emptyList(),
+                roundWinners = emptyList(),
+                showQrSheet = false
+            )
+        }
+        if (code != null) {
+            viewModelScope.launch {
+                runCatching { api.endSession(code) }
+            }
+        }
+        showToast("Cast disconnected and game ended.")
     }
 
     private fun startAutoDrawLoop() {
@@ -862,6 +923,7 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                         wonRound = true
                         break
                     } else {
+                        _ui.update { it.copy(activeClaimBanner = "${claim.displayName} — No Bingo, resuming...") }
                         runCatching { api.resolveClaim(code, claim.id, result = "no_bingo") }
                         castManager.sendClaimFalseX(claim.id, claim.displayName, xFlashMs = 700L, noBingoMs = 2000L)
                         delay(2750L)
@@ -877,7 +939,7 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
 
                 if (!wonRound) {
                     _ui.update { it.copy(activeClaimBanner = null) }
-                    if (autoDrawWasRunningBeforeClaim &&
+                    if ((autoDrawWasRunningBeforeClaim || _ui.value.isPlayAlongPlaying) &&
                         _ui.value.playAlongEnabled &&
                         castState.value.connected &&
                         _ui.value.postBingoWinner == null &&
@@ -899,7 +961,7 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
     fun keepPlayingAfterBingo() {
         castManager.sendVerifyOverlay(null)
         _ui.update { it.copy(postBingoWinner = null, activeClaimBanner = null) }
-        if (autoDrawWasRunningBeforeClaim &&
+        if ((autoDrawWasRunningBeforeClaim || _ui.value.isPlayAlongPlaying) &&
             _ui.value.playAlongEnabled &&
             castState.value.connected &&
             !_ui.value.roundSummaryMode
@@ -919,7 +981,8 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
             it.copy(
                 postBingoWinner = null,
                 activeClaimBanner = null,
-                roundSummaryMode = true
+                roundSummaryMode = true,
+                isPlayAlongPlaying = false
             )
         }
         castManager.sendRoundSummary(s.roundNumber, s.roundWinners)
@@ -954,6 +1017,7 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                         postBingoWinner = null,
                         activeClaimBanner = null,
                         roundSummaryMode = false,
+                        isPlayAlongPlaying = false,
                         verifyResult = null,
                         roundWinners = emptyList(),
                         playAlongEnabled = playAlong,
@@ -1082,6 +1146,7 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                             postBingoWinner = if (wasCurrent) null else it.postBingoWinner,
                             activeClaimBanner = if (wasCurrent) null else it.activeClaimBanner,
                             roundSummaryMode = if (wasCurrent) false else it.roundSummaryMode,
+                            isPlayAlongPlaying = if (wasCurrent) false else it.isPlayAlongPlaying,
                             hostPlayerToken = if (wasCurrent) null else it.hostPlayerToken,
                             hostSeeds = if (wasCurrent) emptyList() else it.hostSeeds,
                             hostDaubedKeysBySeed = if (wasCurrent) emptyMap() else it.hostDaubedKeysBySeed,

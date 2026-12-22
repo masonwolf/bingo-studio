@@ -156,7 +156,9 @@ class MainActivity : AppCompatActivity() {
                         onEndRoundWithTrophy = vm::endRoundWithTrophy,
                         onStartNewRound = vm::startNewRoundSameLibrary,
                         onSwitchLibrary = vm::switchLibraryFromRoundSummary,
-                        onDismissCastDisconnect = vm::dismissCastDisconnectBanner
+                        onDismissCastDisconnect = vm::dismissCastDisconnectBanner,
+                        onDisconnectAndEndPlayAlong = vm::disconnectAndEndPlayAlongGame,
+                        onExitPlayAlongToPanel = vm::exitPlayAlongToPanel
                     )
                 }
             }

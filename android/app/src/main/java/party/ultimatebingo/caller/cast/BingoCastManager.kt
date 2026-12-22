@@ -341,6 +341,13 @@ class BingoCastManager(
         put("noBingoColor", s.noBingoColor)
     }
 
+    fun disconnect() {
+        runCatching {
+            castContext?.sessionManager?.endCurrentSession(true)
+        }
+        detachSession()
+    }
+
     fun destroy() {
         pingJob?.cancel()
         runCatching {

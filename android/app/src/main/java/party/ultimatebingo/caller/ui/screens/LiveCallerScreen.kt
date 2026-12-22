@@ -1,5 +1,7 @@
 package party.ultimatebingo.caller.ui.screens
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -15,10 +17,13 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -32,6 +37,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -55,9 +61,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -69,6 +80,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import party.ultimatebingo.caller.cast.CastUiState
 import party.ultimatebingo.caller.core.BingoPrng
@@ -113,7 +126,9 @@ fun LiveCallerScreen(
     onEndRoundWithTrophy: () -> Unit,
     onStartNewRound: () -> Unit,
     onSwitchLibrary: () -> Unit,
-    onDismissCastDisconnect: () -> Unit
+    onDismissCastDisconnect: () -> Unit,
+    onDisconnectAndEndPlayAlong: () -> Unit,
+    onExitPlayAlongToPanel: () -> Unit
 ) {
     val lib = ui.selectedLibrary ?: return
     val haptic = LocalHapticFeedback.current
@@ -129,6 +144,30 @@ fun LiveCallerScreen(
     val calledSet = remember(ui.drawnKeys) { ui.drawnKeys.toSet() }
     val remaining = (lib.items.size - drawnItems.size).coerceAtLeast(0)
     val minDrawsForBingo = if (lib.hasFreeSpace) 4 else 5
+
+    if (ui.isPlayAlongPlaying) {
+        PlayAlongPlayerView(
+            ui = ui,
+            cast = cast,
+            libName = lib.name,
+            libItems = lib.items,
+            hasFreeSpace = lib.hasFreeSpace,
+            colShort = colShort,
+            colColors = colColors,
+            drawnCount = drawnItems.size,
+            minDrawsForBingo = minDrawsForBingo,
+            onToggleHostCardDaub = onToggleHostCardDaub,
+            onSubmitHostBingo = {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                onSubmitHostBingo()
+            },
+            onKeepPlayingAfterBingo = onKeepPlayingAfterBingo,
+            onEndRoundWithTrophy = onEndRoundWithTrophy,
+            onDisconnectAndEndPlayAlong = onDisconnectAndEndPlayAlong,
+            onExitPlayAlongToPanel = onExitPlayAlongToPanel
+        )
+        return
+    }
 
     var seedInput by remember { mutableStateOf("") }
     var confirmReset by remember { mutableStateOf(false) }
@@ -571,153 +610,23 @@ fun LiveCallerScreen(
                 }
             }
 
-            // ==================== 2. HOST PLAY-ALONG DIGITAL CARD ====================
+            // ==================== 2. PLAY-ALONG HINT (FULL-SCREEN ON PLAY) ====================
             if (ui.playAlongEnabled) {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = BingoColors.Card),
-                    shape = RoundedCornerShape(14.dp)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xFF131C33))
+                        .border(1.dp, Color(0xFF253456), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
                 ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text("Your Play-Along Card", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
-                        if (ui.hostSeeds.isEmpty()) {
-                            Text(
-                                "Tap ▶ Play above to start the game and deal your digital bingo card(s).",
-                                color = BingoColors.Muted,
-                                fontSize = 13.sp
-                            )
-                        } else {
-                            if (ui.hostSeeds.size > 1) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    ui.hostSeeds.forEachIndexed { idx, _ ->
-                                        FilterChip(
-                                            selected = selectedHostCardIdx == idx,
-                                            onClick = { selectedHostCardIdx = idx },
-                                            label = { Text("Card ${idx + 1}", fontSize = 12.sp) }
-                                        )
-                                    }
-                                }
-                            }
-                            val safeIdx = selectedHostCardIdx.coerceIn(0, ui.hostSeeds.lastIndex)
-                            val activeSeed = ui.hostSeeds[safeIdx]
-                            val card = remember(lib.items, activeSeed, lib.hasFreeSpace) {
-                                runCatching {
-                                    BingoPrng.generateCardFromSeed(lib.items, activeSeed, freeSpace = lib.hasFreeSpace)
-                                }.getOrNull()
-                            }
-                            val daubedSet = ui.hostDaubedKeysBySeed[activeSeed].orEmpty()
-
-                            if (card != null) {
-                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        for (c in 0 until 5) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .clip(RoundedCornerShape(6.dp))
-                                                    .background(colColors[c])
-                                                    .padding(vertical = 5.dp),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Text(
-                                                    colShort[c],
-                                                    color = contrastTextFor(colColors[c]),
-                                                    fontWeight = FontWeight.Black,
-                                                    fontSize = 12.sp
-                                                )
-                                            }
-                                        }
-                                    }
-                                    for (r in 0 until 5) {
-                                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                            for (c in 0 until 5) {
-                                                val cell = card.cells[r * 5 + c]
-                                                val isDaubed = cell.isFree || daubedSet.contains(cell.key)
-                                                Box(
-                                                    modifier = Modifier
-                                                        .weight(1f)
-                                                        .height(54.dp)
-                                                        .clip(RoundedCornerShape(7.dp))
-                                                        .background(
-                                                            when {
-                                                                cell.isFree -> Color(0xFF1E3A8A)
-                                                                isDaubed -> Color(0xFF16A34A)
-                                                                else -> BingoColors.Bg
-                                                            }
-                                                        )
-                                                        .border(
-                                                            1.dp,
-                                                            when {
-                                                                cell.isFree -> Color(0xFF60A5FA)
-                                                                isDaubed -> Color(0xFF86EFAC)
-                                                                else -> BingoColors.Border
-                                                            },
-                                                            RoundedCornerShape(7.dp)
-                                                        )
-                                                        .clickable(enabled = !cell.isFree) {
-                                                            onToggleHostCardDaub(activeSeed, cell.key)
-                                                        }
-                                                        .padding(3.dp),
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    Text(
-                                                        if (cell.isFree) "FREE" else cell.label,
-                                                        fontSize = 10.sp,
-                                                        fontWeight = if (isDaubed) FontWeight.Bold else FontWeight.Medium,
-                                                        color = Color.White,
-                                                        textAlign = TextAlign.Center,
-                                                        maxLines = 2,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                        lineHeight = 11.5.sp
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            val alreadyClaimedThisDraw = drawnItems.size <= ui.hostLastClaimedDraw
-                            val canClaimBingo = drawnItems.size >= minDrawsForBingo &&
-                                !alreadyClaimedThisDraw &&
-                                ui.hostPlayerToken != null &&
-                                ui.activeClaimBanner == null &&
-                                ui.postBingoWinner == null
-
-                            Button(
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    onSubmitHostBingo()
-                                },
-                                enabled = canClaimBingo,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(54.dp),
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = Color(0xFFFBBF24),
-                                    contentColor = Color(0xFF111827),
-                                    disabledContainerColor = BingoColors.Elevated,
-                                    disabledContentColor = BingoColors.Muted
-                                )
-                            ) {
-                                Text(
-                                    when {
-                                        drawnItems.size < minDrawsForBingo -> "BINGO! (unlocks at draw #$minDrawsForBingo)"
-                                        alreadyClaimedThisDraw -> "Claimed on draw #${drawnItems.size}"
-                                        else -> "BINGO!"
-                                    },
-                                    fontSize = 19.sp,
-                                    fontWeight = FontWeight.Black
-                                )
-                            }
-                        }
-                    }
+                    Text(
+                        "Play-Along Mode is ready! Tap ▶ Play above to switch straight to your full-screen player bingo card and start auto-draws every ${ui.autoDrawSeconds}s.",
+                        color = Color(0xFF93C5FD),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        lineHeight = 18.sp
+                    )
                 }
             }
 
@@ -1497,5 +1406,593 @@ private fun StatTile(label: String, value: String, modifier: Modifier = Modifier
     ) {
         Text(value, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, fontFamily = FontFamily.Monospace)
         Text(label.uppercase(), fontSize = 10.sp, color = BingoColors.Muted, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+private fun CastConnectedIcon(
+    connected: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val activeColor = if (connected) Color(0xFF60A5FA) else Color(0xFF94A3B8)
+    Canvas(modifier = modifier.size(24.dp)) {
+        val strokeW = size.width * 0.085f
+        val corner = CornerRadius(size.width * 0.10f, size.width * 0.10f)
+        // Outer TV frame
+        drawRoundRect(
+            color = activeColor,
+            topLeft = Offset(size.width * 0.06f, size.height * 0.16f),
+            size = Size(size.width * 0.88f, size.height * 0.68f),
+            cornerRadius = corner,
+            style = Stroke(width = strokeW)
+        )
+        // Filled inner screen when connected
+        if (connected) {
+            drawRoundRect(
+                color = activeColor.copy(alpha = 0.85f),
+                topLeft = Offset(size.width * 0.18f, size.height * 0.28f),
+                size = Size(size.width * 0.64f, size.height * 0.44f),
+                cornerRadius = CornerRadius(size.width * 0.04f, size.width * 0.04f)
+            )
+        }
+        // Cast corner waves (bottom-left)
+        val dotRadius = size.width * 0.06f
+        val origin = Offset(size.width * 0.08f, size.height * 0.86f)
+        drawCircle(
+            color = if (connected) Color(0xFF0B1020) else activeColor,
+            radius = dotRadius * 1.9f,
+            center = origin
+        )
+        drawCircle(color = activeColor, radius = dotRadius, center = origin)
+        drawArc(
+            color = activeColor,
+            startAngle = -90f,
+            sweepAngle = 90f,
+            useCenter = false,
+            topLeft = Offset(origin.x - size.width * 0.22f, origin.y - size.width * 0.22f),
+            size = Size(size.width * 0.44f, size.width * 0.44f),
+            style = Stroke(width = strokeW * 0.85f)
+        )
+        drawArc(
+            color = activeColor,
+            startAngle = -90f,
+            sweepAngle = 90f,
+            useCenter = false,
+            topLeft = Offset(origin.x - size.width * 0.36f, origin.y - size.width * 0.36f),
+            size = Size(size.width * 0.72f, size.width * 0.72f),
+            style = Stroke(width = strokeW * 0.85f)
+        )
+    }
+}
+
+@Composable
+private fun PlayAlongPlayerView(
+    ui: CallerUiState,
+    cast: CastUiState,
+    libName: String,
+    libItems: List<party.ultimatebingo.caller.core.BingoItem>,
+    hasFreeSpace: Boolean,
+    colShort: List<String>,
+    colColors: List<Color>,
+    drawnCount: Int,
+    minDrawsForBingo: Int,
+    onToggleHostCardDaub: (Long, String) -> Unit,
+    onSubmitHostBingo: () -> Unit,
+    onKeepPlayingAfterBingo: () -> Unit,
+    onEndRoundWithTrophy: () -> Unit,
+    onDisconnectAndEndPlayAlong: () -> Unit,
+    onExitPlayAlongToPanel: () -> Unit
+) {
+    val pBg = Color(0xFF0B1020)
+    val pSurface = Color(0xFF131C33)
+    val pBorder = Color(0xFF253456)
+    val dauberFill = Color(0x6BE11D48) // rgba(225, 29, 72, 0.42)
+    val dauberRing = Color(0xFFE11D48)
+
+    var selectedCardIdx by remember(ui.hostSeeds) { mutableStateOf(0) }
+    var showCastDisconnectConfirm by remember { mutableStateOf(false) }
+
+    // Intercept system Back button so host cannot accidentally leave mid-round
+    BackHandler(enabled = true) {
+        if (ui.postBingoWinner == null) {
+            showCastDisconnectConfirm = true
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(pBg)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+    ) {
+        // ==================== MINIMAL TOP HEADER (ONLY CAST BUTTON) ====================
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(pSurface)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ui.activeSession?.code?.let { code ->
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Color(0x333B82F6))
+                            .border(1.dp, Color(0x8C60A5FA), RoundedCornerShape(999.dp))
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = code,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Black,
+                            letterSpacing = 1.sp,
+                            color = Color(0xFF93C5FD)
+                        )
+                    }
+                }
+                Text(
+                    text = libName,
+                    color = Color(0xFFF8FAFC),
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            // Intercepted Cast Button — shows glowing active TV icon & warns before disconnecting
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(if (cast.connected) Color(0x283B82F6) else Color.Transparent)
+                    .border(
+                        width = if (cast.connected) 1.dp else 0.dp,
+                        color = if (cast.connected) Color(0x7060A5FA) else Color.Transparent,
+                        shape = CircleShape
+                    )
+                    .clickable { showCastDisconnectConfirm = true },
+                contentAlignment = Alignment.Center
+            ) {
+                CastConnectedIcon(connected = cast.connected)
+            }
+        }
+        HorizontalDivider(color = pBorder, thickness = 1.dp)
+
+        // ==================== CENTER PLAYER CARD STAGE ====================
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp, vertical = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            if (ui.hostSeeds.isEmpty()) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.padding(24.dp)
+                ) {
+                    CircularProgressIndicator(color = Color(0xFF60A5FA))
+                    Text(
+                        "Dealing your bingo card…",
+                        color = Color(0xFF94A3B8),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            } else {
+                // Multi-card switcher tabs (Card 1, Card 2, ...) — NO card IDs or dauber pickers
+                if (ui.hostSeeds.size > 1) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+                    ) {
+                        ui.hostSeeds.forEachIndexed { idx, _ ->
+                            val isSelected = selectedCardIdx == idx
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(if (isSelected) Color(0xFF2563EB) else Color(0xFF1A2642))
+                                    .border(
+                                        1.dp,
+                                        if (isSelected) Color(0xFF93C5FD) else pBorder,
+                                        RoundedCornerShape(999.dp)
+                                    )
+                                    .clickable { selectedCardIdx = idx }
+                                    .padding(horizontal = 14.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = "Card ${idx + 1}",
+                                    color = if (isSelected) Color.White else Color(0xFFCBD5E1),
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+
+                val safeIdx = selectedCardIdx.coerceIn(0, ui.hostSeeds.lastIndex)
+                val activeSeed = ui.hostSeeds[safeIdx]
+                val card = remember(libItems, activeSeed, hasFreeSpace) {
+                    runCatching {
+                        BingoPrng.generateCardFromSeed(libItems, activeSeed, freeSpace = hasFreeSpace)
+                    }.getOrNull()
+                }
+                val daubedSet = ui.hostDaubedKeysBySeed[activeSeed].orEmpty()
+
+                if (card != null) {
+                    // White Bingo Card Sheet matching play.css + card-renderer.js
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .shadow(18.dp, RoundedCornerShape(6.dp))
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color.White)
+                            .border(2.dp, Color(0xFF1E293B), RoundedCornerShape(6.dp))
+                            .padding(horizontal = 10.dp, vertical = 12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        // Bold Uppercase Library Title Banner
+                        Text(
+                            text = libName.uppercase(),
+                            color = Color(0xFF0F172A),
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Black,
+                            letterSpacing = 1.sp,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 10.dp)
+                        )
+
+                        // 5-Column Header Strip (exact library colors + high-contrast text)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(1.dp, Color(0xFF334155))
+                        ) {
+                            for (c in 0 until 5) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .background(colColors[c])
+                                        .border(0.5.dp, Color(0xFF334155))
+                                        .padding(vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = colShort[c].uppercase(),
+                                        color = contrastTextFor(colColors[c]),
+                                        fontWeight = FontWeight.Black,
+                                        fontSize = 15.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Clip
+                                    )
+                                }
+                            }
+                        }
+
+                        // Crisp 5×5 Square Cell Grid with Crimson Circular Dauber Stamp
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(1.dp, Color(0xFF334155))
+                        ) {
+                            for (r in 0 until 5) {
+                                Row(modifier = Modifier.fillMaxWidth()) {
+                                    for (c in 0 until 5) {
+                                        val cell = card.cells[r * 5 + c]
+                                        val isDaubed = cell.isFree || daubedSet.contains(cell.key)
+                                        val cellLabel = if (cell.isFree) "FREE" else cell.label
+                                        val dynamicFontSize = when {
+                                            cell.isFree -> 12.sp
+                                            cellLabel.length <= 7 -> 11.5.sp
+                                            cellLabel.length <= 14 -> 10.sp
+                                            cellLabel.length <= 24 -> 9.sp
+                                            else -> 8.sp
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .aspectRatio(1f)
+                                                .background(if (cell.isFree) Color(0xFFDBEAFE) else Color.White)
+                                                .border(0.75.dp, Color(0xFF334155))
+                                                .clickable(enabled = !cell.isFree) {
+                                                    onToggleHostCardDaub(activeSeed, cell.key)
+                                                }
+                                                .padding(3.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = cellLabel,
+                                                color = if (cell.isFree) Color(0xFF1E3A8A) else Color(0xFF0F172A),
+                                                fontSize = dynamicFontSize,
+                                                fontWeight = if (cell.isFree) FontWeight.Black else FontWeight.SemiBold,
+                                                textAlign = TextAlign.Center,
+                                                lineHeight = (dynamicFontSize.value + 1.5f).sp,
+                                                maxLines = 4,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+
+                                            // Translucent crimson circular dauber stamp overlay matching play.css
+                                            if (isDaubed) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxSize(0.74f)
+                                                        .aspectRatio(1f)
+                                                        .clip(CircleShape)
+                                                        .background(dauberFill)
+                                                        .border(2.5.dp, dauberRing, CircleShape)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ==================== FOOTER: BIG BINGO! BUTTON + STATUS BANNER ====================
+        HorizontalDivider(color = pBorder, thickness = 1.dp)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(pSurface)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            val alreadyClaimedThisDraw = drawnCount <= ui.hostLastClaimedDraw
+            val canClaimBingo = drawnCount >= minDrawsForBingo &&
+                !alreadyClaimedThisDraw &&
+                ui.hostPlayerToken != null &&
+                ui.activeClaimBanner == null &&
+                ui.postBingoWinner == null
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(
+                        if (canClaimBingo) {
+                            Brush.linearGradient(listOf(Color(0xFFF59E0B), Color(0xFFEA580C)))
+                        } else {
+                            Brush.linearGradient(listOf(Color(0xFF1E293B), Color(0xFF1E293B)))
+                        }
+                    )
+                    .border(
+                        width = 2.dp,
+                        color = if (canClaimBingo) Color(0xD9FBBF24) else Color(0xFF334155),
+                        shape = RoundedCornerShape(14.dp)
+                    )
+                    .clickable(enabled = canClaimBingo, onClick = onSubmitHostBingo),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = when {
+                        drawnCount < minDrawsForBingo -> "BINGO! (Unlocks at draw #$minDrawsForBingo)"
+                        alreadyClaimedThisDraw -> "Claimed on draw #$drawnCount"
+                        else -> "BINGO!"
+                    },
+                    color = if (canClaimBingo) Color.White else Color(0xFF94A3B8),
+                    fontSize = if (canClaimBingo) 21.sp else 14.5.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = if (canClaimBingo) 1.sp else 0.3.sp
+                )
+            }
+
+            ui.activeClaimBanner?.let { banner ->
+                val isFalseAlarm = banner.contains("No Bingo", ignoreCase = true)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (isFalseAlarm) Color(0x33EF4444) else Color(0x2EF59E0B))
+                        .border(
+                            1.dp,
+                            if (isFalseAlarm) Color(0xB3F87171) else Color(0xA6FBBF24),
+                            RoundedCornerShape(10.dp)
+                        )
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = banner,
+                        color = if (isFalseAlarm) Color(0xFFFCA5A5) else Color(0xFFFDE68A),
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+        }
+    }
+
+    // ==================== CAST DISCONNECT WARNING DIALOG ====================
+    if (showCastDisconnectConfirm) {
+        AlertDialog(
+            onDismissRequest = { showCastDisconnectConfirm = false },
+            containerColor = Color(0xFF131C33),
+            title = {
+                Text(
+                    "Disconnect Audience Screen?",
+                    color = Color(0xFFF8FAFC),
+                    fontWeight = FontWeight.ExtraBold
+                )
+            },
+            text = {
+                Text(
+                    "Disconnecting Cast right now will make the audience screen vanish and end the current game.",
+                    color = Color(0xFFCBD5E1),
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showCastDisconnectConfirm = false
+                        onDisconnectAndEndPlayAlong()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = BingoColors.Danger)
+                ) {
+                    Text("Disconnect & End Game", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCastDisconnectConfirm = false }) {
+                    Text("Keep Playing", color = Color(0xFF93C5FD), fontWeight = FontWeight.Bold)
+                }
+            }
+        )
+    }
+
+    // ==================== UNEXPECTED CAST DISCONNECT BLOCKING DIALOG ====================
+    if (ui.castDisconnectBanner != null && !cast.connected && ui.postBingoWinner == null) {
+        Dialog(
+            onDismissRequest = {},
+            properties = DialogProperties(
+                dismissOnBackPress = false,
+                dismissOnClickOutside = false
+            )
+        ) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF131C33)),
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.5.dp, BingoColors.Warn, RoundedCornerShape(18.dp))
+            ) {
+                Column(
+                    modifier = Modifier.padding(22.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Text(
+                        "Audience Screen Disconnected",
+                        color = Color(0xFFFDE68A),
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.Black,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        "Cast lost connection, so auto-draw is paused. Reconnect to your TV to keep playing, or return to the Control Panel.",
+                        color = Color(0xFFCBD5E1),
+                        fontSize = 13.5.sp,
+                        textAlign = TextAlign.Center,
+                        lineHeight = 19.sp
+                    )
+                    NativeCastButton()
+                    Button(
+                        onClick = onExitPlayAlongToPanel,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB))
+                    ) {
+                        Text("Return to Control Panel", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+
+    // ==================== BLOCKING POST-BINGO MODAL OVERLAY ====================
+    ui.postBingoWinner?.let { win ->
+        Dialog(
+            onDismissRequest = {},
+            properties = DialogProperties(
+                dismissOnBackPress = false,
+                dismissOnClickOutside = false,
+                usePlatformDefaultWidth = false
+            )
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xD9020617))
+                    .padding(24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF064E3B)),
+                    shape = RoundedCornerShape(22.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(2.dp, BingoColors.Success, RoundedCornerShape(22.dp))
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp, vertical = 28.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Text(
+                            "🎉 BINGO!",
+                            fontSize = 36.sp,
+                            fontWeight = FontWeight.Black,
+                            color = Color(0xFFECFDF5),
+                            textAlign = TextAlign.Center
+                        )
+                        Text(
+                            win.playerName.uppercase(),
+                            fontSize = 24.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color(0xFFFDE68A),
+                            textAlign = TextAlign.Center
+                        )
+                        if (win.linesText.isNotBlank()) {
+                            Text(
+                                win.linesText,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFFA7F3D0),
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Button(
+                            onClick = onKeepPlayingAfterBingo,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(54.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB))
+                        ) {
+                            Text("▶ Continue Playing", fontSize = 17.sp, fontWeight = FontWeight.Black)
+                        }
+                        Button(
+                            onClick = onEndRoundWithTrophy,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(54.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706))
+                        ) {
+                            Text("🏆 End Round", fontSize = 17.sp, fontWeight = FontWeight.Black)
+                        }
+                    }
+                }
+            }
+        }
     }
 }
