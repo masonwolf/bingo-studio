@@ -719,9 +719,9 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setHostPlayerName(name: String) {
         val cur = _ui.value
-        // Name is locked while the host is seated in a game that has started (editable between rounds)
-        if (cur.playAlongEnabled && cur.drawnKeys.isNotEmpty() && !cur.roundSummaryMode) {
-            showToast("Your name can only be changed between rounds.")
+        // Name is locked while seated in the game (same as players: leave and re-join to change it)
+        if (cur.playAlongEnabled) {
+            showToast("To change your name, turn off \"I want to play too\" and rejoin.")
             return
         }
         val sanitized = name.replace(Regex("[\\u0000-\\u001F\\u007F]+"), "").take(40)

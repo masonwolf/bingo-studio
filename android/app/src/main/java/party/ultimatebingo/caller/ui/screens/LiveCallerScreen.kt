@@ -1549,7 +1549,7 @@ fun LiveCallerScreen(
                     }
                 }
 
-                val hostNameLocked = ui.playAlongEnabled && ui.drawnKeys.isNotEmpty() && !ui.roundSummaryMode
+                val hostNameLocked = ui.playAlongEnabled
                 if (playAlongEligible || ui.playAlongEnabled) {
                     OutlinedTextField(
                         value = ui.hostPlayerName,
@@ -1557,7 +1557,7 @@ fun LiveCallerScreen(
                         label = { Text("Your Player Name") },
                         enabled = !hostNameLocked,
                         supportingText = if (hostNameLocked) {
-                            { Text("Locked until the next round.") }
+                            { Text("To change it, turn off \"I want to play too\" and rejoin.") }
                         } else null,
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, imeAction = ImeAction.Done),
