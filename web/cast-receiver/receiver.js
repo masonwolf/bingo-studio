@@ -42,6 +42,9 @@
     stageJoinQrBox: document.getElementById('stageJoinQrBox'),
     stageJoinQrUrl: document.getElementById('stageJoinQrUrl'),
     stageJoinQrCode: document.getElementById('stageJoinQrCode'),
+    stageLobbyPlayersWrap: document.getElementById('stageLobbyPlayersWrap'),
+    stageLobbyPlayersHeading: document.getElementById('stageLobbyPlayersHeading'),
+    stageLobbyPlayersList: document.getElementById('stageLobbyPlayersList'),
     stageBackdrop: document.getElementById('stageBackdrop'),
     stageImageWrap: document.getElementById('stageImageWrap'),
     stageImage: document.getElementById('stageImage'),
@@ -52,8 +55,12 @@
     boardColumns: document.getElementById('boardColumns'),
     recentCallsTrack: document.getElementById('recentCallsTrack'),
     resultOverlay: document.getElementById('resultOverlay'),
+    resultOverlayPlayer: document.getElementById('resultOverlayPlayer'),
     resultOverlayTitle: document.getElementById('resultOverlayTitle'),
-    resultOverlayDetail: document.getElementById('resultOverlayDetail')
+    resultOverlayDetail: document.getElementById('resultOverlayDetail'),
+    roundSummaryOverlay: document.getElementById('roundSummaryOverlay'),
+    roundSummaryHeading: document.getElementById('roundSummaryHeading'),
+    roundSummaryList: document.getElementById('roundSummaryList')
   };
 
   const state = {
@@ -70,6 +77,9 @@
     gameCode: null,
     joinUrl: null,
     joinUrlShort: null,
+    showQrLobby: true,
+    players: [],
+    roundSummary: null,
     overlayState: null,
     displaySettings: {
       theme: 'dark',
@@ -89,6 +99,19 @@
   let lastRenderedDrawKey = null;
   let lastRenderedQrUrl = null;
   let castContext = null;
+  let overlayTimerA = null;
+  let overlayTimerB = null;
+
+  function clearOverlayTimers() {
+    if (overlayTimerA !== null) {
+      clearTimeout(overlayTimerA);
+      overlayTimerA = null;
+    }
+    if (overlayTimerB !== null) {
+      clearTimeout(overlayTimerB);
+      overlayTimerB = null;
+    }
+  }
 
   function itemKey(it) {
     if (!it) return '';
@@ -157,8 +180,31 @@
     dom.boardColumns.style.setProperty('--board-font-size', uniformPx.toFixed(1) + 'px');
   }
 
+  function renderLobbyPlayers() {
+    if (!dom.stageLobbyPlayersWrap || !dom.stageLobbyPlayersList) return;
+    const list = Array.isArray(state.players) ? state.players : [];
+    if (list.length === 0) {
+      dom.stageLobbyPlayersWrap.style.display = 'none';
+      dom.stageLobbyPlayersList.innerHTML = '';
+      return;
+    }
+    dom.stageLobbyPlayersHeading.textContent = 'Joined Players (' + list.length + ')';
+    const frag = document.createDocumentFragment();
+    list.forEach((pl) => {
+      const pill = document.createElement('span');
+      const isHost = Boolean(pl && pl.isHost);
+      pill.className = 'lobby-player-pill' + (isHost ? ' is-host' : '');
+      pill.textContent = String((pl && (pl.displayName || pl.name)) || 'Player');
+      frag.appendChild(pill);
+    });
+    dom.stageLobbyPlayersList.innerHTML = '';
+    dom.stageLobbyPlayersList.appendChild(frag);
+    dom.stageLobbyPlayersWrap.style.display = 'flex';
+  }
+
   function renderPreGameQr(gameCode, joinUrl) {
-    if (gameCode && QR) {
+    const showQr = state.showQrLobby !== false;
+    if (showQr && gameCode && QR) {
       const targetUrl = joinUrl || (function () {
         try {
           const u = new URL('../', window.location.href);
@@ -185,6 +231,7 @@
       dom.stageJoinQrWrap.style.display = 'none';
       dom.stageWaitingDefault.style.display = 'flex';
     }
+    renderLobbyPlayers();
   }
 
   function renderBoard(items, calledSet, currentKey, colNames) {
@@ -287,38 +334,115 @@
     dom.recentCallsTrack.appendChild(frag);
   }
 
+  function renderRoundSummaryOverlay() {
+    if (!dom.roundSummaryOverlay) return;
+    const rs = state.roundSummary;
+    if (!rs) {
+      dom.roundSummaryOverlay.style.display = 'none';
+      dom.roundSummaryOverlay.style.visibility = 'hidden';
+      dom.roundSummaryOverlay.hidden = true;
+      dom.roundSummaryList.innerHTML = '';
+      return;
+    }
+    const rnd = Number(rs.roundNumber) || 1;
+    dom.roundSummaryHeading.textContent = 'Round ' + rnd + ' Champions';
+    const winners = Array.isArray(rs.winners) ? rs.winners : [];
+    const frag = document.createDocumentFragment();
+    if (winners.length === 0) {
+      const li = document.createElement('li');
+      li.className = 'round-summary-item';
+      const left = document.createElement('span');
+      left.className = 'round-summary-rank-name';
+      left.textContent = 'Round Complete';
+      li.appendChild(left);
+      frag.appendChild(li);
+    } else {
+      winners.forEach((w, idx) => {
+        const li = document.createElement('li');
+        li.className = 'round-summary-item';
+        const left = document.createElement('span');
+        left.className = 'round-summary-rank-name';
+        const pName = String((w && (w.playerName || w.displayName)) || 'Player').toUpperCase();
+        left.textContent = (idx + 1) + '. ' + pName;
+        li.appendChild(left);
+        if (w && w.linesText) {
+          const right = document.createElement('span');
+          right.className = 'round-summary-meta';
+          right.textContent = String(w.linesText);
+          li.appendChild(right);
+        }
+        frag.appendChild(li);
+      });
+    }
+    dom.roundSummaryList.innerHTML = '';
+    dom.roundSummaryList.appendChild(frag);
+    dom.roundSummaryOverlay.hidden = false;
+    dom.roundSummaryOverlay.style.visibility = 'visible';
+    dom.roundSummaryOverlay.style.display = 'flex';
+  }
+
   function renderResultOverlay() {
     const cfg = state.displaySettings || {};
     const ov = state.overlayState;
-    if (!ov || cfg.enableBingoFlash === false) {
-      dom.resultOverlay.classList.remove('is-bingo', 'is-no-bingo');
+    if (!ov || (cfg.enableBingoFlash === false && ov.status !== 'verifying' && ov.status !== 'false_x')) {
+      dom.resultOverlay.classList.remove('is-bingo', 'is-no-bingo', 'is-verifying', 'is-false-x');
       dom.resultOverlay.style.display = 'none';
       dom.resultOverlay.style.visibility = 'hidden';
       dom.resultOverlay.hidden = true;
       dom.resultOverlayTitle.textContent = '';
       dom.resultOverlayDetail.textContent = '';
+      if (dom.resultOverlayPlayer) {
+        dom.resultOverlayPlayer.textContent = '';
+        dom.resultOverlayPlayer.style.display = 'none';
+      }
       return;
     }
 
-    const isBingo = ov.status === 'bingo' || ov.type === 'bingo';
+    const st = String(ov.status || ov.type || '').toLowerCase();
+    const isVerifying = st === 'verifying';
+    const isFalseX = st === 'false_x';
+    const isBingo = st === 'bingo';
     const speedSec = Math.max(0.15, Math.min(3, parseFloat(cfg.bingoFlashSpeed) || 0.65));
 
     dom.resultOverlay.hidden = false;
     dom.resultOverlay.style.visibility = 'visible';
-    dom.resultOverlay.classList.remove('is-bingo', 'is-no-bingo');
+    dom.resultOverlay.classList.remove('is-bingo', 'is-no-bingo', 'is-verifying', 'is-false-x');
     dom.resultOverlay.style.display = 'flex';
     void dom.resultOverlay.offsetWidth;
-    dom.resultOverlay.classList.add(isBingo ? 'is-bingo' : 'is-no-bingo');
-    dom.resultOverlay.style.setProperty('--flash-speed', speedSec + 's');
 
-    if (isBingo) {
+    if (dom.resultOverlayPlayer) {
+      const pName = String(ov.playerName || '').trim();
+      if (pName && !isFalseX) {
+        dom.resultOverlayPlayer.textContent = pName.toUpperCase();
+        dom.resultOverlayPlayer.style.display = 'block';
+      } else {
+        dom.resultOverlayPlayer.textContent = '';
+        dom.resultOverlayPlayer.style.display = 'none';
+      }
+    }
+
+    if (isVerifying) {
+      dom.resultOverlay.classList.add('is-verifying');
+      dom.resultOverlay.style.setProperty('--overlay-color', '#93c5fd');
+      dom.resultOverlayTitle.textContent = 'Verifying...';
+      dom.resultOverlayDetail.textContent = '';
+    } else if (isFalseX) {
+      dom.resultOverlay.classList.add('is-false-x');
+      dom.resultOverlay.style.setProperty('--overlay-color', '#ef4444');
+      dom.resultOverlayTitle.textContent = '✕';
+      dom.resultOverlayDetail.textContent = '';
+    } else if (isBingo) {
+      dom.resultOverlay.classList.add('is-bingo');
+      dom.resultOverlay.style.setProperty('--flash-speed', speedSec + 's');
       dom.resultOverlay.style.setProperty('--overlay-color', cfg.bingoColor || '#fbbf24');
       dom.resultOverlayTitle.textContent = (cfg.bingoMessage || 'BINGO').trim() || 'BINGO';
-      dom.resultOverlayDetail.textContent = ov.detailText || (ov.linesText ? ('Card #' + ov.seed + ' · ' + ov.linesText) : ('Card #' + ov.seed));
+      dom.resultOverlayDetail.textContent = ov.detailText || (ov.linesText ? (ov.seed ? ('Card #' + ov.seed + ' · ' + ov.linesText) : ov.linesText) : (ov.seed ? ('Card #' + ov.seed) : ''));
     } else {
+      dom.resultOverlay.classList.add('is-no-bingo');
+      dom.resultOverlay.style.setProperty('--flash-speed', speedSec + 's');
       dom.resultOverlay.style.setProperty('--overlay-color', cfg.noBingoColor || '#f87171');
       dom.resultOverlayTitle.textContent = (cfg.noBingoMessage || 'No Bingo').trim() || 'No Bingo';
-      dom.resultOverlayDetail.textContent = ov.detailText || ('Card #' + ov.seed);
+      dom.resultOverlayDetail.textContent = ov.detailText || (ov.playerName ? String(ov.playerName).toUpperCase() : (ov.seed ? ('Card #' + ov.seed) : ''));
     }
   }
 
@@ -330,6 +454,11 @@
       dom.standbyScreen.style.display = 'flex';
       dom.tvShell.style.display = 'none';
       dom.resultOverlay.style.display = 'none';
+      dom.resultOverlay.hidden = true;
+      if (dom.roundSummaryOverlay) {
+        dom.roundSummaryOverlay.style.display = 'none';
+        dom.roundSummaryOverlay.hidden = true;
+      }
       return;
     }
 
@@ -430,6 +559,7 @@
 
     renderBoard(state.items, new Set(state.drawnKeys), currentKey, colNames);
     renderRecentCallsBar(drawnItems, cfg.includeCurrentInHistory !== false, colNames);
+    renderRoundSummaryOverlay();
     renderResultOverlay();
   }
 
@@ -460,8 +590,10 @@
     }
 
     if (msg.type === 'STANDBY') {
+      clearOverlayTimers();
       state.inStandby = true;
       state.overlayState = null;
+      state.roundSummary = null;
       dom.standbyTitle.textContent = p.title || 'Bingo Studio';
       dom.standbySub.textContent = p.subtitle || 'Connected to TV · Waiting for the caller to select a game…';
       dom.standbyStatusPill.textContent = p.pill || 'Ready for Next Game';
@@ -486,6 +618,9 @@
       state.gameCode = p.gameCode || null;
       state.joinUrl = p.joinUrl || null;
       state.joinUrlShort = p.joinUrlShort || null;
+      if (typeof p.showQrLobby === 'boolean') state.showQrLobby = p.showQrLobby;
+      if (Array.isArray(p.players)) state.players = p.players;
+      if (p.roundSummary !== undefined) state.roundSummary = p.roundSummary;
       if (p.displaySettings && typeof p.displaySettings === 'object') {
         state.displaySettings = Object.assign({}, state.displaySettings, p.displaySettings);
       }
@@ -497,7 +632,9 @@
     }
 
     if (msg.type === 'DRAW_UPDATE') {
+      clearOverlayTimers();
       state.inStandby = false;
+      state.roundSummary = null;
       if (Array.isArray(p.drawnKeys)) {
         state.drawnKeys = p.drawnKeys.map(String);
       }
@@ -505,26 +642,92 @@
       if (p.gameCode !== undefined) state.gameCode = p.gameCode;
       if (p.joinUrl !== undefined) state.joinUrl = p.joinUrl;
       if (p.joinUrlShort !== undefined) state.joinUrlShort = p.joinUrlShort;
+      if (typeof p.showQrLobby === 'boolean') state.showQrLobby = p.showQrLobby;
+      if (Array.isArray(p.players)) state.players = p.players;
       if (p.clearOverlay !== false) state.overlayState = null;
       renderAll();
       return;
     }
 
+    if (msg.type === 'CLAIM_VERIFYING') {
+      clearOverlayTimers();
+      state.inStandby = false;
+      state.roundSummary = null;
+      dom.standbyScreen.style.display = 'none';
+      dom.tvShell.style.display = 'grid';
+      renderRoundSummaryOverlay();
+      state.overlayState = {
+        status: 'verifying',
+        playerName: String(p.playerName || 'Player').trim()
+      };
+      renderResultOverlay();
+      return;
+    }
+
+    if (msg.type === 'CLAIM_FALSE_X') {
+      clearOverlayTimers();
+      state.inStandby = false;
+      state.roundSummary = null;
+      dom.standbyScreen.style.display = 'none';
+      dom.tvShell.style.display = 'grid';
+      renderRoundSummaryOverlay();
+      const playerName = String(p.playerName || '').trim();
+      const xFlashMs = Math.max(200, Number(p.xFlashMs) || 700);
+      const noBingoMs = Math.max(500, Number(p.noBingoMs) || 2000);
+      state.overlayState = { status: 'false_x', playerName: playerName };
+      renderResultOverlay();
+      overlayTimerA = setTimeout(() => {
+        overlayTimerA = null;
+        state.overlayState = {
+          status: 'no-bingo',
+          playerName: playerName,
+          detailText: playerName ? playerName.toUpperCase() : ''
+        };
+        renderResultOverlay();
+        overlayTimerB = setTimeout(() => {
+          overlayTimerB = null;
+          state.overlayState = null;
+          renderResultOverlay();
+        }, noBingoMs);
+      }, xFlashMs);
+      return;
+    }
+
+    if (msg.type === 'ROUND_SUMMARY') {
+      clearOverlayTimers();
+      state.inStandby = false;
+      state.overlayState = null;
+      state.roundSummary = {
+        roundNumber: Number(p.roundNumber) || 1,
+        winners: Array.isArray(p.winners) ? p.winners : []
+      };
+      dom.standbyScreen.style.display = 'none';
+      dom.tvShell.style.display = 'grid';
+      renderResultOverlay();
+      renderRoundSummaryOverlay();
+      return;
+    }
+
     if (msg.type === 'VERIFY_OVERLAY' || msg.type === 'CLEAR_OVERLAY') {
+      clearOverlayTimers();
       const st = String(p.status || p.type || '').toLowerCase();
       if (msg.type === 'CLEAR_OVERLAY' || !st || st === 'clear' || st === 'none' || st === 'dismiss') {
         state.overlayState = null;
+        if (p.clearRoundSummary !== false) state.roundSummary = null;
       } else {
         state.inStandby = false;
+        state.roundSummary = null;
         dom.standbyScreen.style.display = 'none';
         dom.tvShell.style.display = 'grid';
         state.overlayState = {
           status: st,
+          playerName: p.playerName ? String(p.playerName).trim() : '',
           seed: p.seed,
-          linesText: p.linesText || '',
-          detailText: p.detailText || ''
+          linesText: p.linesText || p.winningLines || '',
+          detailText: p.detailText || p.detail || ''
         };
       }
+      renderRoundSummaryOverlay();
       renderResultOverlay();
       return;
     }

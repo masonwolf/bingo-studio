@@ -32,6 +32,9 @@
     stageJoinQrBox: document.getElementById('stageJoinQrBox'),
     stageJoinQrUrl: document.getElementById('stageJoinQrUrl'),
     stageJoinQrCode: document.getElementById('stageJoinQrCode'),
+    stageLobbyPlayersWrap: document.getElementById('stageLobbyPlayersWrap'),
+    stageLobbyPlayersHeading: document.getElementById('stageLobbyPlayersHeading'),
+    stageLobbyPlayersList: document.getElementById('stageLobbyPlayersList'),
     stageBackdrop: document.getElementById('stageBackdrop'),
     stageImageWrap: document.getElementById('stageImageWrap'),
     stageImage: document.getElementById('stageImage'),
@@ -43,9 +46,13 @@
     recentCallsTrack: document.getElementById('recentCallsTrack'),
     fullscreenBtn: document.getElementById('fullscreenBtn'),
     resultOverlay: document.getElementById('resultOverlay'),
+    resultOverlayPlayer: document.getElementById('resultOverlayPlayer'),
     resultOverlayTitle: document.getElementById('resultOverlayTitle'),
     resultOverlayDetail: document.getElementById('resultOverlayDetail'),
     resultOverlayHints: document.getElementById('resultOverlayHints'),
+    roundSummaryOverlay: document.getElementById('roundSummaryOverlay'),
+    roundSummaryHeading: document.getElementById('roundSummaryHeading'),
+    roundSummaryList: document.getElementById('roundSummaryList'),
     verifyModalBackdrop: document.getElementById('verifyModalBackdrop'),
     modalCloseBtn: document.getElementById('modalCloseBtn'),
     modalSeedInput: document.getElementById('modalSeedInput'),
@@ -58,6 +65,21 @@
   let lastState = null;
   let receivedCallerState = false;
   let lastCallerContactTs = 0;
+  let overlayTimerA = null;
+  let overlayTimerB = null;
+  let currentRoundSummary = null;
+  let currentCustomOverlay = null;
+
+  function clearOverlayTimers() {
+    if (overlayTimerA !== null) {
+      clearTimeout(overlayTimerA);
+      overlayTimerA = null;
+    }
+    if (overlayTimerB !== null) {
+      clearTimeout(overlayTimerB);
+      overlayTimerB = null;
+    }
+  }
 
   // Read optional ?code=XXXX directly from the display URL (works even across devices/browsers)
   const urlGameCode = (function () {
@@ -345,22 +367,105 @@
     dom.recentCallsTrack.appendChild(frag);
   }
 
+  function renderRoundSummaryOverlay(rs) {
+    if (!dom.roundSummaryOverlay) return;
+    if (!rs) {
+      dom.roundSummaryOverlay.style.display = 'none';
+      dom.roundSummaryOverlay.style.visibility = 'hidden';
+      dom.roundSummaryOverlay.hidden = true;
+      dom.roundSummaryList.innerHTML = '';
+      return;
+    }
+    const rnd = Number(rs.roundNumber) || 1;
+    dom.roundSummaryHeading.textContent = 'Round ' + rnd + ' Champions';
+    const winners = Array.isArray(rs.winners) ? rs.winners : [];
+    const frag = document.createDocumentFragment();
+    if (winners.length === 0) {
+      const li = document.createElement('li');
+      li.className = 'round-summary-item';
+      const left = document.createElement('span');
+      left.className = 'round-summary-rank-name';
+      left.textContent = 'Round Complete';
+      li.appendChild(left);
+      frag.appendChild(li);
+    } else {
+      winners.forEach(function (w, idx) {
+        const li = document.createElement('li');
+        li.className = 'round-summary-item';
+        const left = document.createElement('span');
+        left.className = 'round-summary-rank-name';
+        const pName = String((w && (w.playerName || w.displayName)) || 'Player').toUpperCase();
+        left.textContent = (idx + 1) + '. ' + pName;
+        li.appendChild(left);
+        if (w && w.linesText) {
+          const right = document.createElement('span');
+          right.className = 'round-summary-meta';
+          right.textContent = String(w.linesText);
+          li.appendChild(right);
+        }
+        frag.appendChild(li);
+      });
+    }
+    dom.roundSummaryList.innerHTML = '';
+    dom.roundSummaryList.appendChild(frag);
+    dom.roundSummaryOverlay.hidden = false;
+    dom.roundSummaryOverlay.style.visibility = 'visible';
+    dom.roundSummaryOverlay.style.display = 'flex';
+  }
+
   function renderResultOverlay(overlayState, cfg) {
     const enabled = cfg.enableBingoFlash !== false;
-    if (!overlayState || !enabled) {
+    const st = overlayState ? String(overlayState.type || overlayState.status || '').toLowerCase() : '';
+    if (!overlayState || (!enabled && st !== 'verifying' && st !== 'false_x')) {
       dom.resultOverlay.style.display = 'none';
-      dom.resultOverlay.classList.remove('is-bingo', 'is-no-bingo');
+      dom.resultOverlay.style.visibility = 'hidden';
+      dom.resultOverlay.hidden = true;
+      dom.resultOverlay.classList.remove('is-bingo', 'is-no-bingo', 'is-verifying', 'is-false-x');
+      dom.resultOverlayTitle.textContent = '';
+      dom.resultOverlayDetail.textContent = '';
+      if (dom.resultOverlayPlayer) {
+        dom.resultOverlayPlayer.textContent = '';
+        dom.resultOverlayPlayer.style.display = 'none';
+      }
       return;
     }
 
-    const isBingo = overlayState.type === 'bingo';
+    const isVerifying = st === 'verifying';
+    const isFalseX = st === 'false_x';
+    const isBingo = st === 'bingo';
     const speedSec = Math.max(0.15, Math.min(3, parseFloat(cfg.bingoFlashSpeed) || 0.65));
 
+    dom.resultOverlay.hidden = false;
+    dom.resultOverlay.style.visibility = 'visible';
     dom.resultOverlay.style.display = 'flex';
-    dom.resultOverlay.classList.toggle('is-bingo', isBingo);
-    dom.resultOverlay.classList.toggle('is-no-bingo', !isBingo);
+    dom.resultOverlay.classList.remove('is-bingo', 'is-no-bingo', 'is-verifying', 'is-false-x');
+    void dom.resultOverlay.offsetWidth;
 
-    if (isBingo) {
+    if (dom.resultOverlayPlayer) {
+      const pName = String(overlayState.playerName || '').trim();
+      if (pName && !isFalseX) {
+        dom.resultOverlayPlayer.textContent = pName.toUpperCase();
+        dom.resultOverlayPlayer.style.display = 'block';
+      } else {
+        dom.resultOverlayPlayer.textContent = '';
+        dom.resultOverlayPlayer.style.display = 'none';
+      }
+    }
+
+    if (isVerifying) {
+      dom.resultOverlay.classList.add('is-verifying');
+      dom.resultOverlay.style.setProperty('--overlay-color', '#93c5fd');
+      dom.resultOverlayTitle.textContent = 'Verifying...';
+      dom.resultOverlayDetail.textContent = '';
+      dom.resultOverlayHints.innerHTML = '';
+    } else if (isFalseX) {
+      dom.resultOverlay.classList.add('is-false-x');
+      dom.resultOverlay.style.setProperty('--overlay-color', '#ef4444');
+      dom.resultOverlayTitle.textContent = '✕';
+      dom.resultOverlayDetail.textContent = '';
+      dom.resultOverlayHints.innerHTML = '';
+    } else if (isBingo) {
+      dom.resultOverlay.classList.add('is-bingo');
       const msg = (cfg.bingoMessage !== undefined && String(cfg.bingoMessage).trim() !== '')
         ? String(cfg.bingoMessage).trim()
         : 'BINGO';
@@ -368,17 +473,18 @@
       dom.resultOverlay.style.setProperty('--overlay-color', color);
       dom.resultOverlay.style.setProperty('--flash-speed', speedSec + 's');
       dom.resultOverlayTitle.textContent = msg;
-      dom.resultOverlayDetail.textContent = overlayState.detailText || ('Card #' + overlayState.seed);
+      dom.resultOverlayDetail.textContent = overlayState.detailText || (overlayState.seed ? ('Card #' + overlayState.seed) : '');
       dom.resultOverlayHints.innerHTML =
         'Press <kbd>+</kbd> to continue current game · Press <kbd>X</kbd> to reset game · <kbd>Esc</kbd> to dismiss';
     } else {
+      dom.resultOverlay.classList.add('is-no-bingo');
       const msg = (cfg.noBingoMessage !== undefined && String(cfg.noBingoMessage).trim() !== '')
         ? String(cfg.noBingoMessage).trim()
         : 'No Bingo';
       const color = cfg.noBingoColor || '#f87171';
       dom.resultOverlay.style.setProperty('--overlay-color', color);
       dom.resultOverlayTitle.textContent = msg;
-      dom.resultOverlayDetail.textContent = overlayState.detailText || ('Card #' + overlayState.seed);
+      dom.resultOverlayDetail.textContent = overlayState.detailText || (overlayState.playerName ? String(overlayState.playerName).toUpperCase() : (overlayState.seed ? ('Card #' + overlayState.seed) : ''));
       dom.resultOverlayHints.innerHTML =
         'Press <kbd>+</kbd> to draw next · Press <kbd>V</kbd> to verify another · <kbd>Esc</kbd> to dismiss';
     }
@@ -399,9 +505,32 @@
     }
   }
 
-  function renderPreGameQr(showCode, gameCode, joinUrlFull, joinUrlShort) {
+  function renderLobbyPlayers(players) {
+    if (!dom.stageLobbyPlayersWrap || !dom.stageLobbyPlayersList) return;
+    const list = Array.isArray(players) ? players : [];
+    if (list.length === 0) {
+      dom.stageLobbyPlayersWrap.style.display = 'none';
+      dom.stageLobbyPlayersList.innerHTML = '';
+      return;
+    }
+    dom.stageLobbyPlayersHeading.textContent = 'Joined Players (' + list.length + ')';
+    const frag = document.createDocumentFragment();
+    list.forEach(function (pl) {
+      const pill = document.createElement('span');
+      const isHost = Boolean(pl && pl.isHost);
+      pill.className = 'lobby-player-pill' + (isHost ? ' is-host' : '');
+      pill.textContent = String((pl && (pl.displayName || pl.name)) || 'Player');
+      frag.appendChild(pill);
+    });
+    dom.stageLobbyPlayersList.innerHTML = '';
+    dom.stageLobbyPlayersList.appendChild(frag);
+    dom.stageLobbyPlayersWrap.style.display = 'flex';
+  }
+
+  function renderPreGameQr(showCode, gameCode, joinUrlFull, joinUrlShort, showQrLobby, players) {
     if (!dom.stageJoinQrWrap || !dom.stageWaitingDefault) return;
-    if (showCode && gameCode && window.BingoQR) {
+    const allowQr = showQrLobby !== false;
+    if (allowQr && showCode && gameCode && window.BingoQR) {
       const targetUrl = joinUrlFull || buildFallbackJoinUrl(gameCode);
       dom.stageWaitingDefault.style.display = 'none';
       dom.stageJoinQrWrap.style.display = 'flex';
@@ -420,6 +549,7 @@
       dom.stageJoinQrWrap.style.display = 'none';
       dom.stageWaitingDefault.style.display = 'flex';
     }
+    renderLobbyPlayers(players);
   }
 
   function renderState(state) {
@@ -476,7 +606,7 @@
       dom.stageBackdrop.style.display = 'none';
       dom.stageImageWrap.style.display = 'none';
       dom.stageOverlay.style.display = 'none';
-      renderPreGameQr(showCode, effectiveGameCode, state.joinUrlFull || null, state.joinUrlShort || null);
+      renderPreGameQr(showCode, effectiveGameCode, state.joinUrlFull || null, state.joinUrlShort || null, state.showQrLobby, state.players);
     } else {
       dom.stageWaiting.style.display = 'none';
       dom.stageOverlay.style.display = 'flex';
@@ -547,9 +677,13 @@
     }
     const currentKey = current ? itemKey(current) : null;
 
+    if (state.roundSummary !== undefined) {
+      currentRoundSummary = state.roundSummary;
+    }
     renderBoard(allItems, calledKeySet, currentKey, colNames, colFullNames);
     renderRecentCallsBar(drawnItems, cfg.includeCurrentInHistory !== false, colNames);
-    renderResultOverlay(state.overlayState || null, cfg);
+    renderRoundSummaryOverlay(currentRoundSummary);
+    renderResultOverlay(currentCustomOverlay || state.overlayState || null, cfg);
   }
 
   // ==================== VERIFY MODAL & SINGLE-SCREEN ACTIONS ====================
@@ -666,11 +800,17 @@
   }
 
   function triggerDismissOverlay() {
+    clearOverlayTimers();
+    currentCustomOverlay = null;
+    currentRoundSummary = null;
     sync.send('CMD_DISMISS_OVERLAY', { ts: Date.now() });
     localOverlayState = null;
+    renderRoundSummaryOverlay(null);
     if (lastState) {
       lastState = Object.assign({}, lastState, { overlayState: null });
       renderResultOverlay(null, lastState.displayConfig || localDisplayConfig);
+    } else {
+      renderResultOverlay(null, localDisplayConfig);
     }
   }
 
@@ -760,21 +900,85 @@
     }
   });
 
-  // Initialize sync node
-  const sync = window.BingoSync.createSyncNode('display', function (msg) {
-    if (msg.type === 'STATE_UPDATE') {
+  function handleDisplayMessage(msg) {
+    if (!msg || typeof msg !== 'object') return;
+    const p = msg.payload || {};
+    if (msg.type === 'STATE_UPDATE' || msg.type === 'STATE_SYNC') {
       lastCallerContactTs = Date.now();
       receivedCallerState = true;
-      renderState(msg.payload);
+      renderState(p);
       sync.send('PONG', { ts: Date.now() });
     } else if (msg.type === 'PING') {
       lastCallerContactTs = Date.now();
       sync.send('PONG', { ts: Date.now() });
     } else if (msg.type === 'VERIFY_RESULT') {
       lastCallerContactTs = Date.now();
-      handleModalVerifyResult(msg.payload);
+      handleModalVerifyResult(p);
+    } else if (msg.type === 'CLAIM_VERIFYING') {
+      clearOverlayTimers();
+      currentRoundSummary = null;
+      renderRoundSummaryOverlay(null);
+      currentCustomOverlay = {
+        type: 'verifying',
+        playerName: String(p.playerName || 'Player').trim()
+      };
+      renderResultOverlay(currentCustomOverlay, (lastState && lastState.displayConfig) || localDisplayConfig);
+    } else if (msg.type === 'CLAIM_FALSE_X') {
+      clearOverlayTimers();
+      currentRoundSummary = null;
+      renderRoundSummaryOverlay(null);
+      const playerName = String(p.playerName || '').trim();
+      const xFlashMs = Math.max(200, Number(p.xFlashMs) || 700);
+      const noBingoMs = Math.max(500, Number(p.noBingoMs) || 2000);
+      const cfg = (lastState && lastState.displayConfig) || localDisplayConfig;
+      currentCustomOverlay = { type: 'false_x', playerName: playerName };
+      renderResultOverlay(currentCustomOverlay, cfg);
+      overlayTimerA = setTimeout(function () {
+        overlayTimerA = null;
+        currentCustomOverlay = {
+          type: 'no-bingo',
+          playerName: playerName,
+          detailText: playerName ? playerName.toUpperCase() : ''
+        };
+        renderResultOverlay(currentCustomOverlay, cfg);
+        overlayTimerB = setTimeout(function () {
+          overlayTimerB = null;
+          currentCustomOverlay = null;
+          renderResultOverlay(null, cfg);
+        }, noBingoMs);
+      }, xFlashMs);
+    } else if (msg.type === 'ROUND_SUMMARY') {
+      clearOverlayTimers();
+      currentCustomOverlay = null;
+      currentRoundSummary = {
+        roundNumber: Number(p.roundNumber) || 1,
+        winners: Array.isArray(p.winners) ? p.winners : []
+      };
+      renderResultOverlay(null, (lastState && lastState.displayConfig) || localDisplayConfig);
+      renderRoundSummaryOverlay(currentRoundSummary);
+    } else if (msg.type === 'VERIFY_OVERLAY' || msg.type === 'CLEAR_OVERLAY') {
+      clearOverlayTimers();
+      const st = String(p.status || p.type || '').toLowerCase();
+      if (msg.type === 'CLEAR_OVERLAY' || !st || st === 'clear' || st === 'none' || st === 'dismiss') {
+        currentCustomOverlay = null;
+        if (p.clearRoundSummary !== false) currentRoundSummary = null;
+      } else {
+        currentRoundSummary = null;
+        currentCustomOverlay = {
+          type: st,
+          playerName: p.playerName ? String(p.playerName).trim() : '',
+          seed: p.seed,
+          detailText: p.detailText || p.detail || ''
+        };
+      }
+      renderRoundSummaryOverlay(currentRoundSummary);
+      renderResultOverlay(currentCustomOverlay, (lastState && lastState.displayConfig) || localDisplayConfig);
     }
-  });
+  }
+
+  // Initialize sync node
+  const sync = window.BingoSync.createSyncNode('display', handleDisplayMessage);
+  window.__bingoHandleDisplayMessage = handleDisplayMessage;
 
   // Fallback load from IndexedDB (supports standalone 1-screen mode & page refresh)
   async function loadFallbackFromDB() {

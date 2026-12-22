@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Bingo Studio — Audience Display</title>
-  <link rel="stylesheet" href="display.css?v=1" />
+  <link rel="stylesheet" href="display.css?v=3" />
 </head>
 <body class="theme-dark">
   <div class="display-shell">
@@ -37,6 +37,10 @@
               <span id="stageJoinQrUrl" class="stage-qr-url"></span>
               <span id="stageJoinQrCode" class="stage-qr-code-pill">---</span>
             </div>
+          </div>
+          <div id="stageLobbyPlayersWrap" class="stage-lobby-players" style="display:none;" aria-label="Joined Players">
+            <div id="stageLobbyPlayersHeading" class="stage-lobby-heading">Joined Players</div>
+            <div id="stageLobbyPlayersList" class="stage-lobby-list"></div>
           </div>
         </div>
 
@@ -78,13 +82,31 @@
     </footer>
   </div>
 
-  <div id="resultOverlay" class="result-overlay" style="display:none;" role="alertdialog" aria-live="assertive">
+  <div id="resultOverlay" class="result-overlay" style="display:none;" hidden role="alertdialog" aria-live="assertive">
     <div class="result-overlay-inner">
+      <div id="resultOverlayPlayer" class="result-overlay-player" style="display:none;"></div>
       <div id="resultOverlayTitle" class="result-overlay-title">BINGO</div>
       <div id="resultOverlayDetail" class="result-overlay-detail"></div>
       <div id="resultOverlayHints" class="result-overlay-hints">
         Press <kbd>+</kbd> to continue drawing · Press <kbd>X</kbd> to reset game · <kbd>Esc</kbd> to dismiss
       </div>
+    </div>
+  </div>
+
+  <div id="roundSummaryOverlay" class="round-summary-overlay" style="display:none;" hidden role="alertdialog" aria-live="assertive">
+    <div class="round-summary-inner">
+      <div class="trophy-wrap" aria-hidden="true">
+        <svg class="trophy-svg" viewBox="0 0 120 120" width="120" height="120" fill="none">
+          <path d="M35 20h50v28c0 17-11 31-25 34-14-3-25-17-25-34V20z" fill="#fbbf24" stroke="#fde68a" stroke-width="4"/>
+          <path d="M35 28H18c0 18 7 28 19 29" stroke="#fbbf24" stroke-width="7" stroke-linecap="round"/>
+          <path d="M85 28h17c0 18-7 28-19 29" stroke="#fbbf24" stroke-width="7" stroke-linecap="round"/>
+          <rect x="52" y="80" width="16" height="18" rx="3" fill="#f59e0b"/>
+          <rect x="34" y="96" width="52" height="12" rx="6" fill="#d97706" stroke="#fde68a" stroke-width="2.5"/>
+          <path d="M60 33l4.2 8.5 9.3 1.3-6.7 6.5 1.6 9.2L60 54l-8.4 4.5 1.6-9.2-6.7-6.5 9.3-1.3L60 33z" fill="#fffbeb"/>
+        </svg>
+      </div>
+      <div id="roundSummaryHeading" class="round-summary-heading">Round Champions</div>
+      <ol id="roundSummaryList" class="round-summary-list"></ol>
     </div>
   </div>
 
@@ -107,6 +129,6 @@
   <script src="../shared/prng.js?v=1"></script>
   <script src="../shared/sync.js?v=2"></script>
   <script src="../shared/qr.js?v=1"></script>
-  <script src="display.js?v=5"></script>
+  <script src="display.js?v=6"></script>
 </body>
 </html>

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#0b1020" />
   <title>Play Bingo Studio</title>
-  <link rel="stylesheet" href="play/play.css?v=1" />
+  <link rel="stylesheet" href="play/play.css?v=2" />
 </head>
 <body>
   <!-- ==================== VIEW 1: ENTER GAME CODE ==================== -->
@@ -16,7 +16,19 @@
       <p class="join-sub">Enter the 3-letter Game Code shown on the main screen to get your digital bingo card.</p>
 
       <form id="joinForm" class="join-form" autocomplete="off">
-        <label for="joinCodeInput" class="sr-only">Game Code</label>
+        <label for="playerNameInput" class="join-field-label">Your Name</label>
+        <input
+          id="playerNameInput"
+          class="join-name-input"
+          type="text"
+          maxlength="40"
+          placeholder="Your name or nickname"
+          autocomplete="nickname"
+          autocapitalize="words"
+          spellcheck="false"
+        />
+
+        <label for="joinCodeInput" class="join-field-label">Game Code</label>
         <input
           id="joinCodeInput"
           class="join-input"
@@ -88,18 +100,25 @@
     </div>
   </main>
 
+  <!-- ==================== VIEW 1C: PAID NEW ROUND PROMPT ==================== -->
+  <main id="newRoundView" class="join-view" style="display:none;">
+    <div class="join-card">
+      <div class="join-emblem">🎉</div>
+      <h1 id="newRoundTitle" class="join-title">Round Started — Buy New Cards</h1>
+      <p id="newRoundSub" class="join-sub">A new round has started! Your name and game code are saved — get fresh cards to keep playing.</p>
+      <div class="new-round-actions">
+        <button id="btnNewRoundBuy" class="btn-pay" type="button">Buy New Cards</button>
+        <button id="btnNewRoundExit" class="btn-back-link" type="button">Exit Game</button>
+      </div>
+    </div>
+  </main>
+
   <!-- ==================== VIEW 2: INTERACTIVE MOBILE BINGO CARD(S) ==================== -->
   <div id="playView" class="play-view" style="display:none;">
     <header class="play-topbar">
       <div class="play-top-left">
         <span id="playCodePill" class="code-pill">CODE</span>
-        <div class="dauber-palette" role="group" aria-label="Dauber ink color">
-          <button class="dauber-dot active" type="button" data-color="rgba(225, 29, 72, 0.42)" data-ring="#e11d48" style="--dot:#e11d48;" title="Red dauber" aria-label="Red dauber"></button>
-          <button class="dauber-dot" type="button" data-color="rgba(147, 51, 234, 0.42)" data-ring="#9333ea" style="--dot:#9333ea;" title="Purple dauber" aria-label="Purple dauber"></button>
-          <button class="dauber-dot" type="button" data-color="rgba(37, 99, 235, 0.42)" data-ring="#2563eb" style="--dot:#2563eb;" title="Blue dauber" aria-label="Blue dauber"></button>
-          <button class="dauber-dot" type="button" data-color="rgba(5, 150, 105, 0.42)" data-ring="#059669" style="--dot:#059669;" title="Green dauber" aria-label="Green dauber"></button>
-          <button class="dauber-dot" type="button" data-color="rgba(234, 88, 12, 0.44)" data-ring="#ea580c" style="--dot:#ea580c;" title="Orange dauber" aria-label="Orange dauber"></button>
-        </div>
+        <span id="playNamePill" class="player-name-pill" style="display:none;"></span>
       </div>
 
       <div class="play-top-actions">
@@ -121,17 +140,16 @@
     </main>
 
     <footer class="play-footer">
-      <div class="card-num-box">
-        <span id="playerSeedLabel" class="card-num-label">Your Card #</span>
-        <span id="playerSeedValue" class="card-num-value">------</span>
-      </div>
-      <div class="play-rule-hint">Tap spaces to mark. Call out <strong>BINGO</strong> &amp; read your card # to verify!</div>
+      <button id="btnClaimBingo" class="btn-claim-bingo" type="button" disabled>BINGO! (Unlocks at draw #4)</button>
+      <div id="claimStatusBanner" class="claim-status-banner" style="display:none;" role="status" aria-live="polite"></div>
     </footer>
   </div>
+
+  <div id="playToast" class="play-toast" style="display:none;" role="status" aria-live="polite"></div>
 
   <script src="shared/prng.js?v=1"></script>
   <script src="shared/themes.js?v=2"></script>
   <script src="shared/card-renderer.js?v=1"></script>
-  <script src="play/play.js?v=1"></script>
+  <script src="play/play.js?v=2"></script>
 </body>
 </html>

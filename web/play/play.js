@@ -17,11 +17,13 @@
 
   const STORAGE_PREFIX = 'bingo-studio-v2-player:';
   const LAST_CODE_KEY = 'bingo-studio-v2-last-code';
-  const DAUBER_KEY = 'bingo-studio-v2-dauber';
+  const PLAYER_NAME_KEY = 'bingo-studio-v2-player-name';
+  const PLAYER_TOKEN_KEY = 'bingo-studio-v2-player-token';
 
   const dom = {
     joinView: document.getElementById('joinView'),
     joinForm: document.getElementById('joinForm'),
+    playerNameInput: document.getElementById('playerNameInput'),
     joinCodeInput: document.getElementById('joinCodeInput'),
     btnJoinGame: document.getElementById('btnJoinGame'),
     joinError: document.getElementById('joinError'),
@@ -48,8 +50,15 @@
     buyPaymentNotice: document.getElementById('buyPaymentNotice'),
     btnBuyBack: document.getElementById('btnBuyBack'),
 
+    newRoundView: document.getElementById('newRoundView'),
+    newRoundTitle: document.getElementById('newRoundTitle'),
+    newRoundSub: document.getElementById('newRoundSub'),
+    btnNewRoundBuy: document.getElementById('btnNewRoundBuy'),
+    btnNewRoundExit: document.getElementById('btnNewRoundExit'),
+
     playView: document.getElementById('playView'),
     playCodePill: document.getElementById('playCodePill'),
+    playNamePill: document.getElementById('playNamePill'),
     cardPagerGroup: document.getElementById('cardPagerGroup'),
     btnPrevCard: document.getElementById('btnPrevCard'),
     cardPagerText: document.getElementById('cardPagerText'),
@@ -61,8 +70,9 @@
     btnLeaveGame: document.getElementById('btnLeaveGame'),
     cardViewport: document.getElementById('cardViewport'),
     cardsStage: document.getElementById('cardsStage'),
-    playerSeedLabel: document.getElementById('playerSeedLabel'),
-    playerSeedValue: document.getElementById('playerSeedValue')
+    btnClaimBingo: document.getElementById('btnClaimBingo'),
+    claimStatusBanner: document.getElementById('claimStatusBanner'),
+    playToast: document.getElementById('playToast')
   };
 
   let activeGame = null;
@@ -73,6 +83,20 @@
   let buyContext = null;
   let manualRotate90 = false;
   let isLandscapeLocked = false;
+
+  // Milestone 8.2 live state
+  let currentPlayerToken = '';
+  let currentPlayerName = '';
+  let currentRound = 1;
+  let liveDrawnCount = 0;
+  let liveMinDraws = 4;
+  let lastClaimedDraw = -1;
+  let claimSubmitting = false;
+  let activeClaimId = null;
+  let livePollTimer = null;
+  let claimPollTimer = null;
+  let toastTimer = null;
+  let isRefreshingRound = false;
 
   function sanitizeCode(raw) {
     return String(raw || '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3);
@@ -99,6 +123,309 @@
       return new URL('api/v1' + path, window.location.href).href;
     } catch (e) {
       return 'api/v1' + path;
+    }
+  }
+
+  function liveHeartbeatUrl(code) {
+    try {
+      return new URL('assets/live/' + encodeURIComponent(code) + '.json', window.location.href).href;
+    } catch (e) {
+      return 'assets/live/' + encodeURIComponent(code) + '.json';
+    }
+  }
+
+  function loadStoredPlayerName() {
+    try {
+      return String(localStorage.getItem(PLAYER_NAME_KEY) || '').trim().slice(0, 40);
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function saveStoredPlayerName(name) {
+    const clean = String(name || '').trim().slice(0, 40);
+    try {
+      localStorage.setItem(PLAYER_NAME_KEY, clean);
+    } catch (e) {}
+    return clean;
+  }
+
+  function getOrCreatePlayerToken() {
+    try {
+      const existing = String(localStorage.getItem(PLAYER_TOKEN_KEY) || '').trim();
+      if (/^[A-Za-z0-9-]{16,36}$/.test(existing)) {
+        return existing;
+      }
+    } catch (e) {}
+    let tok = '';
+    if (window.crypto && typeof window.crypto.randomUUID === 'function') {
+      tok = window.crypto.randomUUID();
+    } else {
+      tok = 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (c) {
+        const r = Math.random() * 16 | 0;
+        const v = c === 'x' ? r : (r & 0x3 | 0x8);
+        return v.toString(16);
+      });
+    }
+    try {
+      localStorage.setItem(PLAYER_TOKEN_KEY, tok);
+    } catch (e) {}
+    return tok;
+  }
+
+  function showToast(msg, durationMs) {
+    if (!dom.playToast) return;
+    dom.playToast.textContent = String(msg || '');
+    dom.playToast.style.display = 'block';
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () {
+      dom.playToast.style.display = 'none';
+    }, durationMs || 3400);
+  }
+
+  function setClaimStatusBanner(text, variant) {
+    if (!dom.claimStatusBanner) return;
+    if (!text) {
+      dom.claimStatusBanner.style.display = 'none';
+      dom.claimStatusBanner.textContent = '';
+      dom.claimStatusBanner.className = 'claim-status-banner';
+      return;
+    }
+    dom.claimStatusBanner.textContent = text;
+    dom.claimStatusBanner.className = 'claim-status-banner' + (variant ? (' is-' + variant) : '');
+    dom.claimStatusBanner.style.display = 'block';
+  }
+
+  function updateBingoButtonState() {
+    const btn = dom.btnClaimBingo;
+    if (!btn) return;
+    if (claimSubmitting || activeClaimId !== null) {
+      btn.disabled = true;
+      btn.textContent = 'Verifying…';
+      return;
+    }
+    if (liveDrawnCount < liveMinDraws) {
+      btn.disabled = true;
+      btn.textContent = 'BINGO! (Unlocks at draw #' + liveMinDraws + ')';
+      return;
+    }
+    if (liveDrawnCount <= lastClaimedDraw) {
+      btn.disabled = true;
+      btn.textContent = 'BINGO! (Unlocks on next draw)';
+      return;
+    }
+    btn.disabled = false;
+    btn.textContent = '🎉 BINGO!';
+  }
+
+  function stopClaimPolling() {
+    if (claimPollTimer !== null) {
+      clearInterval(claimPollTimer);
+      claimPollTimer = null;
+    }
+  }
+
+  function stopLivePolling() {
+    if (livePollTimer !== null) {
+      clearInterval(livePollTimer);
+      livePollTimer = null;
+    }
+  }
+
+  function sendLeaveBeacon(mode) {
+    if (!activeGame || !activeGame.code || !currentPlayerToken) return;
+    // Per policy: only send away/back grace beacons on FREE games (cardPriceCents === 0)
+    const isPaid = (Number(activeGame.cardPriceCents) || 0) > 0;
+    if (isPaid && (mode === 'away' || mode === 'back')) return;
+    const payload = JSON.stringify({
+      code: activeGame.code,
+      playerToken: currentPlayerToken,
+      mode: mode
+    });
+    const url = apiUrl('/play/leave');
+    if (mode === 'away' && navigator.sendBeacon) {
+      try {
+        const blob = new Blob([payload], { type: 'text/plain;charset=UTF-8' });
+        if (navigator.sendBeacon(url, blob)) return;
+      } catch (e) {}
+    }
+    try {
+      fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: payload,
+        keepalive: true
+      }).catch(function () {});
+    } catch (e) {}
+  }
+
+  function pollClaimStatusOnce(code, claimId) {
+    const qs = '?code=' + encodeURIComponent(code) +
+      '&claimId=' + encodeURIComponent(String(claimId)) +
+      '&playerToken=' + encodeURIComponent(currentPlayerToken);
+    return fetch(apiUrl('/play/claim-status' + qs), { cache: 'no-store' })
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        if (!data || !data.ok || !data.claim) return;
+        const st = String(data.claim.status || '').toLowerCase();
+        if (st === 'pending' || st === 'verifying') {
+          setClaimStatusBanner('Verifying…', 'verifying');
+          return;
+        }
+        stopClaimPolling();
+        activeClaimId = null;
+        if (st === 'bingo') {
+          setClaimStatusBanner('🎉 BINGO! Confirmed!', 'bingo');
+        } else if (st === 'no_bingo') {
+          setClaimStatusBanner('No Bingo — unlocks on next draw', 'no-bingo');
+        } else if (st === 'superseded') {
+          setClaimStatusBanner('Claim superseded — waiting for next draw', '');
+        }
+        updateBingoButtonState();
+      })
+      .catch(function () {});
+  }
+
+  function startClaimPolling(code, claimId) {
+    stopClaimPolling();
+    pollClaimStatusOnce(code, claimId);
+    claimPollTimer = setInterval(function () {
+      pollClaimStatusOnce(code, claimId);
+    }, 1000);
+  }
+
+  async function handleNewRoundDetected(newRound, priceCents) {
+    if (!activeGame || isRefreshingRound) return;
+    isRefreshingRound = true;
+    const code = activeGame.code;
+    stopClaimPolling();
+    activeClaimId = null;
+    claimSubmitting = false;
+    lastClaimedDraw = -1;
+    setClaimStatusBanner('', '');
+
+    try {
+      if (priceCents > 0) {
+        // Paid game: keep saved Name & Game Code and show Buy New Cards prompt
+        stopLivePolling();
+        try { localStorage.removeItem(STORAGE_PREFIX + code); } catch (e) {}
+        activeCards = [];
+        exitLandscapeFullscreen();
+        if (dom.newRoundTitle) {
+          dom.newRoundTitle.textContent = 'Round ' + newRound + ' Started — Buy New Cards';
+        }
+        if (dom.newRoundSub) {
+          dom.newRoundSub.textContent = 'Round ' + newRound + ' is ready! Your name and Game Code (' + code + ') are saved — buy fresh cards to keep playing.';
+        }
+        dom.joinView.style.display = 'none';
+        dom.buyView.style.display = 'none';
+        dom.playView.style.display = 'none';
+        if (dom.newRoundView) dom.newRoundView.style.display = 'flex';
+        return;
+      }
+
+      // Free game: automatically deal fresh Round N cards
+      try { localStorage.removeItem(STORAGE_PREFIX + code); } catch (e) {}
+      await issueCardsAndOpen(code, [], multiCardViewMode);
+      showToast('Round ' + newRound + ' started — new card dealt!');
+    } catch (e) {
+      showToast('Round ' + newRound + ' started — tap Refresh if cards do not update.');
+    } finally {
+      isRefreshingRound = false;
+    }
+  }
+
+  function pollLiveHeartbeatOnce() {
+    if (!activeGame || !activeGame.code || dom.playView.style.display === 'none') return;
+    const code = activeGame.code;
+    fetch(liveHeartbeatUrl(code) + '?t=' + Date.now(), { cache: 'no-store' })
+      .then(function (r) {
+        if (!r.ok) return null;
+        return r.json();
+      })
+      .then(function (hb) {
+        if (!hb || typeof hb !== 'object') return;
+        if (hb.st === 'ended') {
+          stopLivePolling();
+          stopClaimPolling();
+          setClaimStatusBanner('This game session has ended.', 'no-bingo');
+          if (dom.btnClaimBingo) {
+            dom.btnClaimBingo.disabled = true;
+            dom.btnClaimBingo.textContent = 'Game Ended';
+          }
+          return;
+        }
+        const newDraw = Number.isFinite(Number(hb.d)) ? Number(hb.d) : liveDrawnCount;
+        const newMin = Number.isFinite(Number(hb.min)) && Number(hb.min) > 0 ? Number(hb.min) : liveMinDraws;
+        const newRound = Number.isFinite(Number(hb.r)) && Number(hb.r) > 0 ? Number(hb.r) : currentRound;
+        const priceCents = Number.isFinite(Number(hb.p)) ? Number(hb.p) : (Number(activeGame.cardPriceCents) || 0);
+
+        if (newRound > currentRound) {
+          handleNewRoundDetected(newRound, priceCents);
+          return;
+        }
+
+        const drawAdvanced = newDraw > liveDrawnCount;
+        liveDrawnCount = newDraw;
+        liveMinDraws = newMin;
+
+        if (drawAdvanced && activeClaimId === null && lastClaimedDraw >= 0 && liveDrawnCount > lastClaimedDraw) {
+          setClaimStatusBanner('', '');
+        }
+        updateBingoButtonState();
+      })
+      .catch(function () {});
+  }
+
+  function startLivePolling() {
+    stopLivePolling();
+    pollLiveHeartbeatOnce();
+    livePollTimer = setInterval(pollLiveHeartbeatOnce, 2500);
+  }
+
+  async function submitBingoClaim() {
+    if (!activeGame || !activeGame.code || claimSubmitting || activeClaimId !== null) return;
+    if (liveDrawnCount < liveMinDraws || liveDrawnCount <= lastClaimedDraw) return;
+
+    claimSubmitting = true;
+    const claimedAtDraw = liveDrawnCount;
+    lastClaimedDraw = claimedAtDraw;
+    updateBingoButtonState();
+    setClaimStatusBanner('Sending BINGO! claim…', 'verifying');
+
+    try {
+      const resp = await fetch(apiUrl('/play/claim-bingo'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        cache: 'no-store',
+        body: JSON.stringify({
+          code: activeGame.code,
+          playerToken: currentPlayerToken
+        })
+      });
+      const data = await resp.json();
+      if (!resp.ok || !data || !data.ok || !data.claim) {
+        claimSubmitting = false;
+        if (resp.status === 400) {
+          lastClaimedDraw = -1;
+        }
+        setClaimStatusBanner((data && data.error) || 'Could not submit BINGO! claim.', 'no-bingo');
+        updateBingoButtonState();
+        return;
+      }
+      claimSubmitting = false;
+      activeClaimId = Number(data.claim.id);
+      if (Number.isFinite(Number(data.claim.drawnCountAtClaim))) {
+        lastClaimedDraw = Number(data.claim.drawnCountAtClaim);
+      }
+      const qPos = Number(data.claim.queuePosition) || 1;
+      setClaimStatusBanner(qPos > 1 ? ('In queue (#' + qPos + ') — Verifying…') : 'Verifying…', 'verifying');
+      startClaimPolling(activeGame.code, activeClaimId);
+    } catch (e) {
+      claimSubmitting = false;
+      lastClaimedDraw = -1;
+      setClaimStatusBanner('Network error — please try again.', 'no-bingo');
+      updateBingoButtonState();
     }
   }
 
@@ -257,16 +584,29 @@
   }
 
   function showJoinView() {
+    stopLivePolling();
+    stopClaimPolling();
     dom.buyView.style.display = 'none';
     dom.playView.style.display = 'none';
+    if (dom.newRoundView) dom.newRoundView.style.display = 'none';
     dom.joinView.style.display = 'flex';
+    if (dom.playerNameInput && !dom.playerNameInput.value) {
+      dom.playerNameInput.value = loadStoredPlayerName();
+    }
     refreshResumePrompt();
-    setTimeout(function () { dom.joinCodeInput.focus(); }, 30);
+    setTimeout(function () {
+      if (dom.playerNameInput && !dom.playerNameInput.value.trim()) {
+        dom.playerNameInput.focus();
+      } else {
+        dom.joinCodeInput.focus();
+      }
+    }, 30);
   }
 
   function showPlayView() {
     dom.joinView.style.display = 'none';
     dom.buyView.style.display = 'none';
+    if (dom.newRoundView) dom.newRoundView.style.display = 'none';
     dom.playView.style.display = 'grid';
   }
 
@@ -581,21 +921,15 @@
     updateLandscapeLockButton();
 
     dom.playCodePill.textContent = 'GAME ' + (activeGame ? activeGame.code : '---');
-
-    if (isStacked) {
-      dom.playerSeedLabel.textContent = 'Your Cards';
-      if (count === 2) {
-        dom.playerSeedValue.textContent = '#' + activeCards[0].card.seed + ' · #' + activeCards[1].card.seed;
+    if (dom.playNamePill) {
+      if (currentPlayerName) {
+        dom.playNamePill.textContent = currentPlayerName;
+        dom.playNamePill.style.display = '';
       } else {
-        dom.playerSeedValue.textContent = count + ' Cards';
+        dom.playNamePill.style.display = 'none';
       }
-    } else if (hasMulti) {
-      dom.playerSeedLabel.textContent = 'Card ' + (activeCardIdx + 1) + ' of ' + count;
-      dom.playerSeedValue.textContent = String(activeCards[activeCardIdx].card.seed);
-    } else if (activeCards[0]) {
-      dom.playerSeedLabel.textContent = 'Your Card #';
-      dom.playerSeedValue.textContent = String(activeCards[0].card.seed);
     }
+    updateBingoButtonState();
   }
 
   async function renderPlayerCards() {
@@ -712,13 +1046,19 @@
   }
 
   async function issueCardsAndOpen(code, savedSeeds, preferredViewMode) {
+    currentPlayerToken = getOrCreatePlayerToken();
+    const typedName = dom.playerNameInput ? dom.playerNameInput.value : '';
+    const savedName = saveStoredPlayerName(typedName || loadStoredPlayerName());
+
     const resp = await fetch(apiUrl('/play/issue-card'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       cache: 'no-store',
       body: JSON.stringify({
         code: code,
-        existingSeeds: savedSeeds
+        existingSeeds: savedSeeds,
+        displayName: savedName,
+        playerToken: currentPlayerToken
       })
     });
     const data = await resp.json();
@@ -740,10 +1080,30 @@
       throw new Error((data && data.error) || 'Could not find that game code.');
     }
 
+    if (data.playerToken) {
+      currentPlayerToken = String(data.playerToken);
+      try { localStorage.setItem(PLAYER_TOKEN_KEY, currentPlayerToken); } catch (e) {}
+    }
+    if (data.displayName) {
+      currentPlayerName = String(data.displayName);
+      if (dom.playerNameInput && !dom.playerNameInput.value.trim()) {
+        dom.playerNameInput.value = currentPlayerName;
+      }
+    }
+
     const issuedSeeds = Array.isArray(data.seeds) && data.seeds.length > 0 ? data.seeds : [data.seed];
     activeGame = data.game;
+    currentRound = Math.max(1, Number(data.roundNumber || (activeGame && activeGame.roundNumber) || 1));
+    liveDrawnCount = Math.max(0, Number(data.drawnCount !== undefined ? data.drawnCount : (activeGame.drawnCount || 0)));
+    liveMinDraws = Math.max(1, Number(data.minDrawsForBingo || activeGame.minDrawsForBingo || (activeGame.hasFreeSpace ? 4 : 5)));
+    lastClaimedDraw = -1;
+    activeClaimId = null;
+    claimSubmitting = false;
+    setClaimStatusBanner('', '');
+
     buildActiveCards(activeGame, issuedSeeds, preferredViewMode);
     showPlayView();
+    startLivePolling();
 
     if (activeCards.length >= 2 && multiCardViewMode === 'stacked') {
       exitLandscapeFullscreen();
@@ -804,29 +1164,85 @@
     }
   }
 
-  function setupDauberPalette() {
-    const dots = document.querySelectorAll('.dauber-dot');
-    function applyDot(dot, save) {
-      dots.forEach(function (d) { d.classList.remove('active'); });
-      dot.classList.add('active');
-      document.documentElement.style.setProperty('--dauber-fill', dot.dataset.color);
-      document.documentElement.style.setProperty('--dauber-ring', dot.dataset.ring);
-      if (save) {
-        try { localStorage.setItem(DAUBER_KEY, dot.dataset.ring); } catch (e) {}
-      }
-    }
+  // ==================== EVENT BINDINGS ====================
+  if (dom.btnClaimBingo) {
+    dom.btnClaimBingo.addEventListener('click', submitBingoClaim);
+  }
 
-    let savedRing = null;
-    try { savedRing = localStorage.getItem(DAUBER_KEY); } catch (e) {}
-    dots.forEach(function (dot) {
-      if (savedRing && dot.dataset.ring === savedRing) {
-        applyDot(dot, false);
+  if (dom.btnNewRoundBuy) {
+    dom.btnNewRoundBuy.addEventListener('click', async function () {
+      const code = (activeGame && activeGame.code) || sanitizeCode(dom.joinCodeInput.value);
+      if (!code) {
+        showJoinView();
+        return;
       }
-      dot.addEventListener('click', function () { applyDot(dot, true); });
+      try {
+        const info = await fetchGameInfo(code);
+        showBuyView(info, false);
+      } catch (e) {
+        showJoinView();
+      }
     });
   }
 
-  // ==================== EVENT BINDINGS ====================
+  if (dom.btnNewRoundExit) {
+    dom.btnNewRoundExit.addEventListener('click', function () {
+      handleExplicitExit(true);
+    });
+  }
+
+  if (dom.playerNameInput) {
+    dom.playerNameInput.addEventListener('input', function () {
+      saveStoredPlayerName(dom.playerNameInput.value);
+    });
+  }
+
+  function handleExplicitExit(skipConfirm) {
+    const isPaid = Boolean(activeGame && (Number(activeGame.cardPriceCents) || 0) > 0);
+    if (isPaid && !skipConfirm) {
+      if (!window.confirm('Leave this paid game? You will be removed from the active player list.')) {
+        return;
+      }
+    }
+    sendLeaveBeacon('leave');
+    stopLivePolling();
+    stopClaimPolling();
+    if (activeGame && activeGame.code) {
+      try { localStorage.removeItem(STORAGE_PREFIX + activeGame.code); } catch (e) {}
+    }
+    try { localStorage.removeItem(LAST_CODE_KEY); } catch (e) {}
+    activeGame = null;
+    activeCards = [];
+    activeClaimId = null;
+    claimSubmitting = false;
+    lastClaimedDraw = -1;
+    setClaimStatusBanner('', '');
+    exitLandscapeFullscreen();
+    try {
+      const u = new URL(window.location.href);
+      u.searchParams.delete('code');
+      window.history.replaceState({}, '', u.toString());
+    } catch (e) {}
+    dom.joinCodeInput.value = '';
+    showJoinView();
+  }
+
+  window.addEventListener('pagehide', function () {
+    if (activeGame && (Number(activeGame.cardPriceCents) || 0) === 0) {
+      sendLeaveBeacon('away');
+    }
+  });
+
+  document.addEventListener('visibilitychange', function () {
+    if (!activeGame || (Number(activeGame.cardPriceCents) || 0) > 0) return;
+    if (document.visibilityState === 'visible') {
+      sendLeaveBeacon('back');
+      pollLiveHeartbeatOnce();
+    } else {
+      sendLeaveBeacon('away');
+    }
+  });
+
   dom.joinForm.addEventListener('submit', function (e) {
     e.preventDefault();
     const code = sanitizeCode(dom.joinCodeInput.value);
@@ -972,14 +1388,7 @@
   });
 
   dom.btnLeaveGame.addEventListener('click', function () {
-    exitLandscapeFullscreen();
-    try {
-      const u = new URL(window.location.href);
-      u.searchParams.delete('code');
-      window.history.replaceState({}, '', u.toString());
-    } catch (e) {}
-    dom.joinCodeInput.value = '';
-    showJoinView();
+    handleExplicitExit(false);
   });
 
   let resizeTimer = null;
@@ -1022,7 +1431,10 @@
   });
 
   // Bootstrap
-  setupDauberPalette();
+  currentPlayerToken = getOrCreatePlayerToken();
+  if (dom.playerNameInput) {
+    dom.playerNameInput.value = loadStoredPlayerName();
+  }
   updateLandscapeLockButton();
   refreshResumePrompt();
 

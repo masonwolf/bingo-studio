@@ -65,4 +65,98 @@ final class Database
         }
         return true;
     }
+
+    /**
+     * Idempotently applies Migration 003 (session_players, session_bingo_claims,
+     * session_issued_seeds.player_id/round_number, game_sessions.round_number/play_along_enabled/auto_draw_seconds/show_qr_lobby).
+     * Safe to call repeatedly from /health.
+     */
+    public static function ensureMilestone8Schema(PDO $pdo): bool
+    {
+        $pdo->exec(
+            "CREATE TABLE IF NOT EXISTS session_players (
+                id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+                session_id BIGINT UNSIGNED NOT NULL,
+                player_token CHAR(36) NOT NULL,
+                display_name VARCHAR(40) NOT NULL,
+                is_host TINYINT(1) NOT NULL DEFAULT 0,
+                round_number INT UNSIGNED NOT NULL DEFAULT 1,
+                away_since DATETIME NULL,
+                joined_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (id),
+                UNIQUE KEY uq_session_players_token (session_id, player_token),
+                KEY idx_session_players_session (session_id, joined_at),
+                CONSTRAINT fk_session_players_session
+                    FOREIGN KEY (session_id) REFERENCES game_sessions (id) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        );
+
+        $pdo->exec(
+            "CREATE TABLE IF NOT EXISTS session_bingo_claims (
+                id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+                session_id BIGINT UNSIGNED NOT NULL,
+                round_number INT UNSIGNED NOT NULL DEFAULT 1,
+                player_id BIGINT UNSIGNED NOT NULL,
+                display_name VARCHAR(40) NOT NULL,
+                status ENUM('pending', 'verifying', 'bingo', 'no_bingo', 'superseded') NOT NULL DEFAULT 'pending',
+                winning_seed INT UNSIGNED NULL,
+                winning_detail_json JSON NULL,
+                drawn_count_at_claim INT UNSIGNED NOT NULL DEFAULT 0,
+                created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                resolved_at DATETIME NULL,
+                PRIMARY KEY (id),
+                UNIQUE KEY uq_claims_player_round_draw (session_id, round_number, player_id, drawn_count_at_claim),
+                KEY idx_claims_session_status_id (session_id, round_number, status, id),
+                KEY idx_claims_player (player_id, created_at),
+                CONSTRAINT fk_claims_session
+                    FOREIGN KEY (session_id) REFERENCES game_sessions (id) ON DELETE CASCADE,
+                CONSTRAINT fk_claims_player
+                    FOREIGN KEY (player_id) REFERENCES session_players (id) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        );
+
+        $seedCols = [];
+        foreach ($pdo->query('SHOW COLUMNS FROM session_issued_seeds')->fetchAll() as $c) {
+            if (isset($c['Field'])) {
+                $seedCols[(string)$c['Field']] = true;
+            }
+        }
+        if (!isset($seedCols['player_id'])) {
+            $pdo->exec('ALTER TABLE session_issued_seeds ADD COLUMN player_id BIGINT UNSIGNED NULL AFTER source');
+        }
+        if (!isset($seedCols['round_number'])) {
+            $pdo->exec('ALTER TABLE session_issued_seeds ADD COLUMN round_number INT UNSIGNED NOT NULL DEFAULT 1 AFTER player_id');
+        }
+        $seedIdx = [];
+        foreach ($pdo->query('SHOW INDEX FROM session_issued_seeds')->fetchAll() as $ix) {
+            if (isset($ix['Key_name'])) {
+                $seedIdx[(string)$ix['Key_name']] = true;
+            }
+        }
+        if (!isset($seedIdx['idx_session_seeds_player_round'])) {
+            $pdo->exec('ALTER TABLE session_issued_seeds ADD KEY idx_session_seeds_player_round (session_id, player_id, round_number)');
+        }
+
+        $sessCols = [];
+        foreach ($pdo->query('SHOW COLUMNS FROM game_sessions')->fetchAll() as $c) {
+            if (isset($c['Field'])) {
+                $sessCols[(string)$c['Field']] = true;
+            }
+        }
+        if (!isset($sessCols['round_number'])) {
+            $pdo->exec('ALTER TABLE game_sessions ADD COLUMN round_number INT UNSIGNED NOT NULL DEFAULT 1 AFTER started');
+        }
+        if (!isset($sessCols['play_along_enabled'])) {
+            $pdo->exec('ALTER TABLE game_sessions ADD COLUMN play_along_enabled TINYINT(1) NOT NULL DEFAULT 0 AFTER max_cards_per_player');
+        }
+        if (!isset($sessCols['auto_draw_seconds'])) {
+            $pdo->exec('ALTER TABLE game_sessions ADD COLUMN auto_draw_seconds SMALLINT UNSIGNED NULL AFTER play_along_enabled');
+        }
+        if (!isset($sessCols['show_qr_lobby'])) {
+            $pdo->exec('ALTER TABLE game_sessions ADD COLUMN show_qr_lobby TINYINT(1) NOT NULL DEFAULT 1 AFTER auto_draw_seconds');
+        }
+
+        return true;
+    }
 }

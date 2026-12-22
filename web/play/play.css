@@ -84,7 +84,48 @@ html, body {
 .join-form {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
+}
+
+.join-field-label {
+  text-align: left;
+  font-size: 12px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--p-muted);
+  margin-top: 2px;
+  margin-bottom: -4px;
+}
+
+.join-name-input {
+  width: 100%;
+  padding: 13px 15px;
+  border-radius: 12px;
+  border: 2px solid var(--p-border);
+  background: #080d1a;
+  color: #ffffff;
+  font-size: 18px;
+  font-weight: 700;
+  text-align: center;
+  outline: none;
+  transition: border-color 0.15s ease;
+}
+
+.join-name-input:focus {
+  border-color: var(--p-accent);
+}
+
+.join-name-input::placeholder {
+  color: #64748b;
+  font-weight: 600;
+}
+
+.new-round-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 8px;
 }
 
 .join-input {
@@ -445,28 +486,18 @@ html, body {
   color: #93c5fd;
 }
 
-.dauber-palette {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.dauber-dot {
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  border: 2px solid transparent;
-  background: var(--dot);
-  cursor: pointer;
-  padding: 0;
-  touch-action: manipulation;
-  transition: transform 0.12s ease, border-color 0.12s ease;
-}
-
-.dauber-dot.active {
-  border-color: #ffffff;
-  transform: scale(1.18);
-  box-shadow: 0 0 8px var(--dot);
+.player-name-pill {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #e2e8f0;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.15);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .play-top-actions {
@@ -677,54 +708,99 @@ html, body {
   transform: scale(1);
 }
 
-/* Footer Card Seed Callout */
+/* Footer Big BINGO! Button */
 .play-footer {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 7px;
   padding: 9px 14px;
   background: var(--p-surface);
   border-top: 1px solid var(--p-border);
-  flex-wrap: wrap;
 }
 
-.card-num-box {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.card-num-label {
-  font-size: 12px;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--p-muted);
-  font-weight: 700;
-}
-
-.card-num-value {
-  font-family: ui-monospace, Consolas, monospace;
-  font-size: 22px;
+.btn-claim-bingo {
+  width: 100%;
+  padding: 13px 18px;
+  border-radius: 14px;
+  border: 2px solid rgba(251, 191, 36, 0.85);
+  background: linear-gradient(135deg, #f59e0b, #ea580c);
+  color: #ffffff;
+  font-size: 20px;
   font-weight: 900;
-  letter-spacing: 0.08em;
-  color: #fbbf24;
-  background: rgba(251, 191, 36, 0.12);
-  border: 1px solid rgba(251, 191, 36, 0.45);
-  padding: 2px 11px;
-  border-radius: 8px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  cursor: pointer;
+  touch-action: manipulation;
+  box-shadow: 0 8px 24px rgba(245, 158, 11, 0.4);
+  transition: transform 0.12s ease, opacity 0.15s ease, filter 0.15s ease;
 }
 
-.play-rule-hint {
-  font-size: 12px;
-  color: var(--p-muted);
+.btn-claim-bingo:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.btn-claim-bingo:disabled {
+  background: #1e293b;
+  border-color: #334155;
+  color: #94a3b8;
+  box-shadow: none;
+  font-size: 14.5px;
+  letter-spacing: 0.02em;
+  cursor: not-allowed;
+  opacity: 0.92;
+}
+
+.claim-status-banner {
+  padding: 7px 12px;
+  border-radius: 10px;
+  text-align: center;
+  font-size: 13.5px;
+  font-weight: 800;
+  background: rgba(59, 130, 246, 0.18);
+  border: 1px solid rgba(96, 165, 250, 0.55);
+  color: #bfdbfe;
+}
+
+.claim-status-banner.is-verifying {
+  background: rgba(245, 158, 11, 0.18);
+  border-color: rgba(251, 191, 36, 0.65);
+  color: #fde68a;
+}
+
+.claim-status-banner.is-bingo {
+  background: rgba(16, 185, 129, 0.24);
+  border-color: rgba(52, 211, 153, 0.8);
+  color: #6ee7b7;
+}
+
+.claim-status-banner.is-no-bingo {
+  background: rgba(239, 68, 68, 0.2);
+  border-color: rgba(248, 113, 113, 0.7);
+  color: #fca5a5;
+}
+
+.play-toast {
+  position: fixed;
+  top: calc(14px + env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 120;
+  max-width: 92vw;
+  padding: 10px 16px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.95);
+  border: 1.5px solid #60a5fa;
+  color: #f8fafc;
+  font-size: 13.5px;
+  font-weight: 800;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+  text-align: center;
 }
 
 @media (max-width: 520px) {
-  .play-footer {
-    justify-content: center;
-    text-align: center;
-  }
   .play-topbar {
     padding: 7px 10px;
   }
@@ -733,7 +809,7 @@ html, body {
 /* Compact side rail when a phone is physically rotated into landscape */
 @media (orientation: landscape) and (max-height: 600px) {
   .play-view {
-    grid-template-columns: 124px minmax(0, 1fr);
+    grid-template-columns: 148px minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr) auto;
     padding-left: env(safe-area-inset-left);
     padding-right: env(safe-area-inset-right);
@@ -756,16 +832,7 @@ html, body {
   .play-top-left {
     flex-direction: column;
     align-items: center;
-    gap: 7px;
-  }
-  .dauber-palette {
-    justify-content: center;
-    flex-wrap: wrap;
-    gap: 5px;
-  }
-  .dauber-dot {
-    width: 20px;
-    height: 20px;
+    gap: 6px;
   }
   .play-top-actions {
     flex-direction: column;
@@ -804,25 +871,21 @@ html, body {
     grid-column: 1;
     grid-row: 2;
     flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 4px;
-    padding: 7px 6px;
+    align-items: stretch;
+    gap: 5px;
+    padding: 7px 8px;
     border-top: 1px solid var(--p-border);
     border-right: 1px solid var(--p-border);
   }
-  .card-num-box {
-    flex-direction: column;
-    gap: 2px;
+  .btn-claim-bingo {
+    padding: 10px 8px;
+    font-size: 14px;
   }
-  .card-num-label {
-    font-size: 10px;
+  .btn-claim-bingo:disabled {
+    font-size: 11.5px;
   }
-  .card-num-value {
-    font-size: 17px;
-    padding: 2px 8px;
-  }
-  .play-rule-hint {
-    display: none;
+  .claim-status-banner {
+    font-size: 11px;
+    padding: 5px 6px;
   }
 }

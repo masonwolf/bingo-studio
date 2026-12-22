@@ -31,6 +31,7 @@ try {
     if ($route === '/health' && $method === 'GET') {
         $row = $pdo->query('SELECT 1 AS alive')->fetch();
         $planReady = Database::ensurePlanSchema($pdo);
+        $m8Ready = Database::ensureMilestone8Schema($pdo);
         Http::json(200, [
             'ok' => true,
             'service' => 'bingo-studio-api',
@@ -38,6 +39,7 @@ try {
             'phpVersion' => PHP_VERSION,
             'database' => ($row && (int)$row['alive'] === 1) ? 'connected' : 'error',
             'planSchemaReady' => $planReady,
+            'milestone8SchemaReady' => $m8Ready,
         ]);
     }
 
@@ -382,6 +384,39 @@ try {
         Http::json(200, array_merge(['ok' => true], $ledger));
     }
 
+    if (preg_match('#^/sessions/([A-Za-z0-9]{3,10})/poll$#', $route, $m) && $method === 'GET') {
+        $user = Auth::requireUser($pdo, false);
+        $poll = SessionRepo::pollForHost($pdo, (int)$user['id'], $m[1]);
+        Http::json(200, $poll);
+    }
+
+    if (preg_match('#^/sessions/([A-Za-z0-9]{3,10})/host-join$#', $route, $m) && $method === 'POST') {
+        $user = Auth::requireUser($pdo, true);
+        $body = Http::readJsonBody();
+        $res = SessionRepo::hostJoin(
+            $pdo,
+            $user,
+            $m[1],
+            isset($body['displayName']) ? (string)$body['displayName'] : null,
+            isset($body['playerToken']) ? (string)$body['playerToken'] : null
+        );
+        Http::json(200, $res);
+    }
+
+    if (preg_match('#^/sessions/([A-Za-z0-9]{3,10})/claims/resolve$#', $route, $m) && $method === 'POST') {
+        $user = Auth::requireUser($pdo, true);
+        $body = Http::readJsonBody();
+        $res = SessionRepo::resolveClaim($pdo, (int)$user['id'], $m[1], $body);
+        Http::json(200, $res);
+    }
+
+    if (preg_match('#^/sessions/([A-Za-z0-9]{3,10})/new-round$#', $route, $m) && $method === 'POST') {
+        $user = Auth::requireUser($pdo, true);
+        $body = Http::readJsonBody();
+        $session = SessionRepo::startNewRound($pdo, (int)$user['id'], $m[1], $body);
+        Http::json(200, ['ok' => true, 'session' => $session]);
+    }
+
     if ($route === '/sessions/end' && $method === 'POST') {
         $user = Auth::requireUser($pdo, true);
         $body = Http::readJsonBody();
@@ -404,7 +439,34 @@ try {
         } elseif (isset($body['existingSeed']) && (int)$body['existingSeed'] > 0) {
             $existing = [(int)$body['existingSeed']];
         }
-        $res = SessionRepo::publicIssueCard($pdo, $code, $existing);
+        $displayName = isset($body['displayName']) ? (string)$body['displayName'] : null;
+        $playerToken = isset($body['playerToken']) ? (string)$body['playerToken'] : null;
+        $res = SessionRepo::publicIssueCard($pdo, $code, $existing, $displayName, $playerToken);
+        Http::json(200, $res);
+    }
+
+    if ($route === '/play/leave' && $method === 'POST') {
+        $body = Http::readJsonBody();
+        $code = (string)($body['code'] ?? ($_GET['code'] ?? ''));
+        $tok = (string)($body['playerToken'] ?? '');
+        $mode = (string)($body['mode'] ?? 'leave');
+        $res = SessionRepo::publicLeave($pdo, $code, $tok, $mode);
+        Http::json(200, $res);
+    }
+
+    if ($route === '/play/claim-bingo' && $method === 'POST') {
+        $body = Http::readJsonBody();
+        $code = (string)($body['code'] ?? ($_GET['code'] ?? ''));
+        $tok = (string)($body['playerToken'] ?? '');
+        $res = SessionRepo::publicClaimBingo($pdo, $code, $tok);
+        Http::json(201, $res);
+    }
+
+    if ($route === '/play/claim-status' && $method === 'GET') {
+        $code = (string)($_GET['code'] ?? '');
+        $claimId = isset($_GET['claimId']) ? (int)$_GET['claimId'] : 0;
+        $tok = (string)($_GET['playerToken'] ?? '');
+        $res = SessionRepo::publicClaimStatus($pdo, $code, $claimId, $tok);
         Http::json(200, $res);
     }
 
