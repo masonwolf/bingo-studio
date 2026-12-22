@@ -290,8 +290,12 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
     // ==================== OPEN / RESUME / END GAME ====================
     fun openLibrary(library: BingoLibrary, resumeSession: GameSession? = null) {
         stopAllSessionLoops()
-        val matchingSession = resumeSession ?: _ui.value.activeSessions.firstOrNull { it.libraryId == library.id }
-        val initialDraws = matchingSession?.drawnKeys ?: tokenStore.loadLocalDraws(library.id)
+        // Only resume an existing session/draws when the user explicitly taps "Resume Game"
+        val matchingSession = resumeSession
+        val initialDraws = matchingSession?.drawnKeys ?: emptyList()
+        if (matchingSession == null) {
+            tokenStore.saveLocalDraws(library.id, emptyList())
+        }
         val casting = castState.value.connected
         val isFree = _ui.value.displaySettings.cardPriceCents == 0 && (matchingSession?.cardPriceCents ?: 0) == 0
         val resumePlayAlong = (matchingSession?.playAlongEnabled == true) && isFree && casting
