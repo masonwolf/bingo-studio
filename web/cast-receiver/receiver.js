@@ -61,6 +61,7 @@
     roundSummaryOverlay: document.getElementById('roundSummaryOverlay'),
     roundSummaryHeading: document.getElementById('roundSummaryHeading'),
     roundSummaryList: document.getElementById('roundSummaryList'),
+    pauseOverlay: document.getElementById('pauseOverlay'),
     autoDrawTimerWrap: document.getElementById('autoDrawTimerWrap'),
     autoDrawTimerFill: document.getElementById('autoDrawTimerFill')
   };
@@ -83,6 +84,7 @@
     players: [],
     roundSummary: null,
     overlayState: null,
+    pauseState: { paused: false, showOverlay: false },
     displaySettings: {
       theme: 'dark',
       imageFit: 'cover',
@@ -381,6 +383,21 @@
     dom.recentCallsTrack.appendChild(frag);
   }
 
+  function renderPauseOverlay() {
+    if (!dom.pauseOverlay) return;
+    const ps = state.pauseState;
+    const visible = Boolean(ps && ps.paused && ps.showOverlay && !state.inStandby);
+    if (!visible) {
+      dom.pauseOverlay.style.display = 'none';
+      dom.pauseOverlay.style.visibility = 'hidden';
+      dom.pauseOverlay.hidden = true;
+      return;
+    }
+    dom.pauseOverlay.hidden = false;
+    dom.pauseOverlay.style.visibility = 'visible';
+    dom.pauseOverlay.style.display = 'flex';
+  }
+
   function renderRoundSummaryOverlay() {
     if (!dom.roundSummaryOverlay) return;
     const rs = state.roundSummary;
@@ -518,6 +535,7 @@
         dom.roundSummaryOverlay.style.display = 'none';
         dom.roundSummaryOverlay.hidden = true;
       }
+      renderPauseOverlay();
       return;
     }
 
@@ -620,6 +638,7 @@
     renderRecentCallsBar(drawnItems, cfg.includeCurrentInHistory !== false, colNames);
     renderRoundSummaryOverlay();
     renderResultOverlay();
+    renderPauseOverlay();
   }
 
   // ==================== CAST MESSAGE HANDLER ====================
@@ -654,10 +673,23 @@
       state.inStandby = true;
       state.overlayState = null;
       state.roundSummary = null;
+      state.pauseState = { paused: false, showOverlay: false };
       dom.standbyTitle.textContent = p.title || 'Bingo Studio';
       dom.standbySub.textContent = p.subtitle || 'Connected to TV · Waiting for the caller to select a game…';
       dom.standbyStatusPill.textContent = p.pill || 'Ready for Next Game';
       renderAll();
+      return;
+    }
+
+    if (msg.type === 'PAUSE_STATE') {
+      state.pauseState = {
+        paused: Boolean(p.paused),
+        showOverlay: Boolean(p.showOverlay)
+      };
+      renderPauseOverlay();
+      if (p.autoDrawTimer !== undefined) {
+        applyAutoDrawTimer(p.autoDrawTimer);
+      }
       return;
     }
 
@@ -692,6 +724,14 @@
       if (p.overlayState !== undefined) {
         state.overlayState = p.overlayState;
       }
+      if (p.pauseState && typeof p.pauseState === 'object') {
+        state.pauseState = {
+          paused: Boolean(p.pauseState.paused),
+          showOverlay: Boolean(p.pauseState.showOverlay)
+        };
+      } else {
+        state.pauseState = { paused: false, showOverlay: false };
+      }
       renderAll();
       if (p.autoDrawTimer !== undefined) {
         applyAutoDrawTimer(p.autoDrawTimer);
@@ -705,6 +745,7 @@
       clearOverlayTimers();
       state.inStandby = false;
       state.roundSummary = null;
+      state.pauseState = { paused: false, showOverlay: false };
       if (Array.isArray(p.drawnKeys)) {
         state.drawnKeys = p.drawnKeys.map(String);
       }
@@ -771,12 +812,14 @@
       applyAutoDrawTimer(null);
       state.inStandby = false;
       state.overlayState = null;
+      state.pauseState = { paused: false, showOverlay: false };
       state.roundSummary = {
         roundNumber: Number(p.roundNumber) || 1,
         winners: Array.isArray(p.winners) ? p.winners : []
       };
       dom.standbyScreen.style.display = 'none';
       dom.tvShell.style.display = 'grid';
+      renderPauseOverlay();
       renderResultOverlay();
       renderRoundSummaryOverlay();
       return;

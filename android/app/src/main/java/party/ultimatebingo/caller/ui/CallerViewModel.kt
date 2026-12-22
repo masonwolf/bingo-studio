@@ -22,6 +22,7 @@ import party.ultimatebingo.caller.core.DisplaySettings
 import party.ultimatebingo.caller.core.GameSession
 import party.ultimatebingo.caller.core.IssuedSeedEntry
 import party.ultimatebingo.caller.core.LobbyPlayer
+import party.ultimatebingo.caller.core.PauseStatePayload
 import party.ultimatebingo.caller.core.PendingBingoClaim
 import party.ultimatebingo.caller.core.PostBingoWinnerState
 import party.ultimatebingo.caller.core.RoundSummaryState
@@ -68,7 +69,10 @@ data class CallerUiState(
     val roundNumber: Int = 1,
     val roundWinners: List<RoundWinner> = emptyList(),
     val showQrLobby: Boolean = true,
+    val timedDrawsEnabled: Boolean = false,
     val playAlongEnabled: Boolean = false,
+    val gamePaused: Boolean = false,
+    val pauseOverlayVisible: Boolean = false,
     val hostPlayerName: String = "",
     val autoDrawSeconds: Int = 15,
     val autoDrawRunning: Boolean = false,
@@ -125,7 +129,7 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                     }
                 } else if (wasCastConnected) {
                     val s = _ui.value
-                    if (s.playAlongEnabled || s.autoDrawRunning) {
+                    if (s.playAlongEnabled) {
                         pauseAutoDrawInternal()
                         _ui.update {
                             it.copy(
@@ -321,6 +325,9 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                 roundWinners = emptyList(),
                 showQrLobby = matchingSession?.showQrLobby ?: true,
                 playAlongEnabled = resumePlayAlong,
+                timedDrawsEnabled = resumePlayAlong,
+                gamePaused = false,
+                pauseOverlayVisible = false,
                 autoDrawSeconds = resumeAutoSec,
                 autoDrawRunning = false,
                 autoDrawRemainingSec = resumeAutoSec,
@@ -367,6 +374,8 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                 showCastSettingsSheet = false,
                 roundSummaryMode = false,
                 isPlayAlongPlaying = false,
+                gamePaused = false,
+                pauseOverlayVisible = false,
                 postBingoWinner = null,
                 activeClaimBanner = null,
                 castDisconnectBanner = null
@@ -407,6 +416,8 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                 postBingoWinner = null,
                 activeClaimBanner = null,
                 roundSummaryMode = false,
+                gamePaused = false,
+                pauseOverlayVisible = false,
                 hostWonSeeds = emptySet(),
                 hostDaubedKeysBySeed = emptyMap(),
                 hostLastClaimedDraw = -1,
@@ -424,6 +435,8 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
             it.copy(
                 drawnKeys = updatedKeys,
                 verifyResult = null,
+                gamePaused = false,
+                pauseOverlayVisible = false,
                 activeSession = sess?.copy(
                     drawnKeys = updatedKeys,
                     drawnCount = updatedKeys.size,
@@ -532,6 +545,7 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
             _ui.update {
                 it.copy(
                     playAlongEnabled = true,
+                    timedDrawsEnabled = true,
                     autoDrawRemainingSec = it.autoDrawSeconds
                 )
             }
@@ -569,6 +583,121 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                 }
             }
         }
+    }
+
+    fun setTimedDrawsEnabled(enabled: Boolean) {
+        if (enabled) {
+            _ui.update {
+                it.copy(
+                    timedDrawsEnabled = true,
+                    autoDrawRemainingSec = if (it.autoDrawRunning) it.autoDrawRemainingSec else it.autoDrawSeconds
+                )
+            }
+        } else {
+            if (_ui.value.playAlongEnabled) {
+                showToast("Timed Draws is always on while playing along.")
+                return
+            }
+            pauseAutoDrawInternal()
+            autoDrawWasRunningBeforeClaim = false
+            _ui.update {
+                it.copy(
+                    timedDrawsEnabled = false
+                )
+            }
+        }
+    }
+
+    fun toggleHostPause() {
+        val s = _ui.value
+        if (!s.gamePaused) {
+            autoDrawJob?.cancel()
+            autoDrawJob = null
+            autoDrawWasRunningBeforeClaim = false
+            _ui.update {
+                it.copy(
+                    autoDrawRunning = false,
+                    gamePaused = true,
+                    pauseOverlayVisible = true
+                )
+            }
+            castManager.sendPauseState(
+                paused = true,
+                showOverlay = true,
+                autoDrawTimer = currentAutoDrawTimerPayload()
+            )
+        } else {
+            _ui.update {
+                it.copy(
+                    gamePaused = false,
+                    pauseOverlayVisible = false
+                )
+            }
+            val now = _ui.value
+            val canResumeTimer = (now.timedDrawsEnabled || now.playAlongEnabled) &&
+                now.drawnKeys.isNotEmpty() &&
+                !now.roundSummaryMode &&
+                now.activeClaimBanner == null &&
+                now.postBingoWinner == null &&
+                (!now.playAlongEnabled || castState.value.connected)
+            if (canResumeTimer) {
+                startAutoDrawLoop(clearPauseOverlay = true)
+            } else {
+                castManager.sendPauseState(
+                    paused = false,
+                    showOverlay = false,
+                    autoDrawTimer = currentAutoDrawTimerPayload()
+                )
+            }
+        }
+    }
+
+    fun dismissPauseOverlay() {
+        if (!_ui.value.gamePaused) return
+        _ui.update {
+            it.copy(
+                pauseOverlayVisible = false
+            )
+        }
+        castManager.sendPauseState(
+            paused = true,
+            showOverlay = false,
+            autoDrawTimer = currentAutoDrawTimerPayload()
+        )
+    }
+
+    fun exitPlayAlongPlayerSeat() {
+        val code = _ui.value.activeSession?.code
+        val token = _ui.value.hostPlayerToken
+        val hadNoDraws = _ui.value.drawnKeys.isEmpty()
+        // Keep timedDrawsEnabled = true and leave autoDrawJob / gamePaused / pauseOverlayVisible running!
+        _ui.update {
+            it.copy(
+                isPlayAlongPlaying = false,
+                playAlongEnabled = false,
+                timedDrawsEnabled = true,
+                hostPlayerToken = null,
+                hostSeeds = emptyList(),
+                hostWonSeeds = emptySet(),
+                hostDaubedKeysBySeed = emptyMap(),
+                hostLastClaimedDraw = -1,
+                castDisconnectBanner = null,
+                lobbyPlayers = it.lobbyPlayers.filterNot { p -> p.isHost }
+            )
+        }
+        if (hadNoDraws) {
+            pushFullCastSync()
+        }
+        if (!code.isNullOrBlank() && !token.isNullOrBlank()) {
+            viewModelScope.launch {
+                runCatching { api.leaveSession(code, token) }
+                pollSessionOnce(code)
+                if (_ui.value.drawnKeys.isEmpty()) {
+                    pushFullCastSync()
+                }
+            }
+        }
+        showToast("Returned to Host Controls. Timed draws keep running!")
     }
 
     fun setAutoDrawSeconds(seconds: Int) {
@@ -644,12 +773,27 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    // ==================== PLAY-ALONG AUTO-DRAW & HOST CARD ====================
+    // ==================== PLAY-ALONG & TIMED AUTO-DRAW ====================
     fun toggleAutoDrawPlayPause() {
         val s = _ui.value
-        if (s.autoDrawRunning) {
-            pauseAutoDrawInternal()
-            autoDrawWasRunningBeforeClaim = false
+        val lib = s.selectedLibrary ?: return
+
+        // Standalone Timed Draws mode (works on free & paid games, with or without Cast)
+        if (s.timedDrawsEnabled && !s.playAlongEnabled) {
+            if (s.autoDrawRunning || s.gamePaused) {
+                toggleHostPause()
+                return
+            }
+            if (s.drawnKeys.size >= lib.items.size) {
+                showToast("All labels have been drawn!")
+                return
+            }
+            startAutoDrawLoop(sendAtomicStateSync = s.drawnKeys.isEmpty())
+            return
+        }
+
+        if (s.autoDrawRunning || s.gamePaused) {
+            toggleHostPause()
             return
         }
         if (s.displaySettings.cardPriceCents > 0) {
@@ -660,7 +804,6 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
             showToast("Connect to a Chromecast TV first.")
             return
         }
-        val lib = s.selectedLibrary ?: return
         if (s.drawnKeys.size >= lib.items.size) {
             showToast("All labels have been drawn!")
             return
@@ -767,6 +910,8 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
             it.copy(
                 isPlayAlongPlaying = false,
                 playAlongEnabled = false,
+                gamePaused = false,
+                pauseOverlayVisible = false,
                 autoDrawRunning = false,
                 autoDrawRemainingSec = it.autoDrawSeconds,
                 drawnKeys = emptyList(),
@@ -799,10 +944,14 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun currentAutoDrawTimerPayload(): AutoDrawTimerPayload {
         val s = _ui.value
-        val active = s.playAlongEnabled && (s.autoDrawRunning || s.isPlayAlongPlaying) && !s.roundSummaryMode && s.screen == AppScreen.CALLER
+        val active = (s.timedDrawsEnabled || s.playAlongEnabled) &&
+            (s.autoDrawRunning || s.gamePaused || s.isPlayAlongPlaying) &&
+            s.drawnKeys.isNotEmpty() &&
+            !s.roundSummaryMode &&
+            s.screen == AppScreen.CALLER
         val duration = s.autoDrawSeconds.coerceIn(5, 60)
         val remaining = s.autoDrawRemainingSec.coerceIn(0, duration)
-        val paused = active && (!s.autoDrawRunning || s.activeClaimBanner != null || s.postBingoWinner != null)
+        val paused = active && (!s.autoDrawRunning || s.gamePaused || s.activeClaimBanner != null || s.postBingoWinner != null)
         return AutoDrawTimerPayload(
             active = active,
             paused = paused,
@@ -811,7 +960,7 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
         )
     }
 
-    private fun startAutoDrawLoop(sendAtomicStateSync: Boolean = false) {
+    private fun startAutoDrawLoop(sendAtomicStateSync: Boolean = false, clearPauseOverlay: Boolean = false) {
         autoDrawJob?.cancel()
         val interval = _ui.value.autoDrawSeconds.coerceIn(5, 60)
         val isFreshStart = _ui.value.drawnKeys.isEmpty()
@@ -823,6 +972,8 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
         _ui.update {
             it.copy(
                 autoDrawRunning = true,
+                gamePaused = false,
+                pauseOverlayVisible = false,
                 autoDrawRemainingSec = initialRemaining,
                 castDisconnectBanner = null
             )
@@ -866,6 +1017,12 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
             }
         } else if (sendAtomicStateSync) {
             pushFullCastSync()
+        } else if (clearPauseOverlay) {
+            castManager.sendPauseState(
+                paused = false,
+                showOverlay = false,
+                autoDrawTimer = currentAutoDrawTimerPayload()
+            )
         } else {
             val activeRem = _ui.value.autoDrawRemainingSec.coerceIn(1, interval)
             castManager.sendAutoDrawTimer(
@@ -880,10 +1037,10 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
             while (isActive) {
                 delay(1000L)
                 val st = _ui.value
-                if (!st.autoDrawRunning || st.activeClaimBanner != null || st.postBingoWinner != null || st.roundSummaryMode) {
+                if (!st.autoDrawRunning || st.gamePaused || st.activeClaimBanner != null || st.postBingoWinner != null || st.roundSummaryMode) {
                     continue
                 }
-                if (!castState.value.connected) {
+                if (st.playAlongEnabled && !castState.value.connected) {
                     pauseAutoDrawInternal()
                     _ui.update {
                         it.copy(castDisconnectBanner = "Cast disconnected — Auto-Draw paused. Reconnect to resume.")
@@ -912,7 +1069,7 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
         autoDrawJob = null
         _ui.update { it.copy(autoDrawRunning = false) }
         val s = _ui.value
-        val active = s.playAlongEnabled && s.isPlayAlongPlaying && !s.roundSummaryMode && s.screen == AppScreen.CALLER
+        val active = (s.timedDrawsEnabled || s.playAlongEnabled) && s.drawnKeys.isNotEmpty() && !s.roundSummaryMode && s.screen == AppScreen.CALLER
         val duration = s.autoDrawSeconds.coerceIn(5, 60)
         val remaining = s.autoDrawRemainingSec.coerceIn(0, duration)
         castManager.sendAutoDrawTimer(
@@ -1155,9 +1312,10 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
 
                 if (!wonRound) {
                     _ui.update { it.copy(activeClaimBanner = null) }
-                    if ((autoDrawWasRunningBeforeClaim || _ui.value.isPlayAlongPlaying) &&
-                        _ui.value.playAlongEnabled &&
-                        castState.value.connected &&
+                    if ((autoDrawWasRunningBeforeClaim || _ui.value.isPlayAlongPlaying || _ui.value.timedDrawsEnabled) &&
+                        (_ui.value.timedDrawsEnabled || _ui.value.playAlongEnabled) &&
+                        (!_ui.value.playAlongEnabled || castState.value.connected) &&
+                        !_ui.value.gamePaused &&
                         _ui.value.postBingoWinner == null &&
                         !_ui.value.roundSummaryMode
                     ) {
@@ -1177,9 +1335,10 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
     fun keepPlayingAfterBingo() {
         castManager.sendVerifyOverlay(null)
         _ui.update { it.copy(postBingoWinner = null, activeClaimBanner = null) }
-        if ((autoDrawWasRunningBeforeClaim || _ui.value.isPlayAlongPlaying) &&
-            _ui.value.playAlongEnabled &&
-            castState.value.connected &&
+        if ((autoDrawWasRunningBeforeClaim || _ui.value.isPlayAlongPlaying || _ui.value.timedDrawsEnabled) &&
+            (_ui.value.timedDrawsEnabled || _ui.value.playAlongEnabled) &&
+            (!_ui.value.playAlongEnabled || castState.value.connected) &&
+            !_ui.value.gamePaused &&
             !_ui.value.roundSummaryMode
         ) {
             autoDrawWasRunningBeforeClaim = false
@@ -1200,6 +1359,8 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                 postBingoWinner = null,
                 activeClaimBanner = null,
                 roundSummaryMode = true,
+                gamePaused = false,
+                pauseOverlayVisible = false,
                 isPlayAlongPlaying = false
             )
         }
@@ -1236,6 +1397,8 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                         postBingoWinner = null,
                         activeClaimBanner = null,
                         roundSummaryMode = false,
+                        gamePaused = false,
+                        pauseOverlayVisible = false,
                         isPlayAlongPlaying = false,
                         verifyResult = null,
                         roundWinners = emptyList(),
@@ -1366,6 +1529,8 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                             postBingoWinner = if (wasCurrent) null else it.postBingoWinner,
                             activeClaimBanner = if (wasCurrent) null else it.activeClaimBanner,
                             roundSummaryMode = if (wasCurrent) false else it.roundSummaryMode,
+                            gamePaused = if (wasCurrent) false else it.gamePaused,
+                            pauseOverlayVisible = if (wasCurrent) false else it.pauseOverlayVisible,
                             isPlayAlongPlaying = if (wasCurrent) false else it.isPlayAlongPlaying,
                             hostPlayerToken = if (wasCurrent) null else it.hostPlayerToken,
                             hostSeeds = if (wasCurrent) emptyList() else it.hostSeeds,
@@ -1447,7 +1612,8 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                 players = s.lobbyPlayers,
                 showQrLobby = s.showQrLobby,
                 roundSummary = summary,
-                autoDrawTimer = currentAutoDrawTimerPayload()
+                autoDrawTimer = currentAutoDrawTimerPayload(),
+                pauseState = PauseStatePayload(paused = s.gamePaused, showOverlay = s.pauseOverlayVisible)
             )
         } else {
             castManager.sendStandby()

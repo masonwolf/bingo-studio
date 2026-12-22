@@ -82,6 +82,7 @@ final class Database
                 is_host TINYINT(1) NOT NULL DEFAULT 0,
                 round_number INT UNSIGNED NOT NULL DEFAULT 1,
                 away_since DATETIME NULL,
+                left_at DATETIME NULL,
                 joined_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
                 PRIMARY KEY (id),
@@ -116,6 +117,16 @@ final class Database
                     FOREIGN KEY (player_id) REFERENCES session_players (id) ON DELETE CASCADE
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
         );
+
+        $playerCols = [];
+        foreach ($pdo->query('SHOW COLUMNS FROM session_players')->fetchAll() as $c) {
+            if (isset($c['Field'])) {
+                $playerCols[(string)$c['Field']] = true;
+            }
+        }
+        if (!isset($playerCols['left_at'])) {
+            $pdo->exec('ALTER TABLE session_players ADD COLUMN left_at DATETIME NULL AFTER away_since');
+        }
 
         $seedCols = [];
         foreach ($pdo->query('SHOW COLUMNS FROM session_issued_seeds')->fetchAll() as $c) {

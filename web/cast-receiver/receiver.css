@@ -1001,3 +1001,95 @@ body.theme-light .tv-code-val { background: #1e3a8a; color: #ffffff; }
   color: #fde68a;
   white-space: nowrap;
 }
+
+/* ==================== FULL-SCREEN OPAQUE PAUSE COVER OVERLAY ==================== */
+.pause-overlay {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  width: 100vw;
+  height: 100vh;
+  inset: 0;
+  z-index: 950;
+  background: #070b18;
+  color: #f8fafc;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6vh 6vw;
+  text-align: center;
+}
+
+body.theme-light .pause-overlay {
+  background: #f1f5f9;
+  color: #0f172a;
+}
+
+body.theme-hall .pause-overlay {
+  background: #0f172a;
+  color: #fff7ed;
+}
+
+.pause-overlay[hidden] {
+  display: none !important;
+  visibility: hidden !important;
+}
+
+.pause-overlay-inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 24px;
+  gap: clamp(18px, 3vh, 36px);
+  max-width: 82vw;
+}
+
+.pause-icon-badge {
+  width: 12vh;
+  height: 12vh;
+  min-width: 96px;
+  min-height: 96px;
+  max-width: 164px;
+  max-height: 164px;
+  border-radius: 32px;
+  background: rgba(245, 158, 11, 0.16);
+  border: 3px solid rgba(251, 191, 36, 0.7);
+  box-shadow: 0 0 42px rgba(245, 158, 11, 0.35);
+  color: #fbbf24;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+body.theme-light .pause-icon-badge {
+  background: rgba(217, 119, 6, 0.14);
+  border-color: #d97706;
+  box-shadow: 0 12px 30px rgba(217, 119, 6, 0.22);
+  color: #b45309;
+}
+
+.pause-icon-svg {
+  width: 56%;
+  height: 56%;
+}
+
+.pause-overlay-title {
+  margin: 0;
+  font-size: 6vw;
+  font-size: clamp(42px, 6vw, 96px);
+  font-weight: 900;
+  letter-spacing: 0.02em;
+  line-height: 1.05;
+}
+
+.pause-overlay-sub {
+  margin: 0;
+  font-size: 2.3vw;
+  font-size: clamp(20px, 2.3vw, 38px);
+  font-weight: 600;
+  opacity: 0.78;
+  line-height: 1.3;
+}

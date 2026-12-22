@@ -130,10 +130,14 @@ fun LiveCallerScreen(
     onUpdateDisplaySettings: ((DisplaySettings) -> DisplaySettings) -> Unit,
     onUpdateGamePricing: (Int, Int) -> Unit,
     onSetPlayAlongEnabled: (Boolean) -> Unit,
+    onSetTimedDrawsEnabled: (Boolean) -> Unit,
     onSetHostPlayerName: (String) -> Unit,
     onSetAutoDrawSeconds: (Int) -> Unit,
     onSetShowQrLobby: (Boolean) -> Unit,
     onToggleAutoDrawPlayPause: () -> Unit,
+    onToggleHostPause: () -> Unit,
+    onDismissPauseOverlay: () -> Unit,
+    onExitPlayAlongSeat: () -> Unit,
     onToggleHostCardDaub: (Long, String) -> Unit,
     onSubmitHostBingo: () -> Unit,
     onKeepPlayingAfterBingo: () -> Unit,
@@ -189,6 +193,9 @@ fun LiveCallerScreen(
             },
             onKeepPlayingAfterBingo = onKeepPlayingAfterBingo,
             onEndRoundWithTrophy = onEndRoundWithTrophy,
+            onToggleHostPause = onToggleHostPause,
+            onDismissPauseOverlay = onDismissPauseOverlay,
+            onExitPlayAlongSeat = onExitPlayAlongSeat,
             onDisconnectAndEndPlayAlong = onDisconnectAndEndPlayAlong,
             onExitPlayAlongToPanel = onExitPlayAlongToPanel
         )
@@ -197,6 +204,7 @@ fun LiveCallerScreen(
 
     var seedInput by remember { mutableStateOf("") }
     var confirmReset by remember { mutableStateOf(false) }
+    var confirmEndRoundPanel by remember { mutableStateOf(false) }
     var confirmNewCode by remember { mutableStateOf(false) }
     var confirmEndCode by remember { mutableStateOf(false) }
     var selectedHostCardIdx by remember(ui.hostSeeds) { mutableStateOf(0) }
@@ -472,31 +480,105 @@ fun LiveCallerScreen(
                         }
                     }
 
-                    if (ui.playAlongEnabled) {
-                        Button(
-                            onClick = {
-                                onToggleAutoDrawPlayPause()
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            },
-                            enabled = remaining > 0 || ui.autoDrawRunning,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(58.dp),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (ui.autoDrawRunning) Color(0xFFD97706) else BingoColors.Success,
-                                contentColor = if (ui.autoDrawRunning) Color.White else Color(0xFF052E16)
-                            )
-                        ) {
-                            Text(
-                                when {
-                                    remaining == 0 && lib.items.isNotEmpty() -> "All Labels Drawn"
-                                    ui.autoDrawRunning -> "⏸ Pause · Next draw in ${ui.autoDrawRemainingSec}s"
-                                    else -> "▶ Play"
+                    if (ui.timedDrawsEnabled || ui.playAlongEnabled) {
+                        if (drawnItems.isEmpty()) {
+                            Button(
+                                onClick = {
+                                    onToggleAutoDrawPlayPause()
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                 },
-                                fontSize = if (ui.autoDrawRunning) 17.sp else 20.sp,
-                                fontWeight = FontWeight.Black
-                            )
+                                enabled = remaining > 0,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(58.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = BingoColors.Success,
+                                    contentColor = Color(0xFF052E16)
+                                )
+                            ) {
+                                Text(
+                                    "▶ Play",
+                                    fontSize = 20.sp,
+                                    fontWeight = FontWeight.Black
+                                )
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = {
+                                        onToggleHostPause()
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    },
+                                    enabled = remaining > 0 || ui.gamePaused,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(56.dp),
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = if (ui.gamePaused) BingoColors.Success else Color(0xFFD97706),
+                                        contentColor = if (ui.gamePaused) Color(0xFF052E16) else Color.White
+                                    )
+                                ) {
+                                    Text(
+                                        when {
+                                            remaining == 0 && !ui.gamePaused -> "All Drawn"
+                                            ui.gamePaused -> "▶ Resume"
+                                            else -> "⏸ Pause"
+                                        },
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.Black
+                                    )
+                                }
+                                Button(
+                                    onClick = { confirmEndRoundPanel = true },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(56.dp),
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = Color(0xFF92400E),
+                                        contentColor = Color(0xFFFDE68A)
+                                    )
+                                ) {
+                                    Text("🏆 End Round", fontSize = 15.sp, fontWeight = FontWeight.Black)
+                                }
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(BingoColors.Elevated)
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    when {
+                                        ui.gamePaused && !ui.pauseOverlayVisible -> "⏸ Paused · Board visible to players"
+                                        ui.gamePaused -> "⏸ Paused"
+                                        ui.autoDrawRunning -> "⏱ Next draw in ${ui.autoDrawRemainingSec}s"
+                                        remaining == 0 -> "All labels drawn"
+                                        else -> "⏸ Timer paused"
+                                    },
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (ui.gamePaused) Color(0xFFFDE68A) else Color(0xFF93C5FD)
+                                )
+                            }
+                            if (ui.gamePaused && ui.pauseOverlayVisible) {
+                                OutlinedButton(
+                                    onClick = onDismissPauseOverlay,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFDE68A))
+                                ) {
+                                    Text("👁 Dismiss Pause Overlay (Show Board)", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                }
+                            }
                         }
                     } else {
                         Button(
@@ -505,7 +587,7 @@ fun LiveCallerScreen(
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                 }
                             },
-                            enabled = remaining > 0,
+                            enabled = remaining > 0 && !ui.gamePaused,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(58.dp),
@@ -513,10 +595,52 @@ fun LiveCallerScreen(
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB))
                         ) {
                             Text(
-                                if (remaining == 0 && lib.items.isNotEmpty()) "All Labels Drawn" else "Draw Next",
+                                when {
+                                    ui.gamePaused -> "Game Paused"
+                                    remaining == 0 && lib.items.isNotEmpty() -> "All Labels Drawn"
+                                    else -> "Draw Next"
+                                },
                                 fontSize = 20.sp,
                                 fontWeight = FontWeight.Black
                             )
+                        }
+                        if (drawnItems.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        onToggleHostPause()
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        contentColor = if (ui.gamePaused) BingoColors.Success else Color(0xFFFDE68A)
+                                    )
+                                ) {
+                                    Text(if (ui.gamePaused) "▶ Resume" else "⏸ Pause", fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            if (ui.gamePaused && ui.pauseOverlayVisible) {
+                                OutlinedButton(
+                                    onClick = onDismissPauseOverlay,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFDE68A))
+                                ) {
+                                    Text("👁 Dismiss Pause Overlay (Show Board)", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                }
+                            } else if (ui.gamePaused) {
+                                Text(
+                                    "Paused · Board visible to players",
+                                    fontSize = 12.sp,
+                                    color = BingoColors.Muted,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
                         }
                     }
 
@@ -1123,6 +1247,20 @@ fun LiveCallerScreen(
         )
     }
 
+    if (confirmEndRoundPanel) {
+        AlertDialog(
+            onDismissRequest = { confirmEndRoundPanel = false },
+            title = { Text("End Current Round?") },
+            text = { Text("This stops timed draws and displays the Round Summary on the TV. Your Chromecast stays connected.") },
+            confirmButton = {
+                TextButton(onClick = { confirmEndRoundPanel = false; onEndRoundWithTrophy() }) {
+                    Text("🏆 End Round", color = Color(0xFFFBBF24), fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = { TextButton(onClick = { confirmEndRoundPanel = false }) { Text("Cancel") } }
+        )
+    }
+
     if (confirmNewCode && ui.activeSession != null) {
         AlertDialog(
             onDismissRequest = { confirmNewCode = false },
@@ -1352,9 +1490,64 @@ fun LiveCallerScreen(
                     }
                 }
 
-                // ---- SECTION B: PLAY-ALONG MODE ----
+                // ---- SECTION B: TIMED DRAWS & PLAY-ALONG ----
                 HorizontalDivider(color = BingoColors.Border)
-                Text("PLAY-ALONG MODE", fontSize = 11.5.sp, fontWeight = FontWeight.Black, color = Color(0xFF93C5FD))
+                Text("TIMED DRAWS & PLAY-ALONG", fontSize = 11.5.sp, fontWeight = FontWeight.Black, color = Color(0xFF93C5FD))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "Timed Draws",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp
+                        )
+                        if (ui.playAlongEnabled) {
+                            Text("Always on while playing along.", fontSize = 12.sp, color = BingoColors.Muted)
+                        }
+                    }
+                    Switch(
+                        checked = ui.timedDrawsEnabled || ui.playAlongEnabled,
+                        onCheckedChange = onSetTimedDrawsEnabled,
+                        enabled = !ui.playAlongEnabled
+                    )
+                }
+
+                if (ui.timedDrawsEnabled || ui.playAlongEnabled) {
+                    var autoSlider by remember(ui.autoDrawSeconds) {
+                        mutableStateOf(ui.autoDrawSeconds.coerceIn(5, 60).toFloat())
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            "Auto-Draw Timer · ${autoSlider.roundToInt()}s",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.5.sp,
+                            color = BingoColors.Text
+                        )
+                        Slider(
+                            value = autoSlider,
+                            onValueChange = { autoSlider = it },
+                            onValueChangeFinished = { onSetAutoDrawSeconds(autoSlider.roundToInt().coerceIn(5, 60)) },
+                            valueRange = 5f..60f,
+                            steps = 10
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(5, 15, 30, 60).forEach { preset ->
+                                FilterChip(
+                                    selected = ui.autoDrawSeconds == preset,
+                                    onClick = {
+                                        autoSlider = preset.toFloat()
+                                        onSetAutoDrawSeconds(preset)
+                                    },
+                                    label = { Text("${preset}s") }
+                                )
+                            }
+                        }
+                    }
+                }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1415,37 +1608,6 @@ fun LiveCallerScreen(
                                 }
                             }
                     )
-
-                    var autoSlider by remember(ui.autoDrawSeconds) {
-                        mutableStateOf(ui.autoDrawSeconds.coerceIn(5, 60).toFloat())
-                    }
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            "Auto-Draw Timer · ${autoSlider.roundToInt()}s",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.5.sp,
-                            color = BingoColors.Text
-                        )
-                        Slider(
-                            value = autoSlider,
-                            onValueChange = { autoSlider = it },
-                            onValueChangeFinished = { onSetAutoDrawSeconds(autoSlider.roundToInt().coerceIn(5, 60)) },
-                            valueRange = 5f..60f,
-                            steps = 10
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf(5, 15, 30, 60).forEach { preset ->
-                                FilterChip(
-                                    selected = ui.autoDrawSeconds == preset,
-                                    onClick = {
-                                        autoSlider = preset.toFloat()
-                                        onSetAutoDrawSeconds(preset)
-                                    },
-                                    label = { Text("${preset}s") }
-                                )
-                            }
-                        }
-                    }
                 }
 
                 // ---- SECTION C: TV DISPLAY SETTINGS ----
@@ -1599,6 +1761,9 @@ private fun PlayAlongPlayerView(
     onSubmitHostBingo: () -> Unit,
     onKeepPlayingAfterBingo: () -> Unit,
     onEndRoundWithTrophy: () -> Unit,
+    onToggleHostPause: () -> Unit,
+    onDismissPauseOverlay: () -> Unit,
+    onExitPlayAlongSeat: () -> Unit,
     onDisconnectAndEndPlayAlong: () -> Unit,
     onExitPlayAlongToPanel: () -> Unit
 ) {
@@ -1611,6 +1776,7 @@ private fun PlayAlongPlayerView(
     var selectedCardIdx by remember(ui.hostSeeds) { mutableStateOf(0) }
     var showCastDisconnectConfirm by remember { mutableStateOf(false) }
     var showEndRoundConfirm by remember { mutableStateOf(false) }
+    var showExitSeatConfirm by remember { mutableStateOf(false) }
 
     // Intercept system Back button so host cannot accidentally leave mid-round
     BackHandler(enabled = true) {
@@ -1668,42 +1834,128 @@ private fun PlayAlongPlayerView(
                 )
             }
 
-            // Right actions: End Round (keeps Chromecast connected) + Intercepted Cast Button
+            // Right action: Intercepted Cast Button
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(if (cast.connected) Color(0x283B82F6) else Color.Transparent)
+                    .border(
+                        width = if (cast.connected) 1.dp else 0.dp,
+                        color = if (cast.connected) Color(0x7060A5FA) else Color.Transparent,
+                        shape = CircleShape
+                    )
+                    .clickable { showCastDisconnectConfirm = true },
+                contentAlignment = Alignment.Center
+            ) {
+                CastConnectedIcon(connected = cast.connected)
+            }
+        }
+        HorizontalDivider(color = pBorder, thickness = 1.dp)
+
+        // ==================== COMPACT HOST CONTROLS BAR ====================
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Color(0xFF0F172A))
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             Row(
-                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Box(
                     modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(if (ui.gamePaused) Color(0xFF065F46) else Color(0x33F59E0B))
+                        .border(
+                            1.dp,
+                            if (ui.gamePaused) Color(0xFF34D399) else Color(0x99F59E0B),
+                            RoundedCornerShape(999.dp)
+                        )
+                        .clickable { onToggleHostPause() }
+                        .padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = if (ui.gamePaused) "▶ Resume" else "⏸ Pause",
+                        color = if (ui.gamePaused) Color(0xFFA7F3D0) else Color(0xFFFDE68A),
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
                         .clip(RoundedCornerShape(999.dp))
                         .background(Color(0x26D97706))
                         .border(1.dp, Color(0x99F59E0B), RoundedCornerShape(999.dp))
                         .clickable { showEndRoundConfirm = true }
-                        .padding(horizontal = 11.dp, vertical = 6.dp),
+                        .padding(vertical = 8.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "End Round",
+                        text = "🏆 End Round",
                         color = Color(0xFFFDE68A),
-                        fontSize = 12.sp,
+                        fontSize = 12.5.sp,
                         fontWeight = FontWeight.ExtraBold
                     )
                 }
-
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(if (cast.connected) Color(0x283B82F6) else Color.Transparent)
-                        .border(
-                            width = if (cast.connected) 1.dp else 0.dp,
-                            color = if (cast.connected) Color(0x7060A5FA) else Color.Transparent,
-                            shape = CircleShape
-                        )
-                        .clickable { showCastDisconnectConfirm = true },
+                        .weight(1f)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color(0x2694A3B8))
+                        .border(1.dp, Color(0x6694A3B8), RoundedCornerShape(999.dp))
+                        .clickable { showExitSeatConfirm = true }
+                        .padding(vertical = 8.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    CastConnectedIcon(connected = cast.connected)
+                    Text(
+                        text = "Exit",
+                        color = Color(0xFFE2E8F0),
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
+            }
+
+            if (ui.gamePaused && ui.pauseOverlayVisible) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0x26F59E0B))
+                        .border(1.dp, Color(0x99FBBF24), RoundedCornerShape(10.dp))
+                        .clickable { onDismissPauseOverlay() }
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "👁 Dismiss Pause Overlay (Show Board)",
+                        color = Color(0xFFFDE68A),
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            } else if (ui.gamePaused) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color(0x1F94A3B8))
+                        .padding(horizontal = 12.dp, vertical = 5.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Paused · Board visible to players",
+                        color = Color(0xFFCBD5E1),
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
             }
         }
@@ -1949,6 +2201,7 @@ private fun PlayAlongPlayerView(
             val allHostCardsWon = ui.hostSeeds.isNotEmpty() && ui.hostSeeds.all { it in ui.hostWonSeeds }
             val alreadyClaimedThisDraw = drawnCount <= ui.hostLastClaimedDraw
             val canClaimBingo = drawnCount >= minDrawsForBingo &&
+                !ui.gamePaused &&
                 !allHostCardsWon &&
                 !alreadyClaimedThisDraw &&
                 ui.hostPlayerToken != null &&
@@ -1978,6 +2231,7 @@ private fun PlayAlongPlayerView(
             ) {
                 Text(
                     text = when {
+                        ui.gamePaused -> "Game Paused"
                         allHostCardsWon -> "🏆 ALL CARDS WON"
                         drawnCount < minDrawsForBingo -> "BINGO! (Unlocks at draw #$minDrawsForBingo)"
                         alreadyClaimedThisDraw -> "Claimed on draw #$drawnCount"
@@ -2015,6 +2269,45 @@ private fun PlayAlongPlayerView(
                 }
             }
         }
+    }
+
+    // ==================== EXIT PLAY-ALONG SEAT CONFIRMATION DIALOG ====================
+    if (showExitSeatConfirm) {
+        AlertDialog(
+            onDismissRequest = { showExitSeatConfirm = false },
+            containerColor = Color(0xFF131C33),
+            title = {
+                Text(
+                    "Exit Play-Along?",
+                    color = Color(0xFFF8FAFC),
+                    fontWeight = FontWeight.ExtraBold
+                )
+            },
+            text = {
+                Text(
+                    "You'll return to Host Controls and your name will leave the active player list. Timed draws will keep running, and any wins you already earned will still count on the Champion Trophy board.",
+                    color = Color(0xFFCBD5E1),
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showExitSeatConfirm = false
+                        onExitPlayAlongSeat()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB))
+                ) {
+                    Text("Exit to Controls", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showExitSeatConfirm = false }) {
+                    Text("Keep Playing", color = Color(0xFF93C5FD), fontWeight = FontWeight.SemiBold)
+                }
+            }
+        )
     }
 
     // ==================== END ROUND CONFIRMATION DIALOG (KEEPS CAST CONNECTED) ====================

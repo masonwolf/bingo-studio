@@ -53,6 +53,7 @@
     roundSummaryOverlay: document.getElementById('roundSummaryOverlay'),
     roundSummaryHeading: document.getElementById('roundSummaryHeading'),
     roundSummaryList: document.getElementById('roundSummaryList'),
+    pauseOverlay: document.getElementById('pauseOverlay'),
     verifyModalBackdrop: document.getElementById('verifyModalBackdrop'),
     modalCloseBtn: document.getElementById('modalCloseBtn'),
     modalSeedInput: document.getElementById('modalSeedInput'),
@@ -71,6 +72,7 @@
   let overlayTimerB = null;
   let currentRoundSummary = null;
   let currentCustomOverlay = null;
+  let currentPauseState = { paused: false, showOverlay: false };
 
   function clearOverlayTimers() {
     if (overlayTimerA !== null) {
@@ -414,6 +416,21 @@
     dom.recentCallsTrack.appendChild(frag);
   }
 
+  function renderPauseOverlay() {
+    if (!dom.pauseOverlay) return;
+    const ps = currentPauseState;
+    const visible = Boolean(ps && ps.paused && ps.showOverlay);
+    if (!visible) {
+      dom.pauseOverlay.style.display = 'none';
+      dom.pauseOverlay.style.visibility = 'hidden';
+      dom.pauseOverlay.hidden = true;
+      return;
+    }
+    dom.pauseOverlay.hidden = false;
+    dom.pauseOverlay.style.visibility = 'visible';
+    dom.pauseOverlay.style.display = 'flex';
+  }
+
   function renderRoundSummaryOverlay(rs) {
     if (!dom.roundSummaryOverlay) return;
     if (!rs) {
@@ -739,10 +756,19 @@
     if (state.roundSummary !== undefined) {
       currentRoundSummary = state.roundSummary;
     }
+    if (state.pauseState && typeof state.pauseState === 'object') {
+      currentPauseState = {
+        paused: Boolean(state.pauseState.paused),
+        showOverlay: Boolean(state.pauseState.showOverlay)
+      };
+    } else if (state.pauseState === null) {
+      currentPauseState = { paused: false, showOverlay: false };
+    }
     renderBoard(allItems, calledKeySet, currentKey, colNames, colFullNames);
     renderRecentCallsBar(drawnItems, cfg.includeCurrentInHistory !== false, colNames);
     renderRoundSummaryOverlay(currentRoundSummary);
     renderResultOverlay(currentCustomOverlay || state.overlayState || null, cfg);
+    renderPauseOverlay();
     if (state.autoDrawTimer !== undefined) {
       applyAutoDrawTimer(state.autoDrawTimer);
     } else if (currentRoundSummary || drawnItems.length === 0) {
@@ -967,6 +993,18 @@
   function handleDisplayMessage(msg) {
     if (!msg || typeof msg !== 'object') return;
     const p = msg.payload || {};
+    if (msg.type === 'PAUSE_STATE') {
+      lastCallerContactTs = Date.now();
+      currentPauseState = {
+        paused: Boolean(p.paused),
+        showOverlay: Boolean(p.showOverlay)
+      };
+      renderPauseOverlay();
+      if (p.autoDrawTimer !== undefined) {
+        applyAutoDrawTimer(p.autoDrawTimer);
+      }
+      return;
+    }
     if (msg.type === 'AUTO_DRAW_TIMER') {
       lastCallerContactTs = Date.now();
       applyAutoDrawTimer(p);
@@ -1020,10 +1058,12 @@
       clearOverlayTimers();
       applyAutoDrawTimer(null);
       currentCustomOverlay = null;
+      currentPauseState = { paused: false, showOverlay: false };
       currentRoundSummary = {
         roundNumber: Number(p.roundNumber) || 1,
         winners: Array.isArray(p.winners) ? p.winners : []
       };
+      renderPauseOverlay();
       renderResultOverlay(null, (lastState && lastState.displayConfig) || localDisplayConfig);
       renderRoundSummaryOverlay(currentRoundSummary);
     } else if (msg.type === 'VERIFY_OVERLAY' || msg.type === 'CLEAR_OVERLAY') {

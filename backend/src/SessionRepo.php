@@ -668,7 +668,7 @@ final class SessionRepo
 
             // Look up existing player row (if token matches)
             $pSel = $pdo->prepare(
-                'SELECT id, display_name FROM session_players WHERE session_id = :sid AND player_token = :tok LIMIT 1 FOR UPDATE'
+                'SELECT id, display_name, left_at FROM session_players WHERE session_id = :sid AND player_token = :tok LIMIT 1 FOR UPDATE'
             );
             $pSel->execute([':sid' => $sessionId, ':tok' => $playerToken]);
             $existingPlayer = $pSel->fetch();
@@ -676,6 +676,14 @@ final class SessionRepo
             $playerId = null;
             $effectiveName = $cleanName;
             if (is_array($existingPlayer)) {
+                if ($started && !empty($existingPlayer['left_at'])) {
+                    $pdo->rollBack();
+                    Http::json(409, [
+                        'ok' => false,
+                        'started' => true,
+                        'error' => 'Game has already started.',
+                    ]);
+                }
                 $playerId = (int)$existingPlayer['id'];
                 if ($effectiveName === '') {
                     $effectiveName = (string)$existingPlayer['display_name'];
@@ -773,7 +781,7 @@ final class SessionRepo
             if ($playerId !== null) {
                 $pUpd = $pdo->prepare(
                     'UPDATE session_players
-                     SET display_name = :name, round_number = :rnd, away_since = NULL
+                     SET display_name = :name, round_number = :rnd, left_at = NULL, away_since = NULL
                      WHERE id = :id'
                 );
                 $pUpd->execute([':name' => $effectiveName, ':rnd' => $roundNumber, ':id' => $playerId]);
@@ -934,18 +942,33 @@ final class SessionRepo
             }
             $upd = $pdo->prepare(
                 'UPDATE session_players SET away_since = COALESCE(away_since, UTC_TIMESTAMP())
-                 WHERE session_id = :sid AND player_token = :tok'
+                 WHERE session_id = :sid AND player_token = :tok AND left_at IS NULL'
             );
             $upd->execute([':sid' => $sid, ':tok' => $tok]);
         } elseif ($cleanMode === 'back') {
             $upd = $pdo->prepare(
                 'UPDATE session_players SET away_since = NULL
-                 WHERE session_id = :sid AND player_token = :tok'
+                 WHERE session_id = :sid AND player_token = :tok AND left_at IS NULL'
             );
             $upd->execute([':sid' => $sid, ':tok' => $tok]);
         } else {
-            $del = $pdo->prepare('DELETE FROM session_players WHERE session_id = :sid AND player_token = :tok');
-            $del->execute([':sid' => $sid, ':tok' => $tok]);
+            // Soft-leave: preserve player row so all winning claims (status = 'bingo') remain intact
+            $pSel = $pdo->prepare('SELECT id FROM session_players WHERE session_id = :sid AND player_token = :tok LIMIT 1');
+            $pSel->execute([':sid' => $sid, ':tok' => $tok]);
+            $playerRow = $pSel->fetch();
+            if (is_array($playerRow)) {
+                $pid = (int)$playerRow['id'];
+                $upd = $pdo->prepare(
+                    'UPDATE session_players SET left_at = COALESCE(left_at, UTC_TIMESTAMP()) WHERE id = :pid'
+                );
+                $upd->execute([':pid' => $pid]);
+                $sup = $pdo->prepare(
+                    "UPDATE session_bingo_claims
+                     SET status = 'superseded', resolved_at = UTC_TIMESTAMP()
+                     WHERE session_id = :sid AND player_id = :pid AND status IN ('pending', 'verifying')"
+                );
+                $sup->execute([':sid' => $sid, ':pid' => $pid]);
+            }
         }
         return ['ok' => true];
     }
@@ -989,7 +1012,7 @@ final class SessionRepo
             ]);
         }
 
-        $pSel = $pdo->prepare('SELECT id, display_name FROM session_players WHERE session_id = :sid AND player_token = :tok LIMIT 1');
+        $pSel = $pdo->prepare('SELECT id, display_name FROM session_players WHERE session_id = :sid AND player_token = :tok AND left_at IS NULL LIMIT 1');
         $pSel->execute([':sid' => $sid, ':tok' => $tok]);
         $player = $pSel->fetch();
         if (!is_array($player)) {
@@ -1169,7 +1192,7 @@ final class SessionRepo
                     (SELECT COUNT(*) FROM session_issued_seeds s
                      WHERE s.session_id = p.session_id AND s.player_id = p.id AND s.round_number = :rnd) AS card_count
              FROM session_players p
-             WHERE p.session_id = :sid{$awayFilter}
+             WHERE p.session_id = :sid AND p.left_at IS NULL{$awayFilter}
              ORDER BY p.joined_at ASC, p.id ASC"
         );
         $pStmt->execute([':sid' => $sid, ':rnd' => $roundNumber]);
@@ -1352,11 +1375,11 @@ final class SessionRepo
             $started = !empty($sess['started']) || $drawnCount > 0;
 
             // Check for existing host player row
-            $pSel = $pdo->prepare('SELECT id, player_token FROM session_players WHERE session_id = :sid AND (player_token = :tok OR is_host = 1) ORDER BY is_host DESC LIMIT 1 FOR UPDATE');
+            $pSel = $pdo->prepare('SELECT id, player_token, left_at FROM session_players WHERE session_id = :sid AND (player_token = :tok OR is_host = 1) ORDER BY is_host DESC LIMIT 1 FOR UPDATE');
             $pSel->execute([':sid' => $sid, ':tok' => $playerToken]);
             $existing = $pSel->fetch();
 
-            if ($started && !is_array($existing)) {
+            if ($started && (!is_array($existing) || !empty($existing['left_at']))) {
                 $pdo->rollBack();
                 Http::json(409, [
                     'ok' => false,
@@ -1368,7 +1391,7 @@ final class SessionRepo
             if (is_array($existing)) {
                 $playerId = (int)$existing['id'];
                 $playerToken = (string)$existing['player_token'];
-                $pUpd = $pdo->prepare('UPDATE session_players SET display_name = :name, is_host = 1, round_number = :rnd, away_since = NULL WHERE id = :id');
+                $pUpd = $pdo->prepare('UPDATE session_players SET display_name = :name, is_host = 1, round_number = :rnd, left_at = NULL, away_since = NULL WHERE id = :id');
                 $pUpd->execute([':name' => $cleanName, ':rnd' => $roundNumber, ':id' => $playerId]);
             } else {
                 $pIns = $pdo->prepare(
@@ -1665,8 +1688,9 @@ final class SessionRepo
 
             if ((int)($sess['card_price_cents'] ?? 0) === 0) {
                 $prune = $pdo->prepare(
-                    'DELETE FROM session_players
-                     WHERE session_id = :sid AND away_since IS NOT NULL AND away_since < UTC_TIMESTAMP() - INTERVAL 90 SECOND'
+                    'UPDATE session_players
+                     SET left_at = COALESCE(left_at, UTC_TIMESTAMP())
+                     WHERE session_id = :sid AND left_at IS NULL AND away_since IS NOT NULL AND away_since < UTC_TIMESTAMP() - INTERVAL 90 SECOND'
                 );
                 $prune->execute([':sid' => $sid]);
             }

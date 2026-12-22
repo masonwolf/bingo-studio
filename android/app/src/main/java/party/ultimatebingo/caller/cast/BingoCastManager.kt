@@ -6,6 +6,7 @@ import party.ultimatebingo.caller.core.BingoLibrary
 import party.ultimatebingo.caller.core.BingoPrng
 import party.ultimatebingo.caller.core.DisplaySettings
 import party.ultimatebingo.caller.core.LobbyPlayer
+import party.ultimatebingo.caller.core.PauseStatePayload
 import party.ultimatebingo.caller.core.RoundSummaryState
 import party.ultimatebingo.caller.core.RoundWinner
 import party.ultimatebingo.caller.core.VerificationResult
@@ -168,7 +169,8 @@ class BingoCastManager(
         players: List<LobbyPlayer> = emptyList(),
         showQrLobby: Boolean = true,
         roundSummary: RoundSummaryState? = null,
-        autoDrawTimer: AutoDrawTimerPayload? = null
+        autoDrawTimer: AutoDrawTimerPayload? = null,
+        pauseState: PauseStatePayload? = null
     ) {
         val part = BingoPrng.partitionLibraryIntoColumns(library.items)
         val byKey = library.items.associateBy { BingoPrng.getItemKey(it) }
@@ -228,6 +230,12 @@ class BingoCastManager(
             if (autoDrawTimer != null) {
                 put("autoDrawTimer", buildAutoDrawTimerJson(autoDrawTimer))
             }
+            if (pauseState != null) {
+                put("pauseState", buildJsonObject {
+                    put("paused", pauseState.paused)
+                    put("showOverlay", pauseState.showOverlay)
+                })
+            }
         }
         sendEnvelope("STATE_SYNC", payload)
     }
@@ -272,6 +280,19 @@ class BingoCastManager(
                     remainingSec = remainingSec
                 )
             )
+        )
+    }
+
+    fun sendPauseState(paused: Boolean, showOverlay: Boolean, autoDrawTimer: AutoDrawTimerPayload? = null) {
+        sendEnvelope(
+            "PAUSE_STATE",
+            buildJsonObject {
+                put("paused", paused)
+                put("showOverlay", showOverlay)
+                if (autoDrawTimer != null) {
+                    put("autoDrawTimer", buildAutoDrawTimerJson(autoDrawTimer))
+                }
+            }
         )
     }
 

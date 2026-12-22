@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Bingo Studio — Cast TV Display</title>
-  <link rel="stylesheet" href="receiver.css?v=8" />
+  <link rel="stylesheet" href="receiver.css?v=9" />
 </head>
 <body class="theme-dark">
   <!-- Shrinking Right-to-Left Auto-Draw Timer Bar -->
@@ -95,6 +95,20 @@
     </footer>
   </div>
 
+  <!-- Full-Screen Opaque "Paused by Host" Cover Overlay -->
+  <div id="pauseOverlay" class="pause-overlay" style="display:none;" hidden role="alertdialog" aria-live="assertive">
+    <div class="pause-overlay-inner">
+      <div class="pause-icon-badge" aria-hidden="true">
+        <svg class="pause-icon-svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
+          <rect x="16" y="12" width="12" height="40" rx="5" fill="currentColor"/>
+          <rect x="36" y="12" width="12" height="40" rx="5" fill="currentColor"/>
+        </svg>
+      </div>
+      <h2 class="pause-overlay-title">Paused by Host</h2>
+      <p class="pause-overlay-sub">Game will resume shortly…</p>
+    </div>
+  </div>
+
   <!-- Full-Screen Flashing BINGO / No-Bingo / Verifying / False-X / Champion Trophy Overlay -->
   <div id="resultOverlay" class="result-overlay" style="display:none;" hidden role="alertdialog" aria-live="assertive">
     <div class="result-overlay-inner">
@@ -126,6 +140,6 @@
   <script src="https://www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js"></script>
   <script src="../shared/prng.js?v=1"></script>
   <script src="../shared/qr.js?v=1"></script>
-  <script src="receiver.js?v=8"></script>
+  <script src="receiver.js?v=9"></script>
 </body>
 </html>

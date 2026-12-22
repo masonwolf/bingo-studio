@@ -211,6 +211,11 @@ data class PostBingoWinnerState(
     val winningCards: List<WinningCardPayload> = emptyList()
 )
 
+data class PauseStatePayload(
+    val paused: Boolean,
+    val showOverlay: Boolean
+)
+
 @Serializable
 data class SessionLedger(
     val code: String,
