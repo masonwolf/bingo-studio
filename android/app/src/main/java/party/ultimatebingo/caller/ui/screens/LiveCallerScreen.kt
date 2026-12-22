@@ -1364,9 +1364,9 @@ fun LiveCallerScreen(
                         )
                         if (!playAlongEligible && !ui.playAlongEnabled) {
                             val reason = when {
-                                !castState.connected && ds.cardPriceCents > 0 ->
+                                !cast.connected && ds.cardPriceCents > 0 ->
                                     "Cast to a screen and set price to Free to enable."
-                                !castState.connected ->
+                                !cast.connected ->
                                     "Cast to an audience screen to enable."
                                 else ->
                                     "Only available for free games (\$0.00)."
