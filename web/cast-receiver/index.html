@@ -4,9 +4,13 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Bingo Studio — Cast TV Display</title>
-  <link rel="stylesheet" href="receiver.css?v=4" />
+  <link rel="stylesheet" href="receiver.css?v=5" />
 </head>
 <body class="theme-dark">
+  <!-- Shrinking Right-to-Left Auto-Draw Timer Bar -->
+  <div id="autoDrawTimerWrap" class="auto-draw-timer-wrap" aria-hidden="true">
+    <div id="autoDrawTimerFill" class="auto-draw-timer-fill"></div>
+  </div>
   <!-- Standby Splash (shown on boot before sender connects or on STANDBY message) -->
   <div id="standbyScreen" class="standby-screen">
     <div class="standby-card">
@@ -122,6 +126,6 @@
   <script src="https://www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js"></script>
   <script src="../shared/prng.js?v=1"></script>
   <script src="../shared/qr.js?v=1"></script>
-  <script src="receiver.js?v=5"></script>
+  <script src="receiver.js?v=6"></script>
 </body>
 </html>

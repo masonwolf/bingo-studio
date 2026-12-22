@@ -37,6 +37,13 @@ data class CastUiState(
     val deviceName: String = ""
 )
 
+data class AutoDrawTimerPayload(
+    val active: Boolean,
+    val paused: Boolean,
+    val durationSec: Int,
+    val remainingSec: Int
+)
+
 /**
  * Manages the Google Cast session & custom message protocol (urn:x-cast:com.custombingo.game)
  * between the native Android Caller App and the Custom Web Receiver on Chromecast / Google TV.
@@ -159,7 +166,8 @@ class BingoCastManager(
         overlay: VerificationResult?,
         players: List<LobbyPlayer> = emptyList(),
         showQrLobby: Boolean = true,
-        roundSummary: RoundSummaryState? = null
+        roundSummary: RoundSummaryState? = null,
+        autoDrawTimer: AutoDrawTimerPayload? = null
     ) {
         val part = BingoPrng.partitionLibraryIntoColumns(library.items)
         val byKey = library.items.associateBy { BingoPrng.getItemKey(it) }
@@ -216,6 +224,9 @@ class BingoCastManager(
                     )
                 })
             }
+            if (autoDrawTimer != null) {
+                put("autoDrawTimer", buildAutoDrawTimerJson(autoDrawTimer))
+            }
         }
         sendEnvelope("STATE_SYNC", payload)
     }
@@ -225,7 +236,8 @@ class BingoCastManager(
         drawnKeys: List<String>,
         gameCode: String?,
         showQrLobby: Boolean? = null,
-        players: List<LobbyPlayer>? = null
+        players: List<LobbyPlayer>? = null,
+        autoDrawTimer: AutoDrawTimerPayload? = null
     ) {
         val byKey = library.items.associateBy { BingoPrng.getItemKey(it) }
         val currentKey = drawnKeys.lastOrNull()
@@ -242,9 +254,31 @@ class BingoCastManager(
             }
             if (showQrLobby != null) put("showQrLobby", showQrLobby)
             if (players != null) put("players", buildPlayersJson(players))
+            if (autoDrawTimer != null) put("autoDrawTimer", buildAutoDrawTimerJson(autoDrawTimer))
             put("clearOverlay", true)
         }
         sendEnvelope("DRAW_UPDATE", payload)
+    }
+
+    fun sendAutoDrawTimer(active: Boolean, paused: Boolean, durationSec: Int, remainingSec: Int) {
+        sendEnvelope(
+            "AUTO_DRAW_TIMER",
+            buildAutoDrawTimerJson(
+                AutoDrawTimerPayload(
+                    active = active,
+                    paused = paused,
+                    durationSec = durationSec,
+                    remainingSec = remainingSec
+                )
+            )
+        )
+    }
+
+    private fun buildAutoDrawTimerJson(t: AutoDrawTimerPayload): JsonObject = buildJsonObject {
+        put("active", t.active)
+        put("paused", t.paused)
+        put("durationSec", t.durationSec)
+        put("remainingSec", t.remainingSec)
     }
 
     fun sendClaimVerifying(claimId: Long, playerName: String, durationMs: Long = 3000L) {

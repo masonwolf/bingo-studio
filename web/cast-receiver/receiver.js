@@ -60,7 +60,9 @@
     resultOverlayDetail: document.getElementById('resultOverlayDetail'),
     roundSummaryOverlay: document.getElementById('roundSummaryOverlay'),
     roundSummaryHeading: document.getElementById('roundSummaryHeading'),
-    roundSummaryList: document.getElementById('roundSummaryList')
+    roundSummaryList: document.getElementById('roundSummaryList'),
+    autoDrawTimerWrap: document.getElementById('autoDrawTimerWrap'),
+    autoDrawTimerFill: document.getElementById('autoDrawTimerFill')
   };
 
   const state = {
@@ -127,6 +129,31 @@
       return new URL('../' + s.replace(/^\.?\//, ''), window.location.href).href;
     } catch (e) {
       return s;
+    }
+  }
+
+  function applyAutoDrawTimer(timer) {
+    if (!dom.autoDrawTimerWrap || !dom.autoDrawTimerFill) return;
+    if (!timer || !timer.active || !(Number(timer.durationSec) > 0)) {
+      dom.autoDrawTimerWrap.style.display = 'none';
+      dom.autoDrawTimerFill.classList.remove('is-paused');
+      dom.autoDrawTimerFill.style.transition = 'none';
+      dom.autoDrawTimerFill.style.transform = 'scaleX(0)';
+      return;
+    }
+    const durationSec = Number(timer.durationSec);
+    const remainingSec = Math.max(0, Number(timer.remainingSec) || 0);
+    const frac = Math.max(0, Math.min(1, remainingSec / durationSec));
+    dom.autoDrawTimerWrap.style.display = 'block';
+    dom.autoDrawTimerFill.style.transition = 'none';
+    dom.autoDrawTimerFill.style.transform = 'scaleX(' + frac + ')';
+    void dom.autoDrawTimerFill.offsetWidth;
+    if (timer.paused || remainingSec <= 0) {
+      dom.autoDrawTimerFill.classList.add('is-paused');
+    } else {
+      dom.autoDrawTimerFill.classList.remove('is-paused');
+      dom.autoDrawTimerFill.style.transition = 'transform ' + remainingSec + 's linear';
+      dom.autoDrawTimerFill.style.transform = 'scaleX(0)';
     }
   }
 
@@ -521,8 +548,8 @@
           ? Core.buildColumnGradient(resolvedColors[colIdx])
           : { background: resolvedColors[colIdx], textColor: '#111827', textShadow: 'none' };
         dom.stageBox.style.background = grad.background;
-        dom.stageLabel.style.color = grad.textColor;
-        dom.stageLabel.style.textShadow = grad.textShadow;
+        dom.stageLabel.style.color = '';
+        dom.stageLabel.style.textShadow = '';
       }
 
       const rawImg = state.currentImageUrlOverride || current.imageUrl || current.imageDataUrl || '';
@@ -591,6 +618,7 @@
 
     if (msg.type === 'STANDBY') {
       clearOverlayTimers();
+      applyAutoDrawTimer(null);
       state.inStandby = true;
       state.overlayState = null;
       state.roundSummary = null;
@@ -598,6 +626,11 @@
       dom.standbySub.textContent = p.subtitle || 'Connected to TV · Waiting for the caller to select a game…';
       dom.standbyStatusPill.textContent = p.pill || 'Ready for Next Game';
       renderAll();
+      return;
+    }
+
+    if (msg.type === 'AUTO_DRAW_TIMER') {
+      applyAutoDrawTimer(p);
       return;
     }
 
@@ -628,6 +661,11 @@
         state.overlayState = p.overlayState;
       }
       renderAll();
+      if (p.autoDrawTimer !== undefined) {
+        applyAutoDrawTimer(p.autoDrawTimer);
+      } else if (state.roundSummary || state.drawnKeys.length === 0) {
+        applyAutoDrawTimer(null);
+      }
       return;
     }
 
@@ -646,6 +684,9 @@
       if (Array.isArray(p.players)) state.players = p.players;
       if (p.clearOverlay !== false) state.overlayState = null;
       renderAll();
+      if (p.autoDrawTimer !== undefined) {
+        applyAutoDrawTimer(p.autoDrawTimer);
+      }
       return;
     }
 
@@ -695,6 +736,7 @@
 
     if (msg.type === 'ROUND_SUMMARY') {
       clearOverlayTimers();
+      applyAutoDrawTimer(null);
       state.inStandby = false;
       state.overlayState = null;
       state.roundSummary = {

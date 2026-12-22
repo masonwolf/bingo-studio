@@ -57,7 +57,9 @@
     modalCloseBtn: document.getElementById('modalCloseBtn'),
     modalSeedInput: document.getElementById('modalSeedInput'),
     modalVerifyBtn: document.getElementById('modalVerifyBtn'),
-    modalInlineFeedback: document.getElementById('modalInlineFeedback')
+    modalInlineFeedback: document.getElementById('modalInlineFeedback'),
+    autoDrawTimerWrap: document.getElementById('autoDrawTimerWrap'),
+    autoDrawTimerFill: document.getElementById('autoDrawTimerFill')
   };
 
   let lastRenderedDrawKey = null;
@@ -106,6 +108,31 @@
 
   function isCallerConnected() {
     return (Date.now() - lastCallerContactTs) < 8500;
+  }
+
+  function applyAutoDrawTimer(timer) {
+    if (!dom.autoDrawTimerWrap || !dom.autoDrawTimerFill) return;
+    if (!timer || !timer.active || !(Number(timer.durationSec) > 0)) {
+      dom.autoDrawTimerWrap.style.display = 'none';
+      dom.autoDrawTimerFill.classList.remove('is-paused');
+      dom.autoDrawTimerFill.style.transition = 'none';
+      dom.autoDrawTimerFill.style.transform = 'scaleX(0)';
+      return;
+    }
+    const durationSec = Number(timer.durationSec);
+    const remainingSec = Math.max(0, Number(timer.remainingSec) || 0);
+    const frac = Math.max(0, Math.min(1, remainingSec / durationSec));
+    dom.autoDrawTimerWrap.style.display = 'block';
+    dom.autoDrawTimerFill.style.transition = 'none';
+    dom.autoDrawTimerFill.style.transform = 'scaleX(' + frac + ')';
+    void dom.autoDrawTimerFill.offsetWidth;
+    if (timer.paused || remainingSec <= 0) {
+      dom.autoDrawTimerFill.classList.add('is-paused');
+    } else {
+      dom.autoDrawTimerFill.classList.remove('is-paused');
+      dom.autoDrawTimerFill.style.transition = 'transform ' + remainingSec + 's linear';
+      dom.autoDrawTimerFill.style.transform = 'scaleX(0)';
+    }
   }
 
   function applyTheme(theme) {
@@ -629,8 +656,8 @@
           ? window.BingoCore.buildColumnGradient(resolvedColors[colIdx])
           : { background: resolvedColors[colIdx], textColor: '#111827', textShadow: 'none' };
         dom.stageBox.style.background = grad.background;
-        dom.stageLabel.style.color = grad.textColor;
-        dom.stageLabel.style.textShadow = grad.textShadow;
+        dom.stageLabel.style.color = '';
+        dom.stageLabel.style.textShadow = '';
       }
 
       if (current.imageDataUrl) {
@@ -684,6 +711,11 @@
     renderRecentCallsBar(drawnItems, cfg.includeCurrentInHistory !== false, colNames);
     renderRoundSummaryOverlay(currentRoundSummary);
     renderResultOverlay(currentCustomOverlay || state.overlayState || null, cfg);
+    if (state.autoDrawTimer !== undefined) {
+      applyAutoDrawTimer(state.autoDrawTimer);
+    } else if (currentRoundSummary || drawnItems.length === 0) {
+      applyAutoDrawTimer(null);
+    }
   }
 
   // ==================== VERIFY MODAL & SINGLE-SCREEN ACTIONS ====================
@@ -903,6 +935,11 @@
   function handleDisplayMessage(msg) {
     if (!msg || typeof msg !== 'object') return;
     const p = msg.payload || {};
+    if (msg.type === 'AUTO_DRAW_TIMER') {
+      lastCallerContactTs = Date.now();
+      applyAutoDrawTimer(p);
+      return;
+    }
     if (msg.type === 'STATE_UPDATE' || msg.type === 'STATE_SYNC') {
       lastCallerContactTs = Date.now();
       receivedCallerState = true;
@@ -949,6 +986,7 @@
       }, xFlashMs);
     } else if (msg.type === 'ROUND_SUMMARY') {
       clearOverlayTimers();
+      applyAutoDrawTimer(null);
       currentCustomOverlay = null;
       currentRoundSummary = {
         roundNumber: Number(p.roundNumber) || 1,

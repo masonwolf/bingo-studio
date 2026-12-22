@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import party.ultimatebingo.caller.BuildConfig
+import party.ultimatebingo.caller.cast.AutoDrawTimerPayload
 import party.ultimatebingo.caller.cast.BingoCastManager
 import party.ultimatebingo.caller.cast.CastUiState
 import party.ultimatebingo.caller.core.BingoLibrary
@@ -427,7 +428,8 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
             drawnKeys = updatedKeys,
             gameCode = sess?.code,
             showQrLobby = _ui.value.showQrLobby,
-            players = _ui.value.lobbyPlayers
+            players = _ui.value.lobbyPlayers,
+            autoDrawTimer = currentAutoDrawTimerPayload()
         )
 
         if (sess != null) {
@@ -762,6 +764,20 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
         showToast("Cast disconnected and game ended.")
     }
 
+    private fun currentAutoDrawTimerPayload(): AutoDrawTimerPayload {
+        val s = _ui.value
+        val active = s.playAlongEnabled && (s.autoDrawRunning || s.isPlayAlongPlaying) && !s.roundSummaryMode && s.screen == AppScreen.CALLER
+        val duration = s.autoDrawSeconds.coerceIn(5, 60)
+        val remaining = s.autoDrawRemainingSec.coerceIn(0, duration)
+        val paused = active && (!s.autoDrawRunning || s.activeClaimBanner != null || s.postBingoWinner != null)
+        return AutoDrawTimerPayload(
+            active = active,
+            paused = paused,
+            durationSec = duration,
+            remainingSec = remaining
+        )
+    }
+
     private fun startAutoDrawLoop() {
         autoDrawJob?.cancel()
         val interval = _ui.value.autoDrawSeconds.coerceIn(5, 60)
@@ -772,6 +788,12 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                 castDisconnectBanner = null
             )
         }
+        castManager.sendAutoDrawTimer(
+            active = true,
+            paused = false,
+            durationSec = interval,
+            remainingSec = interval
+        )
         autoDrawJob = viewModelScope.launch {
             while (isActive) {
                 delay(1000L)
@@ -793,7 +815,14 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                         pauseAutoDrawInternal()
                         break
                     }
-                    _ui.update { it.copy(autoDrawRemainingSec = it.autoDrawSeconds.coerceIn(5, 60)) }
+                    val resetInterval = _ui.value.autoDrawSeconds.coerceIn(5, 60)
+                    _ui.update { it.copy(autoDrawRemainingSec = resetInterval) }
+                    castManager.sendAutoDrawTimer(
+                        active = true,
+                        paused = false,
+                        durationSec = resetInterval,
+                        remainingSec = resetInterval
+                    )
                 } else {
                     _ui.update { it.copy(autoDrawRemainingSec = nextRem) }
                 }
@@ -805,6 +834,16 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
         autoDrawJob?.cancel()
         autoDrawJob = null
         _ui.update { it.copy(autoDrawRunning = false) }
+        val s = _ui.value
+        val active = s.playAlongEnabled && s.isPlayAlongPlaying && !s.roundSummaryMode && s.screen == AppScreen.CALLER
+        val duration = s.autoDrawSeconds.coerceIn(5, 60)
+        val remaining = s.autoDrawRemainingSec.coerceIn(0, duration)
+        castManager.sendAutoDrawTimer(
+            active = active,
+            paused = active,
+            durationSec = duration,
+            remainingSec = remaining
+        )
     }
 
     fun toggleHostCardDaub(seed: Long, itemKey: String) {
@@ -1263,7 +1302,8 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                 overlay = s.verifyResult,
                 players = s.lobbyPlayers,
                 showQrLobby = s.showQrLobby,
-                roundSummary = summary
+                roundSummary = summary,
+                autoDrawTimer = currentAutoDrawTimerPayload()
             )
         } else {
             castManager.sendStandby()
