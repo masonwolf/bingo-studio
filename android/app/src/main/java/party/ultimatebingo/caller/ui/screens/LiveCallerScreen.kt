@@ -1356,12 +1356,24 @@ fun LiveCallerScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        "I want to play too",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp,
-                        modifier = Modifier.weight(1f)
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "I want to play too",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp
+                        )
+                        if (!playAlongEligible && !ui.playAlongEnabled) {
+                            val reason = when {
+                                !castState.connected && ds.cardPriceCents > 0 ->
+                                    "Cast to a screen and set price to Free to enable."
+                                !castState.connected ->
+                                    "Cast to an audience screen to enable."
+                                else ->
+                                    "Only available for free games (\$0.00)."
+                            }
+                            Text(reason, fontSize = 12.sp, color = BingoColors.Muted)
+                        }
+                    }
                     Switch(
                         checked = ui.playAlongEnabled,
                         onCheckedChange = onSetPlayAlongEnabled,
