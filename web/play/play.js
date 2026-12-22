@@ -518,13 +518,25 @@
   function updateLandscapeLockButton() {
     const btn = dom.btnLockLandscape;
     if (!btn) return;
+    const isStacked = activeCards.length >= 2 && multiCardViewMode === 'stacked';
+    if (isStacked) {
+      btn.style.display = 'none';
+      return;
+    }
     const inFs = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
     if (supportsNativeLandscapeLock()) {
-      const locked = inFs && isLandscapeLocked;
-      btn.classList.toggle('active', locked);
-      btn.textContent = inFs ? '✕ Exit Full' : '⛶ Landscape';
-      btn.title = inFs ? 'Exit landscape fullscreen' : 'Lock screen in landscape fullscreen';
+      // In fullscreen 1-at-a-Time mode, hide this button (no redundant "Exit Full" next to "Stack All")
+      if (inFs) {
+        btn.style.display = 'none';
+        btn.classList.remove('active');
+        return;
+      }
+      btn.style.display = '';
+      btn.classList.remove('active');
+      btn.textContent = '⛶ 1-at-a-Time';
+      btn.title = 'View 1 card at a time in fullscreen';
     } else {
+      btn.style.display = '';
       btn.classList.toggle('active', manualRotate90);
       btn.textContent = manualRotate90 ? '↻ Unrotate' : '↻ Rotate';
       btn.title = 'Rotate card 90°';
@@ -995,7 +1007,7 @@
       dom.btnToggleMultiCardView.style.display = '';
       dom.btnToggleMultiCardView.textContent = isStacked ? '⛶ 1-at-a-Time' : ('⇅ Stack All (' + count + ')');
       dom.btnToggleMultiCardView.title = isStacked
-        ? 'Switch to Landscape Fullscreen (1 card at a time with Prev/Next)'
+        ? 'Switch to 1-at-a-Time Fullscreen (with Prev/Next)'
         : 'Switch to Vertical Stacked View (scroll through all ' + count + ' cards)';
     } else {
       dom.btnToggleMultiCardView.style.display = 'none';
@@ -1006,7 +1018,6 @@
     const canBuyMore = Boolean(activeGame && priceCents > 0 && !activeGame.started && count < maxAllowed);
     dom.btnBuyMoreCards.style.display = canBuyMore ? '' : 'none';
 
-    dom.btnLockLandscape.style.display = isStacked ? 'none' : '';
     updateLandscapeLockButton();
 
     dom.playCodePill.textContent = 'GAME ' + (activeGame ? activeGame.code : '---');
@@ -1291,8 +1302,11 @@
 
   function handleExplicitExit(skipConfirm) {
     const isPaid = Boolean(activeGame && (Number(activeGame.cardPriceCents) || 0) > 0);
-    if (isPaid && !skipConfirm) {
-      if (!window.confirm('Leave this paid game? You will be removed from the active player list.')) {
+    if (!skipConfirm) {
+      const msg = isPaid
+        ? 'Exit this paid game? You will be removed from the active player list.'
+        : 'Exit this game? Your name will be removed from the active player list.';
+      if (!window.confirm(msg)) {
         return;
       }
     }
