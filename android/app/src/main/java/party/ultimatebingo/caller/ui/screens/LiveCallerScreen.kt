@@ -62,9 +62,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -1608,6 +1610,7 @@ private fun PlayAlongPlayerView(
 
     var selectedCardIdx by remember(ui.hostSeeds) { mutableStateOf(0) }
     var showCastDisconnectConfirm by remember { mutableStateOf(false) }
+    var showEndRoundConfirm by remember { mutableStateOf(false) }
 
     // Intercept system Back button so host cannot accidentally leave mid-round
     BackHandler(enabled = true) {
@@ -1665,21 +1668,43 @@ private fun PlayAlongPlayerView(
                 )
             }
 
-            // Intercepted Cast Button — shows glowing active TV icon & warns before disconnecting
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(if (cast.connected) Color(0x283B82F6) else Color.Transparent)
-                    .border(
-                        width = if (cast.connected) 1.dp else 0.dp,
-                        color = if (cast.connected) Color(0x7060A5FA) else Color.Transparent,
-                        shape = CircleShape
-                    )
-                    .clickable { showCastDisconnectConfirm = true },
-                contentAlignment = Alignment.Center
+            // Right actions: End Round (keeps Chromecast connected) + Intercepted Cast Button
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                CastConnectedIcon(connected = cast.connected)
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color(0x26D97706))
+                        .border(1.dp, Color(0x99F59E0B), RoundedCornerShape(999.dp))
+                        .clickable { showEndRoundConfirm = true }
+                        .padding(horizontal = 11.dp, vertical = 6.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "End Round",
+                        color = Color(0xFFFDE68A),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(if (cast.connected) Color(0x283B82F6) else Color.Transparent)
+                        .border(
+                            width = if (cast.connected) 1.dp else 0.dp,
+                            color = if (cast.connected) Color(0x7060A5FA) else Color.Transparent,
+                            shape = CircleShape
+                        )
+                        .clickable { showCastDisconnectConfirm = true },
+                    contentAlignment = Alignment.Center
+                ) {
+                    CastConnectedIcon(connected = cast.connected)
+                }
             }
         }
         HorizontalDivider(color = pBorder, thickness = 1.dp)
@@ -1808,14 +1833,22 @@ private fun PlayAlongPlayerView(
 
                         // Crisp 5×5 Square Cell Grid with Crimson Circular Dauber Stamp + WINNER Overlay
                         val activeCardWon = activeSeed in ui.hostWonSeeds
-                        Box(modifier = Modifier.fillMaxWidth()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(1f)
+                        ) {
                             Column(
                                 modifier = Modifier
-                                    .fillMaxWidth()
+                                    .fillMaxSize()
                                     .border(1.dp, Color(0xFF334155))
                             ) {
                                 for (r in 0 until 5) {
-                                    Row(modifier = Modifier.fillMaxWidth()) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .weight(1f)
+                                    ) {
                                         for (c in 0 until 5) {
                                             val cell = card.cells[r * 5 + c]
                                             val isDaubed = cell.isFree || daubedSet.contains(cell.key)
@@ -1830,10 +1863,10 @@ private fun PlayAlongPlayerView(
                                             Box(
                                                 modifier = Modifier
                                                     .weight(1f)
-                                                    .aspectRatio(1f)
+                                                    .fillMaxSize()
                                                     .background(if (cell.isFree) Color(0xFFDBEAFE) else Color.White)
                                                     .border(0.75.dp, Color(0xFF334155))
-                                                    .clickable(enabled = !cell.isFree) {
+                                                    .clickable(enabled = !cell.isFree && !activeCardWon) {
                                                         onToggleHostCardDaub(activeSeed, cell.key)
                                                     }
                                                     .padding(3.dp),
@@ -1869,29 +1902,31 @@ private fun PlayAlongPlayerView(
                             if (activeCardWon) {
                                 Box(
                                     modifier = Modifier
-                                        .matchParentSize()
-                                        .background(Color(0x3D064E3B))
+                                        .fillMaxSize()
+                                        .zIndex(2f)
+                                        .background(Color(0x52064E3B))
                                         .border(4.dp, Color(0xFFFBBF24)),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Box(
                                         modifier = Modifier
                                             .rotate(-16f)
+                                            .shadow(12.dp, RoundedCornerShape(14.dp))
                                             .clip(RoundedCornerShape(14.dp))
                                             .background(
                                                 Brush.linearGradient(
-                                                    listOf(Color(0xF0F59E0B), Color(0xF0059669))
+                                                    listOf(Color(0xF5F59E0B), Color(0xF5059669))
                                                 )
                                             )
                                             .border(3.5.dp, Color(0xFFFEF3C7), RoundedCornerShape(14.dp))
-                                            .padding(horizontal = 24.dp, vertical = 10.dp)
+                                            .padding(horizontal = 26.dp, vertical = 12.dp)
                                     ) {
                                         Text(
                                             text = "🏆 WINNER",
                                             color = Color.White,
-                                            fontSize = 26.sp,
+                                            fontSize = 28.sp,
                                             fontWeight = FontWeight.Black,
-                                            letterSpacing = 2.sp
+                                            letterSpacing = 2.5.sp
                                         )
                                     }
                                 }
@@ -1924,17 +1959,18 @@ private fun PlayAlongPlayerView(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(54.dp)
+                    .alpha(if (canClaimBingo) 1f else 0.42f)
                     .clip(RoundedCornerShape(14.dp))
                     .background(
                         if (canClaimBingo) {
                             Brush.linearGradient(listOf(Color(0xFFF59E0B), Color(0xFFEA580C)))
                         } else {
-                            Brush.linearGradient(listOf(Color(0xFF1E293B), Color(0xFF1E293B)))
+                            Brush.linearGradient(listOf(Color(0xFF334155), Color(0xFF1E293B)))
                         }
                     )
                     .border(
                         width = 2.dp,
-                        color = if (canClaimBingo) Color(0xD9FBBF24) else Color(0xFF334155),
+                        color = if (canClaimBingo) Color(0xD9FBBF24) else Color(0xFF475569),
                         shape = RoundedCornerShape(14.dp)
                     )
                     .clickable(enabled = canClaimBingo, onClick = onSubmitHostBingo),
@@ -1942,7 +1978,7 @@ private fun PlayAlongPlayerView(
             ) {
                 Text(
                     text = when {
-                        allHostCardsWon -> "🏆 ALL CARDS WON!"
+                        allHostCardsWon -> "🏆 ALL CARDS WON"
                         drawnCount < minDrawsForBingo -> "BINGO! (Unlocks at draw #$minDrawsForBingo)"
                         alreadyClaimedThisDraw -> "Claimed on draw #$drawnCount"
                         else -> "BINGO!"
@@ -1950,7 +1986,7 @@ private fun PlayAlongPlayerView(
                     color = if (canClaimBingo) Color.White else Color(0xFF94A3B8),
                     fontSize = if (canClaimBingo) 21.sp else 14.5.sp,
                     fontWeight = FontWeight.Black,
-                    letterSpacing = if (canClaimBingo) 1.sp else 0.3.sp
+                    letterSpacing = if (canClaimBingo) 1.sp else 0.4.sp
                 )
             }
 
@@ -1979,6 +2015,45 @@ private fun PlayAlongPlayerView(
                 }
             }
         }
+    }
+
+    // ==================== END ROUND CONFIRMATION DIALOG (KEEPS CAST CONNECTED) ====================
+    if (showEndRoundConfirm) {
+        AlertDialog(
+            onDismissRequest = { showEndRoundConfirm = false },
+            containerColor = Color(0xFF131C33),
+            title = {
+                Text(
+                    "End Current Round?",
+                    color = Color(0xFFF8FAFC),
+                    fontWeight = FontWeight.ExtraBold
+                )
+            },
+            text = {
+                Text(
+                    "This will stop the auto-draw timer, display the Round Summary on the TV, and return you to the Control Panel. Your Chromecast will stay connected.",
+                    color = Color(0xFFCBD5E1),
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showEndRoundConfirm = false
+                        onEndRoundWithTrophy()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706))
+                ) {
+                    Text("🏆 End Round", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEndRoundConfirm = false }) {
+                    Text("Keep Playing", color = Color(0xFF93C5FD), fontWeight = FontWeight.SemiBold)
+                }
+            }
+        )
     }
 
     // ==================== CAST DISCONNECT WARNING DIALOG ====================

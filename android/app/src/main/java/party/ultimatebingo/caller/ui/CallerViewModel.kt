@@ -961,7 +961,16 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                     showToast("BINGO! claim submitted (#${res.queuePosition} in queue).")
                     pollSessionOnce(sess.code)
                 }
-                .onFailure { e -> showToast(e.message ?: "Could not submit BINGO! claim.") }
+                .onFailure { e ->
+                    val msg = e.message ?: "Could not submit BINGO! claim."
+                    if (msg.contains("already won", ignoreCase = true)) {
+                        _ui.update { st ->
+                            st.copy(hostWonSeeds = st.hostWonSeeds + st.hostSeeds.toSet())
+                        }
+                        pollSessionOnce(sess.code)
+                    }
+                    showToast(msg)
+                }
         }
     }
 
@@ -982,13 +991,21 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                 val prev = _ui.value
                 if (prev.activeSession?.code != code) return@onSuccess
                 val playersChanged = prev.lobbyPlayers != poll.players
+                val hostPlayerId = poll.players.firstOrNull { it.isHost }?.id
+                val wonFromWinners = poll.roundWinners
+                    .mapNotNull { w ->
+                        val seed = w.winningSeed ?: return@mapNotNull null
+                        if (seed in prev.hostSeeds || (hostPlayerId != null && w.playerId == hostPlayerId)) seed else null
+                    }
+                    .toSet()
+                val syncedHostWon = poll.hostWonSeeds.toSet() + wonFromWinners
                 _ui.update {
                     if (it.activeSession?.code != code) it
                     else it.copy(
                         lobbyPlayers = poll.players,
                         roundNumber = poll.roundNumber,
                         roundWinners = poll.roundWinners,
-                        hostWonSeeds = if (poll.hostWonSeeds.isNotEmpty()) it.hostWonSeeds + poll.hostWonSeeds.toSet() else it.hostWonSeeds
+                        hostWonSeeds = if (syncedHostWon.isNotEmpty()) it.hostWonSeeds + syncedHostWon else it.hostWonSeeds
                     )
                 }
                 if (playersChanged && _ui.value.drawnKeys.isEmpty()) {
@@ -1079,7 +1096,9 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                             )
                         }
                         val newlyWonSeeds = winningCards.map { it.seed }.toSet()
-                        val isHostClaim = _ui.value.hostSeeds.any { it in newlyWonSeeds }
+                        val hostPlayerId = _ui.value.lobbyPlayers.firstOrNull { it.isHost }?.id
+                        val isHostClaim = _ui.value.hostSeeds.any { it in newlyWonSeeds } ||
+                            (hostPlayerId != null && claim.playerId == hostPlayerId)
                         castManager.sendVerifyOverlay(
                             result = firstResult,
                             playerName = claim.displayName,
@@ -1100,12 +1119,20 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                         }
                         // Refresh winners immediately
                         runCatching { api.pollSession(code) }.onSuccess { p ->
+                            val polledHostId = p.players.firstOrNull { it.isHost }?.id ?: hostPlayerId
+                            val wonFromRound = p.roundWinners
+                                .mapNotNull { w ->
+                                    val seed = w.winningSeed ?: return@mapNotNull null
+                                    if (seed in _ui.value.hostSeeds || (polledHostId != null && w.playerId == polledHostId)) seed else null
+                                }
+                                .toSet()
+                            val polledHostWon = p.hostWonSeeds.toSet() + wonFromRound
                             _ui.update { st ->
                                 if (st.activeSession?.code != code) st
                                 else st.copy(
                                     roundWinners = p.roundWinners,
                                     lobbyPlayers = p.players,
-                                    hostWonSeeds = if (p.hostWonSeeds.isNotEmpty()) st.hostWonSeeds + p.hostWonSeeds.toSet() else st.hostWonSeeds
+                                    hostWonSeeds = if (polledHostWon.isNotEmpty()) st.hostWonSeeds + polledHostWon else st.hostWonSeeds
                                 )
                             }
                         }
@@ -1163,6 +1190,8 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun endRoundWithTrophy() {
+        claimQueueJob?.cancel()
+        claimQueueJob = null
         pauseAutoDrawInternal()
         autoDrawWasRunningBeforeClaim = false
         val s = _ui.value
