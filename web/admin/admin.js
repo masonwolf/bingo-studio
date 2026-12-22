@@ -110,7 +110,7 @@
   function renderCatalogTable() {
     const tbody = $('catalogTableBody');
     if (state.packs.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="6" class="empty-cell">No shared catalog packs yet. Click "Seed 3 Starter Packs" or build one in Studio → 📚 Catalogs.</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="6" class="empty-cell">No shared catalog packs yet. Click "Seed Starter Packs" or build one in Studio → 📚 Catalogs.</td></tr>';
       return;
     }
     tbody.innerHTML = '';
@@ -417,7 +417,7 @@
     try {
       const res = await api('/catalog/seed-starters', { method: 'POST', body: {} });
       const created = res.created || [];
-      toast(created.length > 0 ? ('Seeded ' + created.length + ' starter pack(s)!') : 'All 3 starter packs already exist.', 'ok');
+      toast(created.length > 0 ? ('Seeded ' + created.length + ' starter pack(s)!') : 'All starter packs already exist.', 'ok');
       await loadDashboardData();
     } catch (err) {
       toast(err.message, 'err');

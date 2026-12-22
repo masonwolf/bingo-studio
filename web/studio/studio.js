@@ -1713,7 +1713,7 @@
       state.catalogPacks = res.packs || [];
       if (state.catalogPacks.length === 0) {
         grid.innerHTML = '<div class="card-desc">No shared catalog packs published yet.' +
-          (isOwnerUser() ? ' Open the 📚 Catalogs tab to create packs or seed 3 starter packs!' : '') + '</div>';
+          (isOwnerUser() ? ' Open the 📚 Catalogs tab to create packs or seed starter packs!' : '') + '</div>';
         return;
       }
       grid.innerHTML = '';
@@ -2670,7 +2670,7 @@
       const res = await Api.request('/catalog/seed-starters', { method: 'POST', body: {} });
       const created = res.created || [];
       await loadCatalogPacksList(true);
-      toast(created.length > 0 ? ('Seeded ' + created.length + ' starter pack(s)!') : 'All 3 starter packs already exist.', 'ok');
+      toast(created.length > 0 ? ('Seeded ' + created.length + ' starter pack(s)!') : 'All starter packs already exist.', 'ok');
     } catch (err) {
       toast(err.message, 'err');
     } finally {

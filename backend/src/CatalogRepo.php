@@ -336,13 +336,43 @@ final class CatalogRepo
     }
 
     /**
-     * Owner-only helper: seeds 3 starter text-only Shared Catalog Packs if not already present.
+     * Owner-only helper: seeds starter Shared Catalog Packs if not already present.
      *
      * @return array<int, string> Names of created packs
      */
     public static function seedStarterPacks(PDO $pdo, int $ownerId): array
     {
+        $classic75Items = [];
+        $classicCols = [
+            1 => ['B', 1, 15],
+            2 => ['I', 16, 30],
+            3 => ['N', 31, 45],
+            4 => ['G', 46, 60],
+            5 => ['O', 61, 75],
+        ];
+        foreach ($classicCols as $colIdx => [$letter, $start, $end]) {
+            for ($n = $start; $n <= $end; $n++) {
+                $classic75Items[] = [
+                    'number' => $n,
+                    'label' => $letter . $n,
+                    'column' => $colIdx,
+                    'imageRef' => "assets/curated/classic-75-ball-bingo/{$letter}{$n}.png",
+                ];
+            }
+        }
+
         $starters = [
+            [
+                'slug' => 'classic-75-ball-bingo',
+                'name' => 'Classic 75-Ball Bingo',
+                'description' => 'Traditional B1–O75 bingo with classic color-matched bingo ball graphics.',
+                'defaultColumns' => [
+                    'labels' => ['B', 'I', 'N', 'G', 'O'],
+                    'fullNames' => ['', '', '', '', ''],
+                    'colors' => ['#fca5a5', '#fdba74', '#fef08a', '#86efac', '#93c5fd'],
+                ],
+                'items' => $classic75Items,
+            ],
             [
                 'slug' => 'world-geography',
                 'name' => 'World Geography',
