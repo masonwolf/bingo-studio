@@ -653,8 +653,8 @@ fun LiveCallerScreen(
                 }
             }
 
-            // ==================== 3. LOBBY PLAYERS ROSTER (HIDDEN IN PLAY-ALONG) ====================
-            if (ui.activeSession != null && !ui.playAlongEnabled) {
+            // ==================== 3. LOBBY PLAYERS ROSTER (VISIBLE ON CONTROLS SCREEN BEFORE PLAY) ====================
+            if (ui.activeSession != null) {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = BingoColors.Card),
                     shape = RoundedCornerShape(14.dp)

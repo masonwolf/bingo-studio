@@ -246,6 +246,15 @@ class BingoApiClient(private val tokenStore: TokenStore) {
         return json.decodeFromString<HostJoinResult>(text)
     }
 
+    suspend fun leaveSession(code: String, playerToken: String) {
+        val body = buildJsonObject {
+            put("code", code)
+            put("playerToken", playerToken)
+            put("mode", "leave")
+        }.toString()
+        rawRequest("POST", "/play/leave", body)
+    }
+
     suspend fun submitBingoClaim(code: String, playerToken: String): ClaimSubmitResult {
         val body = buildJsonObject {
             put("code", code)

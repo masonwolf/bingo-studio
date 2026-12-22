@@ -451,6 +451,7 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
             maxCardsPerPlayer = clampedMax
         )
         val disablePlayAlong = normalizedPrice > 0
+        val prevHostToken = if (disablePlayAlong) _ui.value.hostPlayerToken else null
         if (disablePlayAlong) {
             pauseAutoDrawInternal()
             autoDrawWasRunningBeforeClaim = false
@@ -462,8 +463,12 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                 isPlayAlongPlaying = if (disablePlayAlong) false else it.isPlayAlongPlaying,
                 hostSeeds = if (disablePlayAlong) emptyList() else it.hostSeeds,
                 hostPlayerToken = if (disablePlayAlong) null else it.hostPlayerToken,
-                hostDaubedKeysBySeed = if (disablePlayAlong) emptyMap() else it.hostDaubedKeysBySeed
+                hostDaubedKeysBySeed = if (disablePlayAlong) emptyMap() else it.hostDaubedKeysBySeed,
+                lobbyPlayers = if (disablePlayAlong) it.lobbyPlayers.filterNot { p -> p.isHost } else it.lobbyPlayers
             )
+        }
+        if (disablePlayAlong) {
+            pushFullCastSync()
         }
         settingsSaveJob?.cancel()
         settingsSaveJob = viewModelScope.launch {
@@ -471,6 +476,9 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
             val sess = _ui.value.activeSession
             val lib = _ui.value.selectedLibrary
             if (sess != null && lib != null) {
+                if (disablePlayAlong && !prevHostToken.isNullOrBlank()) {
+                    runCatching { api.leaveSession(sess.code, prevHostToken) }
+                }
                 runCatching {
                     api.publishSession(
                         libraryId = lib.id,
@@ -486,6 +494,10 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                     )
                 }.onSuccess { updated ->
                     _ui.update { it.copy(activeSession = updated) }
+                    if (disablePlayAlong) {
+                        pollSessionOnce(sess.code)
+                        pushFullCastSync()
+                    }
                 }
             }
         }
@@ -516,9 +528,29 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
         } else {
             pauseAutoDrawInternal()
             autoDrawWasRunningBeforeClaim = false
-            _ui.update { it.copy(playAlongEnabled = false, isPlayAlongPlaying = false) }
-            _ui.value.activeSession?.let { sess ->
+            val prevToken = _ui.value.hostPlayerToken
+            val sess = _ui.value.activeSession
+            _ui.update {
+                it.copy(
+                    playAlongEnabled = false,
+                    isPlayAlongPlaying = false,
+                    hostPlayerToken = null,
+                    hostSeeds = emptyList(),
+                    hostDaubedKeysBySeed = emptyMap(),
+                    hostLastClaimedDraw = -1,
+                    lobbyPlayers = it.lobbyPlayers.filterNot { p -> p.isHost }
+                )
+            }
+            pushFullCastSync()
+            if (sess != null) {
                 syncSessionFlagsToServer(sess.code, playAlong = false)
+                if (!prevToken.isNullOrBlank()) {
+                    viewModelScope.launch {
+                        runCatching { api.leaveSession(sess.code, prevToken) }
+                        pollSessionOnce(sess.code)
+                        pushFullCastSync()
+                    }
+                }
             }
         }
     }
@@ -589,6 +621,7 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                             hostSeeds = res.seeds
                         )
                     }
+                    pollSessionOnce(code)
                 }
                 .onFailure { e -> showToast(e.message ?: "Could not deal host play-along card.") }
         }
@@ -1196,7 +1229,14 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
     fun toggleFlashboard() = _ui.update { it.copy(showFlashboard = !it.showFlashboard) }
     fun toggleHistory() = _ui.update { it.copy(showHistory = !it.showHistory) }
     fun setQrSheetVisible(show: Boolean) = _ui.update { it.copy(showQrSheet = show) }
-    fun setCastSettingsSheetVisible(show: Boolean) = _ui.update { it.copy(showCastSettingsSheet = show) }
+    fun setCastSettingsSheetVisible(show: Boolean) {
+        _ui.update { it.copy(showCastSettingsSheet = show) }
+        if (!show && _ui.value.playAlongEnabled) {
+            _ui.value.activeSession?.let { sess ->
+                joinHostForPlayAlong(sess.code)
+            }
+        }
+    }
 
     fun updateDisplaySettings(transform: (DisplaySettings) -> DisplaySettings) {
         val next = transform(_ui.value.displaySettings)
