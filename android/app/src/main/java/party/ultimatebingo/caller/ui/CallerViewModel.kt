@@ -294,7 +294,7 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
         val casting = castState.value.connected
         val isFree = _ui.value.displaySettings.cardPriceCents == 0 && (matchingSession?.cardPriceCents ?: 0) == 0
         val resumePlayAlong = (matchingSession?.playAlongEnabled == true) && isFree && casting
-        val resumeAutoSec = (matchingSession?.autoDrawSeconds ?: _ui.value.autoDrawSeconds).coerceIn(5, 120)
+        val resumeAutoSec = (matchingSession?.autoDrawSeconds ?: _ui.value.autoDrawSeconds).coerceIn(5, 60)
 
         _ui.update {
             it.copy(
@@ -524,7 +524,7 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setAutoDrawSeconds(seconds: Int) {
-        val clamped = seconds.coerceIn(5, 120)
+        val clamped = seconds.coerceIn(5, 60)
         _ui.update {
             it.copy(
                 autoDrawSeconds = clamped,
@@ -731,7 +731,7 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun startAutoDrawLoop() {
         autoDrawJob?.cancel()
-        val interval = _ui.value.autoDrawSeconds.coerceIn(5, 120)
+        val interval = _ui.value.autoDrawSeconds.coerceIn(5, 60)
         _ui.update {
             it.copy(
                 autoDrawRunning = true,
@@ -760,7 +760,7 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                         pauseAutoDrawInternal()
                         break
                     }
-                    _ui.update { it.copy(autoDrawRemainingSec = it.autoDrawSeconds.coerceIn(5, 120)) }
+                    _ui.update { it.copy(autoDrawRemainingSec = it.autoDrawSeconds.coerceIn(5, 60)) }
                 } else {
                     _ui.update { it.copy(autoDrawRemainingSec = nextRem) }
                 }

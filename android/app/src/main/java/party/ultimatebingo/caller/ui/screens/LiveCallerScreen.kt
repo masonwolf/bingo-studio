@@ -1,5 +1,7 @@
 package party.ultimatebingo.caller.ui.screens
 
+import android.content.Context
+import android.view.inputmethod.InputMethodManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -70,10 +72,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -135,8 +143,18 @@ fun LiveCallerScreen(
 ) {
     val lib = ui.selectedLibrary ?: return
     val haptic = LocalHapticFeedback.current
+    val localView = LocalView.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
+    val dismissKeyboard = {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+        val imm = localView.context.getSystemService(Context.INPUT_METHOD_SERVICE)
+            as? InputMethodManager
+        imm?.hideSoftInputFromWindow(localView.windowToken, 0)
+        imm?.hideSoftInputFromWindow(localView.rootView.windowToken, 0)
+        localView.clearFocus()
+    }
     val part = remember(lib.items) { BingoPrng.partitionLibraryIntoColumns(lib.items) }
     val byKey = remember(lib.items) { lib.items.associateBy { BingoPrng.getItemKey(it) } }
     val colShort = remember(lib.columns) { BingoPrng.resolveColumnShortCodes(lib.columns.labels) }
@@ -700,135 +718,165 @@ fun LiveCallerScreen(
             }
 
             // ==================== 4. COLLAPSIBLE PAPER CARD VERIFIER ====================
-            Card(
-                colors = CardDefaults.cardColors(containerColor = BingoColors.Card),
-                shape = RoundedCornerShape(14.dp)
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Verify Paper Card #", fontWeight = FontWeight.ExtraBold, fontSize = 15.5.sp)
-                        OutlinedButton(onClick = onTogglePaperVerifier, shape = RoundedCornerShape(8.dp)) {
-                            Text(if (ui.showPaperVerifier) "Hide" else "Open")
-                        }
-                    }
-
-                    if (ui.showPaperVerifier || ui.verifyResult != null) {
+            if (lib.paperSeeds.isNotEmpty() || lib.paperSeedCount > 0) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = BingoColors.Card),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            OutlinedTextField(
-                                value = seedInput,
-                                onValueChange = { seedInput = it },
-                                placeholder = { Text("Card Seed (e.g. 482917)") },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
-                                keyboardActions = KeyboardActions(onDone = {
-                                    onVerify(seedInput)
-                                    focusManager.clearFocus()
-                                    keyboardController?.hide()
-                                }),
-                                modifier = Modifier.weight(1f)
-                            )
-                            Button(
-                                onClick = { onVerify(seedInput) },
-                                colors = ButtonDefaults.buttonColors(containerColor = BingoColors.Success, contentColor = Color(0xFF052E16)),
-                                shape = RoundedCornerShape(10.dp)
-                            ) { Text("Verify", fontWeight = FontWeight.Black) }
+                            Text("Verify Paper Card #", fontWeight = FontWeight.ExtraBold, fontSize = 15.5.sp)
+                            OutlinedButton(onClick = onTogglePaperVerifier, shape = RoundedCornerShape(8.dp)) {
+                                Text(if (ui.showPaperVerifier) "Hide" else "Open")
+                            }
                         }
 
-                        ui.verifyResult?.let { vr ->
-                            val isWin = vr.hasBingo
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (isWin) BingoColors.Success.copy(alpha = 0.18f) else BingoColors.Danger.copy(alpha = 0.16f))
-                                    .border(1.dp, if (isWin) BingoColors.Success else BingoColors.Danger, RoundedCornerShape(10.dp))
-                                    .padding(12.dp)
+                        if (ui.showPaperVerifier || ui.verifyResult != null) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Column {
-                                    val src = vr.sourceLabel?.let { " ($it)" }.orEmpty()
-                                    Text(
-                                        when {
-                                            !vr.isRegistered -> "Unregistered Card #${vr.seed}"
-                                            isWin -> "🎉 BINGO! Card #${vr.seed}$src"
-                                            else -> "No Bingo — Card #${vr.seed}$src"
+                                OutlinedTextField(
+                                    value = seedInput,
+                                    onValueChange = { seedInput = it },
+                                    placeholder = { Text("Card Seed (e.g. 482917)") },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                                    keyboardActions = KeyboardActions(
+                                        onDone = {
+                                            onVerify(seedInput)
+                                            dismissKeyboard()
                                         },
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = if (isWin) Color(0xFFA7F3D0) else Color(0xFFFCA5A5)
-                                    )
-                                    Text(
-                                        when {
-                                            !vr.isRegistered -> "This seed is not in the registered paper or phone card ledger."
-                                            isWin -> "Winning line(s): ${vr.winningLines.joinToString(", ") { it.name }}"
-                                            else -> "${vr.totalMatched} of 25 spaces matched so far."
+                                        onNext = {
+                                            onVerify(seedInput)
+                                            dismissKeyboard()
                                         },
-                                        fontSize = 12.5.sp,
-                                        color = BingoColors.Text
-                                    )
-                                    Spacer(Modifier.height(6.dp))
-                                    TextButton(onClick = { seedInput = ""; onDismissVerify() }) {
-                                        Text("Dismiss Overlay & Clear", color = BingoColors.Muted)
-                                    }
-                                }
+                                        onGo = {
+                                            onVerify(seedInput)
+                                            dismissKeyboard()
+                                        },
+                                        onSend = {
+                                            onVerify(seedInput)
+                                            dismissKeyboard()
+                                        }
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .onPreviewKeyEvent { ev ->
+                                            if (ev.key == Key.Enter || ev.key == Key.NumPadEnter) {
+                                                if (ev.type == KeyEventType.KeyUp) {
+                                                    onVerify(seedInput)
+                                                    dismissKeyboard()
+                                                }
+                                                true
+                                            } else {
+                                                false
+                                            }
+                                        }
+                                )
+                                Button(
+                                    onClick = {
+                                        onVerify(seedInput)
+                                        dismissKeyboard()
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = BingoColors.Success, contentColor = Color(0xFF052E16)),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) { Text("Verify", fontWeight = FontWeight.Black) }
                             }
 
-                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                                    for (c in 0 until 5) {
-                                        Box(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .clip(RoundedCornerShape(5.dp))
-                                                .background(colColors[c])
-                                                .padding(vertical = 3.dp),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text(colShort[c], color = contrastTextFor(colColors[c]), fontWeight = FontWeight.Black, fontSize = 11.sp)
+                            ui.verifyResult?.let { vr ->
+                                val isWin = vr.hasBingo
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (isWin) BingoColors.Success.copy(alpha = 0.18f) else BingoColors.Danger.copy(alpha = 0.16f))
+                                        .border(1.dp, if (isWin) BingoColors.Success else BingoColors.Danger, RoundedCornerShape(10.dp))
+                                        .padding(12.dp)
+                                ) {
+                                    Column {
+                                        val src = vr.sourceLabel?.let { " ($it)" }.orEmpty()
+                                        Text(
+                                            when {
+                                                !vr.isRegistered -> "Unregistered Card #${vr.seed}"
+                                                isWin -> "🎉 BINGO! Card #${vr.seed}$src"
+                                                else -> "No Bingo — Card #${vr.seed}$src"
+                                            },
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = if (isWin) Color(0xFFA7F3D0) else Color(0xFFFCA5A5)
+                                        )
+                                        Text(
+                                            when {
+                                                !vr.isRegistered -> "This seed is not in the registered paper or phone card ledger."
+                                                isWin -> "Winning line(s): ${vr.winningLines.joinToString(", ") { it.name }}"
+                                                else -> "${vr.totalMatched} of 25 spaces matched so far."
+                                            },
+                                            fontSize = 12.5.sp,
+                                            color = BingoColors.Text
+                                        )
+                                        Spacer(Modifier.height(6.dp))
+                                        TextButton(onClick = { seedInput = ""; onDismissVerify() }) {
+                                            Text("Dismiss Overlay & Clear", color = BingoColors.Muted)
                                         }
                                     }
                                 }
-                                for (r in 0 until 5) {
+
+                                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                     Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                                         for (c in 0 until 5) {
-                                            val cell = vr.card.cells[r * 5 + c]
-                                            val bg = when {
-                                                cell.inWinningLine -> BingoColors.Warn.copy(alpha = 0.35f)
-                                                cell.matched -> BingoColors.Success.copy(alpha = 0.28f)
-                                                else -> BingoColors.Bg
-                                            }
                                             Box(
                                                 modifier = Modifier
                                                     .weight(1f)
-                                                    .height(40.dp)
                                                     .clip(RoundedCornerShape(5.dp))
-                                                    .background(bg)
-                                                    .border(
-                                                        1.dp,
-                                                        when {
-                                                            cell.inWinningLine -> BingoColors.Warn
-                                                            cell.matched -> BingoColors.Success
-                                                            else -> BingoColors.Border
-                                                        },
-                                                        RoundedCornerShape(5.dp)
-                                                    )
-                                                    .padding(2.dp),
+                                                    .background(colColors[c])
+                                                    .padding(vertical = 3.dp),
                                                 contentAlignment = Alignment.Center
                                             ) {
-                                                Text(
-                                                    if (cell.isFree) "FREE" else cell.label,
-                                                    fontSize = 9.5.sp,
-                                                    maxLines = 2,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    textAlign = TextAlign.Center,
-                                                    lineHeight = 11.sp
-                                                )
+                                                Text(colShort[c], color = contrastTextFor(colColors[c]), fontWeight = FontWeight.Black, fontSize = 11.sp)
+                                            }
+                                        }
+                                    }
+                                    for (r in 0 until 5) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                            for (c in 0 until 5) {
+                                                val cell = vr.card.cells[r * 5 + c]
+                                                val bg = when {
+                                                    cell.inWinningLine -> BingoColors.Warn.copy(alpha = 0.35f)
+                                                    cell.matched -> BingoColors.Success.copy(alpha = 0.28f)
+                                                    else -> BingoColors.Bg
+                                                }
+                                                Box(
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .height(40.dp)
+                                                        .clip(RoundedCornerShape(5.dp))
+                                                        .background(bg)
+                                                        .border(
+                                                            1.dp,
+                                                            when {
+                                                                cell.inWinningLine -> BingoColors.Warn
+                                                                cell.matched -> BingoColors.Success
+                                                                else -> BingoColors.Border
+                                                            },
+                                                            RoundedCornerShape(5.dp)
+                                                        )
+                                                        .padding(2.dp),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Text(
+                                                        if (cell.isFree) "FREE" else cell.label,
+                                                        fontSize = 9.5.sp,
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        textAlign = TextAlign.Center,
+                                                        lineHeight = 11.sp
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -840,67 +888,69 @@ fun LiveCallerScreen(
             }
 
             // ==================== 5. COLLAPSIBLE FLASHBOARD ====================
-            Card(
-                colors = CardDefaults.cardColors(containerColor = BingoColors.Card),
-                shape = RoundedCornerShape(14.dp)
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("All Labels Board", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
-                        OutlinedButton(onClick = onToggleFlashboard, shape = RoundedCornerShape(8.dp)) {
-                            Text(if (ui.showFlashboard) "Hide" else "Show")
-                        }
-                    }
-
-                    if (ui.showFlashboard) {
+            if (!ui.playAlongEnabled) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = BingoColors.Card),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(Color.Black)
-                                .padding(6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            for (c in 0 until 5) {
-                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(5.dp))
-                                            .background(colColors[c])
-                                            .padding(vertical = 4.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(colShort[c], color = contrastTextFor(colColors[c]), fontWeight = FontWeight.Black, fontSize = 11.sp, maxLines = 1)
-                                    }
-                                    part.columns[c].forEach { item ->
-                                        val k = BingoPrng.getItemKey(item)
-                                        val called = calledSet.contains(k)
-                                        val latest = k == currentKey
+                            Text("All Labels Board", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
+                            OutlinedButton(onClick = onToggleFlashboard, shape = RoundedCornerShape(8.dp)) {
+                                Text(if (ui.showFlashboard) "Hide" else "Show")
+                            }
+                        }
+
+                        if (ui.showFlashboard) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color.Black)
+                                    .padding(6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                for (c in 0 until 5) {
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .clip(RoundedCornerShape(4.dp))
-                                                .background(if (called) colColors[c] else Color.Black)
-                                                .border(
-                                                    if (latest) 2.dp else 1.dp,
-                                                    if (latest) Color.White else Color(0xFF1F2937),
-                                                    RoundedCornerShape(4.dp)
-                                                )
-                                                .padding(horizontal = 4.dp, vertical = 3.dp)
+                                                .clip(RoundedCornerShape(5.dp))
+                                                .background(colColors[c])
+                                                .padding(vertical = 4.dp),
+                                            contentAlignment = Alignment.Center
                                         ) {
-                                            Text(
-                                                item.label,
-                                                color = if (called) contrastTextFor(colColors[c]) else Color(0xFF8B95A7),
-                                                fontSize = 10.sp,
-                                                fontWeight = if (called) FontWeight.Bold else FontWeight.Normal,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Clip
-                                            )
+                                            Text(colShort[c], color = contrastTextFor(colColors[c]), fontWeight = FontWeight.Black, fontSize = 11.sp, maxLines = 1)
+                                        }
+                                        part.columns[c].forEach { item ->
+                                            val k = BingoPrng.getItemKey(item)
+                                            val called = calledSet.contains(k)
+                                            val latest = k == currentKey
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(4.dp))
+                                                    .background(if (called) colColors[c] else Color.Black)
+                                                    .border(
+                                                        if (latest) 2.dp else 1.dp,
+                                                        if (latest) Color.White else Color(0xFF1F2937),
+                                                        RoundedCornerShape(4.dp)
+                                                    )
+                                                    .padding(horizontal = 4.dp, vertical = 3.dp)
+                                            ) {
+                                                Text(
+                                                    item.label,
+                                                    color = if (called) contrastTextFor(colColors[c]) else Color(0xFF8B95A7),
+                                                    fontSize = 10.sp,
+                                                    fontWeight = if (called) FontWeight.Bold else FontWeight.Normal,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Clip
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -911,58 +961,60 @@ fun LiveCallerScreen(
             }
 
             // ==================== 6. COLLAPSIBLE DRAWN HISTORY ====================
-            Card(
-                colors = CardDefaults.cardColors(containerColor = BingoColors.Card),
-                shape = RoundedCornerShape(14.dp)
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column {
-                            Text("Drawn History", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
-                            Text("${drawnItems.size} item(s) · newest first", fontSize = 12.sp, color = BingoColors.Muted)
+            if (!ui.playAlongEnabled) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = BingoColors.Card),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column {
+                                Text("Drawn History", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
+                                Text("${drawnItems.size} item(s) · newest first", fontSize = 12.sp, color = BingoColors.Muted)
+                            }
+                            OutlinedButton(onClick = onToggleHistory, shape = RoundedCornerShape(8.dp)) {
+                                Text(if (ui.showHistory) "Hide" else "Show")
+                            }
                         }
-                        OutlinedButton(onClick = onToggleHistory, shape = RoundedCornerShape(8.dp)) {
-                            Text(if (ui.showHistory) "Hide" else "Show")
-                        }
-                    }
 
-                    if (ui.showHistory) {
-                        if (drawnItems.isEmpty()) {
-                            Text("No labels drawn yet.", color = BingoColors.Muted, fontSize = 13.sp)
-                        } else {
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                for (i in drawnItems.indices.reversed()) {
-                                    val it = drawnItems[i]
-                                    val k = BingoPrng.getItemKey(it)
-                                    val cIdx = ((part.columnByKey[k] ?: 1) - 1).coerceIn(0, 4)
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(BingoColors.Elevated)
-                                            .border(
-                                                1.dp,
-                                                if (i == drawnItems.lastIndex) BingoColors.Primary else BingoColors.Border,
-                                                RoundedCornerShape(8.dp)
-                                            )
-                                            .padding(horizontal = 10.dp, vertical = 7.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Text("#${i + 1}", fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = BingoColors.Muted)
-                                        Box(
+                        if (ui.showHistory) {
+                            if (drawnItems.isEmpty()) {
+                                Text("No labels drawn yet.", color = BingoColors.Muted, fontSize = 13.sp)
+                            } else {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    for (i in drawnItems.indices.reversed()) {
+                                        val it = drawnItems[i]
+                                        val k = BingoPrng.getItemKey(it)
+                                        val cIdx = ((part.columnByKey[k] ?: 1) - 1).coerceIn(0, 4)
+                                        Row(
                                             modifier = Modifier
-                                                .clip(RoundedCornerShape(999.dp))
-                                                .background(colColors[cIdx])
-                                                .padding(horizontal = 8.dp, vertical = 1.dp)
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(BingoColors.Elevated)
+                                                .border(
+                                                    1.dp,
+                                                    if (i == drawnItems.lastIndex) BingoColors.Primary else BingoColors.Border,
+                                                    RoundedCornerShape(8.dp)
+                                                )
+                                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            Text(colShort[cIdx], color = contrastTextFor(colColors[cIdx]), fontWeight = FontWeight.Black, fontSize = 11.sp)
+                                            Text("#${i + 1}", fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = BingoColors.Muted)
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(999.dp))
+                                                    .background(colColors[cIdx])
+                                                    .padding(horizontal = 8.dp, vertical = 1.dp)
+                                            ) {
+                                                Text(colShort[cIdx], color = contrastTextFor(colColors[cIdx]), fontWeight = FontWeight.Black, fontSize = 11.sp)
+                                            }
+                                            Text(it.label, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.5.sp)
                                         }
-                                        Text(it.label, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.5.sp)
                                     }
                                 }
                             }
@@ -1164,6 +1216,25 @@ fun LiveCallerScreen(
             onDismissRequest = { onShowCastSettings(false) },
             containerColor = BingoColors.Card
         ) {
+            val sheetView = LocalView.current
+            val sheetFocusManager = LocalFocusManager.current
+            val sheetKeyboardController = LocalSoftwareKeyboardController.current
+            val sheetDismissKeyboard = {
+                sheetFocusManager.clearFocus(force = true)
+                sheetKeyboardController?.hide()
+                val imm = sheetView.context.getSystemService(Context.INPUT_METHOD_SERVICE)
+                    as? InputMethodManager
+                imm?.hideSoftInputFromWindow(sheetView.windowToken, 0)
+                imm?.hideSoftInputFromWindow(sheetView.rootView.windowToken, 0)
+                sheetView.clearFocus()
+            }
+            val commitPrice = {
+                val parsed = priceText.toDoubleOrNull() ?: 0.0
+                val cents = if (parsed <= 0.0) 0 else (parsed * 100).roundToInt().coerceIn(100, 50000)
+                priceText = String.format(Locale.US, "%.2f", cents / 100.0)
+                onUpdateGamePricing(cents, ds.maxCardsPerPlayer)
+            }
+
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1208,9 +1279,10 @@ fun LiveCallerScreen(
                     Text("Price per Card (USD)", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
                     if (!isPro) {
                         Text(
-                            "Locked at \$0.00 (Free) — Pro license required to sell digital cards.",
-                            fontSize = 12.sp,
-                            color = BingoColors.Muted
+                            "\$0.00 (Free)",
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = BingoColors.Text
                         )
                     } else {
                         Row(
@@ -1232,33 +1304,46 @@ fun LiveCallerScreen(
                                 prefix = { Text("$") },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
-                                keyboardActions = KeyboardActions(onDone = {
-                                    val parsed = priceText.toDoubleOrNull() ?: 0.0
-                                    val cents = if (parsed <= 0.0) 0 else (parsed * 100).roundToInt().coerceIn(100, 50000)
-                                    priceText = String.format(Locale.US, "%.2f", cents / 100.0)
-                                    onUpdateGamePricing(cents, ds.maxCardsPerPlayer)
-                                    focusManager.clearFocus()
-                                    keyboardController?.hide()
-                                }),
-                                modifier = Modifier.weight(1f)
+                                keyboardActions = KeyboardActions(
+                                    onDone = {
+                                        commitPrice()
+                                        sheetDismissKeyboard()
+                                    },
+                                    onNext = {
+                                        commitPrice()
+                                        sheetDismissKeyboard()
+                                    },
+                                    onGo = {
+                                        commitPrice()
+                                        sheetDismissKeyboard()
+                                    },
+                                    onSend = {
+                                        commitPrice()
+                                        sheetDismissKeyboard()
+                                    }
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .onPreviewKeyEvent { ev ->
+                                        if (ev.key == Key.Enter || ev.key == Key.NumPadEnter) {
+                                            if (ev.type == KeyEventType.KeyUp) {
+                                                commitPrice()
+                                                sheetDismissKeyboard()
+                                            }
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    }
                             )
                             Button(
                                 onClick = {
-                                    val parsed = priceText.toDoubleOrNull() ?: 0.0
-                                    val cents = if (parsed <= 0.0) 0 else (parsed * 100).roundToInt().coerceIn(100, 50000)
-                                    priceText = String.format(Locale.US, "%.2f", cents / 100.0)
-                                    onUpdateGamePricing(cents, ds.maxCardsPerPlayer)
-                                    focusManager.clearFocus()
-                                    keyboardController?.hide()
+                                    commitPrice()
+                                    sheetDismissKeyboard()
                                 },
                                 shape = RoundedCornerShape(9.dp)
                             ) { Text("Set") }
                         }
-                        Text(
-                            "\$0.00 fee up to \$4.99 · 10% at \$5.00+ (\$1.00 minimum for paid games)",
-                            fontSize = 11.5.sp,
-                            color = BingoColors.Muted
-                        )
                     }
                 }
 
@@ -1271,15 +1356,12 @@ fun LiveCallerScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("I want to play too", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                        Text(
-                            if (playAlongEligible) "Turns Draw Next into Play/Pause auto-draw and deals you card(s)."
-                            else "Available on free games while casting to a TV",
-                            fontSize = 11.5.sp,
-                            color = BingoColors.Muted
-                        )
-                    }
+                    Text(
+                        "I want to play too",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        modifier = Modifier.weight(1f)
+                    )
                     Switch(
                         checked = ui.playAlongEnabled,
                         onCheckedChange = onSetPlayAlongEnabled,
@@ -1288,43 +1370,52 @@ fun LiveCallerScreen(
                 }
 
                 if (ui.playAlongEnabled) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        OutlinedTextField(
-                            value = ui.hostPlayerName,
-                            onValueChange = { onSetHostPlayerName(it.take(40)) },
-                            label = { Text("Your Player Name") },
-                            placeholder = { Text("e.g. Host or your first name") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, imeAction = ImeAction.Done),
-                            keyboardActions = KeyboardActions(onDone = {
-                                focusManager.clearFocus()
-                                keyboardController?.hide()
-                            }),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Text(
-                            "Shown on the TV if you press BINGO! (defaults to Host — never uses your login username).",
-                            fontSize = 11.5.sp,
-                            color = BingoColors.Muted
-                        )
-                    }
+                    OutlinedTextField(
+                        value = ui.hostPlayerName,
+                        onValueChange = { onSetHostPlayerName(it.take(40)) },
+                        label = { Text("Your Player Name") },
+                        placeholder = { Text("Host") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(
+                            onDone = { sheetDismissKeyboard() },
+                            onNext = { sheetDismissKeyboard() },
+                            onGo = { sheetDismissKeyboard() },
+                            onSend = { sheetDismissKeyboard() }
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onPreviewKeyEvent { ev ->
+                                if (ev.key == Key.Enter || ev.key == Key.NumPadEnter) {
+                                    if (ev.type == KeyEventType.KeyUp) {
+                                        sheetDismissKeyboard()
+                                    }
+                                    true
+                                } else {
+                                    false
+                                }
+                            }
+                    )
 
-                    var autoSlider by remember(ui.autoDrawSeconds) { mutableStateOf(ui.autoDrawSeconds.toFloat()) }
+                    var autoSlider by remember(ui.autoDrawSeconds) {
+                        mutableStateOf(ui.autoDrawSeconds.coerceIn(5, 60).toFloat())
+                    }
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
-                            "Auto-Draw Timer: ${autoSlider.roundToInt()}s",
+                            "Auto-Draw Timer · ${autoSlider.roundToInt()}s",
                             fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp,
-                            color = BingoColors.Muted
+                            fontSize = 13.5.sp,
+                            color = BingoColors.Text
                         )
                         Slider(
                             value = autoSlider,
                             onValueChange = { autoSlider = it },
-                            onValueChangeFinished = { onSetAutoDrawSeconds(autoSlider.roundToInt()) },
-                            valueRange = 5f..120f
+                            onValueChangeFinished = { onSetAutoDrawSeconds(autoSlider.roundToInt().coerceIn(5, 60)) },
+                            valueRange = 5f..60f,
+                            steps = 10
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf(10, 15, 30, 60).forEach { preset ->
+                            listOf(5, 15, 30, 60).forEach { preset ->
                                 FilterChip(
                                     selected = ui.autoDrawSeconds == preset,
                                     onClick = {
@@ -1341,9 +1432,8 @@ fun LiveCallerScreen(
                 // ---- SECTION C: TV DISPLAY SETTINGS ----
                 HorizontalDivider(color = BingoColors.Border)
                 Text("TV DISPLAY SETTINGS", fontSize = 11.5.sp, fontWeight = FontWeight.Black, color = Color(0xFF93C5FD))
-                Text("Changes sync live to your Chromecast TV and save to your account.", fontSize = 12.sp, color = BingoColors.Muted)
 
-                Text("Stage Theme", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = BingoColors.Muted)
+                Text("Stage Theme", fontWeight = FontWeight.Bold, fontSize = 13.5.sp, color = BingoColors.Text)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("dark" to "Dark", "light" to "Light", "hall" to "Bingo Hall").forEach { (id, lbl) ->
                         Button(
@@ -1361,49 +1451,25 @@ fun LiveCallerScreen(
                     mutableStateOf(ds.boardFontScale.toFloat().coerceIn(0.5f, 2.0f))
                 }
                 val pct = (sliderScale * 100).roundToInt()
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Flashboard Font Size: $pct%", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = BingoColors.Muted)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        OutlinedButton(
-                            onClick = {
-                                val next = ((sliderScale - 0.10f).coerceIn(0.5f, 2.0f) * 20).roundToInt() / 20.0
-                                sliderScale = next.toFloat()
-                                onUpdateDisplaySettings { it.copy(boardFontScale = next) }
-                            },
-                            shape = RoundedCornerShape(8.dp)
-                        ) { Text("−") }
-                        OutlinedButton(
-                            onClick = {
-                                sliderScale = 1.0f
-                                onUpdateDisplaySettings { it.copy(boardFontScale = 1.0) }
-                            },
-                            shape = RoundedCornerShape(8.dp)
-                        ) { Text("100%") }
-                        OutlinedButton(
-                            onClick = {
-                                val next = ((sliderScale + 0.10f).coerceIn(0.5f, 2.0f) * 20).roundToInt() / 20.0
-                                sliderScale = next.toFloat()
-                                onUpdateDisplaySettings { it.copy(boardFontScale = next) }
-                            },
-                            shape = RoundedCornerShape(8.dp)
-                        ) { Text("+") }
-                    }
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        "Flashboard Font Size · $pct%",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.5.sp,
+                        color = BingoColors.Text
+                    )
+                    Slider(
+                        value = sliderScale,
+                        onValueChange = { v ->
+                            sliderScale = ((v * 20).roundToInt() / 20f).coerceIn(0.5f, 2.0f)
+                        },
+                        onValueChangeFinished = {
+                            val snapped = (sliderScale * 20).roundToInt() / 20.0
+                            onUpdateDisplaySettings { it.copy(boardFontScale = snapped) }
+                        },
+                        valueRange = 0.5f..2.0f
+                    )
                 }
-                Slider(
-                    value = sliderScale,
-                    onValueChange = { v ->
-                        sliderScale = ((v * 20).roundToInt() / 20f).coerceIn(0.5f, 2.0f)
-                    },
-                    onValueChangeFinished = {
-                        val snapped = (sliderScale * 20).roundToInt() / 20.0
-                        onUpdateDisplaySettings { it.copy(boardFontScale = snapped) }
-                    },
-                    valueRange = 0.5f..2.0f
-                )
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
