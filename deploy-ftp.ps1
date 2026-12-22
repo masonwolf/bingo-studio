@@ -19,7 +19,7 @@ if (-not $user -or -not $pass) { throw "env.json must contain ftp_username and f
 $repoRoot = $PSScriptRoot
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-# Local -> Remote path map (deployed under /home2/harriso9/public_html/dykata/bingo/)
+# Local -> Remote path map (deployed to https://ultimatebingo.party/ -> /home2/harriso9/public_html/website_ac9e75bb/)
 $mappings = @(
     @{ Local = 'backend\src'; Remote = 'src' },
     @{ Local = 'backend\public\api\v1'; Remote = 'api/v1' },

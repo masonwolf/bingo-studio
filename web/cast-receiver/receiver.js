@@ -633,8 +633,8 @@
         items: sampleItems,
         drawnKeys: drawn,
         gameCode: 'TVX',
-        joinUrl: 'https://dykata.com/bingo/?code=TVX',
-        joinUrlShort: 'dykata.com/bingo',
+        joinUrl: 'https://ultimatebingo.party/?code=TVX',
+        joinUrlShort: 'ultimatebingo.party',
         displaySettings: state.displaySettings
       }
     });

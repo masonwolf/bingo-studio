@@ -25,9 +25,9 @@ android {
 
     buildTypes {
         debug {
-            // Hard-coded staging backend URL (no manual server URL field in app UI)
-            buildConfigField("String", "API_BASE_URL", "\"https://dykata.com/bingo/api/v1\"")
-            buildConfigField("String", "PLAY_BASE_URL", "\"https://dykata.com/bingo\"")
+            // Hard-coded production backend URL (no manual server URL field in app UI)
+            buildConfigField("String", "API_BASE_URL", "\"https://ultimatebingo.party/api/v1\"")
+            buildConfigField("String", "PLAY_BASE_URL", "\"https://ultimatebingo.party\"")
         }
         release {
             isMinifyEnabled = true
@@ -38,9 +38,8 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            // Flip these single constants when the dedicated production domain is registered
-            buildConfigField("String", "API_BASE_URL", "\"https://dykata.com/bingo/api/v1\"")
-            buildConfigField("String", "PLAY_BASE_URL", "\"https://dykata.com/bingo\"")
+            buildConfigField("String", "API_BASE_URL", "\"https://ultimatebingo.party/api/v1\"")
+            buildConfigField("String", "PLAY_BASE_URL", "\"https://ultimatebingo.party\"")
         }
     }
 
