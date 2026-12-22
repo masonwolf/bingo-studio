@@ -198,7 +198,7 @@ class BingoCastManager(
                     put(
                         "detailText",
                         if (!overlay.isRegistered) "Card #${overlay.seed} is not registered"
-                        else if (overlay.hasBingo) "Card #${overlay.seed} Â· ${overlay.winningLines.joinToString(", ") { it.name }}"
+                        else if (overlay.hasBingo) "Card #${overlay.seed} · ${overlay.winningLines.joinToString(", ") { it.name }}"
                         else "Card #${overlay.seed}"
                     )
                 })
@@ -237,7 +237,7 @@ class BingoCastManager(
                 put(
                     "detailText",
                     if (!result.isRegistered) "Card #${result.seed} is not registered"
-                    else if (result.hasBingo) "Card #${result.seed} Â· ${result.winningLines.joinToString(", ") { it.name }}"
+                    else if (result.hasBingo) "Card #${result.seed} · ${result.winningLines.joinToString(", ") { it.name }}"
                     else "Card #${result.seed}"
                 )
             }
@@ -252,7 +252,7 @@ class BingoCastManager(
     fun sendStandby() {
         sendEnvelope("STANDBY", buildJsonObject {
             put("title", "Ultimate Bingo")
-            put("subtitle", "Connected to TV Â· Waiting for the caller to select a gameâ€¦")
+            put("subtitle", "Connected to TV · Waiting for the caller to select a game…")
             put("pill", "Ready for Next Game")
         })
     }

@@ -156,14 +156,14 @@ fun LibraryPickerScreen(
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                "Live Session ${sess.code} â€” ${sess.libraryName}",
+                                "Live Session ${sess.code} — ${sess.libraryName}",
                                 fontWeight = FontWeight.ExtraBold,
                                 color = Color(0xFFD1FAE5),
                                 fontSize = 14.5.sp
                             )
                         }
                         Text(
-                            "${sess.drawnCount} drawn Â· ${sess.seedCounts.mobile} phone card(s) Â· ${if (sess.started) "In Progress" else "Open for Joins"}",
+                            "${sess.drawnCount} drawn · ${sess.seedCounts.mobile} phone card(s) · ${if (sess.started) "In Progress" else "Open for Joins"}",
                             color = BingoColors.Muted,
                             fontSize = 12.5.sp
                         )
@@ -240,7 +240,7 @@ fun LibraryPickerScreen(
                         // Show library name cleanly without distracting fingerprint
                         Text(lib.name, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp, color = BingoColors.Text)
                         Text(
-                            "${lib.items.size} items Â· ${if (lib.hasFreeSpace) "FREE space ON" else "25 labels (no FREE)"} Â· ${lib.paperSeeds.size} paper seeds",
+                            "${lib.items.size} items · ${if (lib.hasFreeSpace) "FREE space ON" else "25 labels (no FREE)"} · ${lib.paperSeeds.size} paper seeds",
                             fontSize = 12.5.sp,
                             color = BingoColors.Muted
                         )
