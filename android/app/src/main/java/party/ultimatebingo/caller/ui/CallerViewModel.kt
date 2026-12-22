@@ -689,6 +689,13 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                         autoDrawSeconds = s.autoDrawSeconds
                     )
                 }.onSuccess { sess ->
+                    // Join host BEFORE drawing card #1 so session isn't marked started yet
+                    val hostRes = runCatching {
+                        api.hostJoinSession(
+                            sess.code,
+                            displayName = _ui.value.hostPlayerName.trim().ifBlank { "Host" }
+                        )
+                    }.getOrNull()
                     _ui.update {
                         it.copy(
                             busy = false,
@@ -696,34 +703,44 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                             playAlongEnabled = true,
                             isPlayAlongPlaying = true,
                             roundNumber = sess.roundNumber,
-                            sessionSeedCounts = sess.seedCounts
+                            sessionSeedCounts = sess.seedCounts,
+                            hostPlayerToken = hostRes?.playerToken ?: it.hostPlayerToken,
+                            hostSeeds = hostRes?.seeds ?: it.hostSeeds,
+                            hostWonSeeds = it.hostWonSeeds + (hostRes?.wonSeeds?.toSet() ?: emptySet())
                         )
                     }
-                    pushFullCastSync()
                     startLedgerPolling(sess.code)
                     startSessionPolling(sess.code)
-                    startAutoDrawLoop()
-                    runCatching {
-                        api.hostJoinSession(
-                            sess.code,
-                            displayName = _ui.value.hostPlayerName.trim().ifBlank { "Host" }
-                        )
-                    }.onSuccess { res ->
-                        _ui.update {
-                            it.copy(hostPlayerToken = res.playerToken, hostSeeds = res.seeds)
-                        }
-                    }.onFailure { e ->
-                        showToast(e.message ?: "Could not deal host play-along card.")
-                    }
+                    startAutoDrawLoop(sendAtomicStateSync = true)
                 }.onFailure { e ->
                     _ui.update { it.copy(busy = false) }
                     showToast(e.message ?: "Could not publish Game Code.")
                 }
             }
         } else {
-            _ui.update { it.copy(isPlayAlongPlaying = true) }
-            joinHostForPlayAlong(currentSess.code)
-            startAutoDrawLoop()
+            viewModelScope.launch {
+                // Ensure host is joined BEFORE draw #1 marks the session started
+                if (_ui.value.hostPlayerToken == null || _ui.value.hostSeeds.isEmpty()) {
+                    runCatching {
+                        api.hostJoinSession(
+                            currentSess.code,
+                            displayName = _ui.value.hostPlayerName.trim().ifBlank { "Host" },
+                            playerToken = _ui.value.hostPlayerToken
+                        )
+                    }.onSuccess { res ->
+                        _ui.update {
+                            if (it.activeSession?.code != currentSess.code) it
+                            else it.copy(
+                                hostPlayerToken = res.playerToken,
+                                hostSeeds = res.seeds,
+                                hostWonSeeds = it.hostWonSeeds + res.wonSeeds.toSet()
+                            )
+                        }
+                    }
+                }
+                _ui.update { it.copy(isPlayAlongPlaying = true) }
+                startAutoDrawLoop(sendAtomicStateSync = true)
+            }
         }
     }
 
@@ -794,10 +811,11 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
         )
     }
 
-    private fun startAutoDrawLoop() {
+    private fun startAutoDrawLoop(sendAtomicStateSync: Boolean = false) {
         autoDrawJob?.cancel()
         val interval = _ui.value.autoDrawSeconds.coerceIn(5, 60)
-        val initialRemaining = if (_ui.value.drawnKeys.isEmpty() || _ui.value.autoDrawRemainingSec <= 0) {
+        val isFreshStart = _ui.value.drawnKeys.isEmpty()
+        val initialRemaining = if (isFreshStart || _ui.value.autoDrawRemainingSec <= 0) {
             interval
         } else {
             _ui.value.autoDrawRemainingSec.coerceIn(1, interval)
@@ -809,22 +827,55 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                 castDisconnectBanner = null
             )
         }
-        // On a fresh round (0 drawn), reveal the first card immediately when Play is tapped
-        if (_ui.value.drawnKeys.isEmpty()) {
-            _ui.update { it.copy(autoDrawRemainingSec = interval) }
-            val drewFirst = drawNext()
-            if (!drewFirst) {
+
+        // On a fresh round (0 drawn), reveal card #1 immediately in ONE atomic Cast message
+        // (no back-to-back STATE_SYNC + DRAW_UPDATE + AUTO_DRAW_TIMER burst that Cast can drop)
+        if (isFreshStart) {
+            val lib = _ui.value.selectedLibrary
+            if (lib == null) {
                 pauseAutoDrawInternal()
                 return
             }
+            val first = BingoPrng.drawRandomUnselected(lib.items, emptySet())
+            if (first == null) {
+                pauseAutoDrawInternal()
+                showToast("All labels have been drawn!")
+                return
+            }
+            val updatedKeys = listOf(BingoPrng.getItemKey(first))
+            tokenStore.saveLocalDraws(lib.id, updatedKeys)
+            val sess = _ui.value.activeSession
+            _ui.update {
+                it.copy(
+                    drawnKeys = updatedKeys,
+                    verifyResult = null,
+                    autoDrawRemainingSec = interval,
+                    activeSession = sess?.copy(
+                        drawnKeys = updatedKeys,
+                        drawnCount = updatedKeys.size,
+                        started = true
+                    )
+                )
+            }
+            // Send ONE atomic STATE_SYNC with items + card #1 + full running timer!
+            pushFullCastSync()
+            if (sess != null) {
+                viewModelScope.launch {
+                    runCatching { api.updateSessionProgress(sess.code, updatedKeys) }
+                }
+            }
+        } else if (sendAtomicStateSync) {
+            pushFullCastSync()
+        } else {
+            val activeRem = _ui.value.autoDrawRemainingSec.coerceIn(1, interval)
+            castManager.sendAutoDrawTimer(
+                active = true,
+                paused = false,
+                durationSec = interval,
+                remainingSec = activeRem
+            )
         }
-        val activeRem = _ui.value.autoDrawRemainingSec.coerceIn(1, interval)
-        castManager.sendAutoDrawTimer(
-            active = true,
-            paused = false,
-            durationSec = interval,
-            remainingSec = activeRem
-        )
+
         autoDrawJob = viewModelScope.launch {
             while (isActive) {
                 delay(1000L)
@@ -843,17 +894,12 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                 if (nextRem <= 0) {
                     val resetInterval = _ui.value.autoDrawSeconds.coerceIn(5, 60)
                     _ui.update { it.copy(autoDrawRemainingSec = resetInterval) }
+                    // drawNext() -> applyDrawList() sends ONE atomic DRAW_UPDATE containing the new card + reset timer
                     val drew = drawNext()
                     if (!drew) {
                         pauseAutoDrawInternal()
                         break
                     }
-                    castManager.sendAutoDrawTimer(
-                        active = true,
-                        paused = false,
-                        durationSec = resetInterval,
-                        remainingSec = resetInterval
-                    )
                 } else {
                     _ui.update { it.copy(autoDrawRemainingSec = nextRem) }
                 }
