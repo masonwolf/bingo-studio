@@ -126,6 +126,13 @@ data class LobbyPlayer(
 )
 
 @Serializable
+data class WinningCardPayload(
+    val seed: Long,
+    val linesText: String,
+    val cardNumber: Int = 1
+)
+
+@Serializable
 data class PendingBingoClaim(
     val id: Long,
     val playerId: Int,
@@ -133,6 +140,8 @@ data class PendingBingoClaim(
     val status: String = "pending",
     val drawnCountAtClaim: Int = 0,
     val seeds: List<Long> = emptyList(),
+    val allSeeds: List<Long> = emptyList(),
+    val wonSeeds: List<Long> = emptyList(),
     val createdAt: String? = null
 )
 
@@ -142,6 +151,7 @@ data class RoundWinner(
     val playerId: Int = 0,
     val displayName: String = "",
     val winningSeed: Long? = null,
+    val cardNumber: Int? = null,
     val winningDetail: JsonElement? = null,
     val resolvedAt: String? = null
 ) {
@@ -163,6 +173,7 @@ data class SessionPollResult(
     val showQrLobby: Boolean = true,
     val playAlongEnabled: Boolean = false,
     val autoDrawSeconds: Int? = null,
+    val hostWonSeeds: List<Long> = emptyList(),
     val players: List<LobbyPlayer> = emptyList(),
     val pendingClaims: List<PendingBingoClaim> = emptyList(),
     val roundWinners: List<RoundWinner> = emptyList()
@@ -175,7 +186,8 @@ data class HostJoinResult(
     val playerId: Int = 0,
     val displayName: String = "",
     val roundNumber: Int = 1,
-    val seeds: List<Long> = emptyList()
+    val seeds: List<Long> = emptyList(),
+    val wonSeeds: List<Long> = emptyList()
 )
 
 @Serializable
@@ -195,7 +207,8 @@ data class PostBingoWinnerState(
     val claimId: Long,
     val playerName: String,
     val winningSeed: Long? = null,
-    val linesText: String = ""
+    val linesText: String = "",
+    val winningCards: List<WinningCardPayload> = emptyList()
 )
 
 @Serializable

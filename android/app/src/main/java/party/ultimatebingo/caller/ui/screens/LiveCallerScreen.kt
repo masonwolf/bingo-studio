@@ -63,6 +63,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -301,7 +302,8 @@ fun LiveCallerScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
-                            "🎉 BINGO! — ${win.playerName.uppercase()}",
+                            if (win.winningCards.size > 1) "🎉 BINGO! — ${win.playerName.uppercase()} (${win.winningCards.size} Cards)"
+                            else "🎉 BINGO! — ${win.playerName.uppercase()}",
                             fontWeight = FontWeight.Black,
                             fontSize = 18.sp,
                             color = Color(0xFFD1FAE5)
@@ -1210,7 +1212,8 @@ fun LiveCallerScreen(
                 else String.format(Locale.US, "%.2f", ds.cardPriceCents / 100.0)
             )
         }
-        val playAlongEligible = ds.cardPriceCents == 0 && cast.connected
+        val gameAlreadyStarted = ui.drawnKeys.isNotEmpty() || (ui.activeSession?.started == true)
+        val playAlongEligible = ds.cardPriceCents == 0 && cast.connected && !gameAlreadyStarted
 
         ModalBottomSheet(
             onDismissRequest = { onShowCastSettings(false) },
@@ -1364,6 +1367,8 @@ fun LiveCallerScreen(
                         )
                         if (!playAlongEligible && !ui.playAlongEnabled) {
                             val reason = when {
+                                gameAlreadyStarted ->
+                                    "Cannot join after the game has started."
                                 !cast.connected && ds.cardPriceCents > 0 ->
                                     "Cast to a screen and set price to Free to enable."
                                 !cast.connected ->
@@ -1712,23 +1717,24 @@ private fun PlayAlongPlayerView(
                             .padding(bottom = 10.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
                     ) {
-                        ui.hostSeeds.forEachIndexed { idx, _ ->
+                        ui.hostSeeds.forEachIndexed { idx, seed ->
                             val isSelected = selectedCardIdx == idx
+                            val isWon = seed in ui.hostWonSeeds
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(999.dp))
                                     .background(if (isSelected) Color(0xFF2563EB) else Color(0xFF1A2642))
                                     .border(
                                         1.dp,
-                                        if (isSelected) Color(0xFF93C5FD) else pBorder,
+                                        if (isWon) Color(0xFFFBBF24) else if (isSelected) Color(0xFF93C5FD) else pBorder,
                                         RoundedCornerShape(999.dp)
                                     )
                                     .clickable { selectedCardIdx = idx }
                                     .padding(horizontal = 14.dp, vertical = 6.dp)
                             ) {
                                 Text(
-                                    text = "Card ${idx + 1}",
-                                    color = if (isSelected) Color.White else Color(0xFFCBD5E1),
+                                    text = if (isWon) "🏆 Card ${idx + 1}" else "Card ${idx + 1}",
+                                    color = if (isWon) Color(0xFFFDE68A) else if (isSelected) Color.White else Color(0xFFCBD5E1),
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -1800,60 +1806,93 @@ private fun PlayAlongPlayerView(
                             }
                         }
 
-                        // Crisp 5×5 Square Cell Grid with Crimson Circular Dauber Stamp
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .border(1.dp, Color(0xFF334155))
-                        ) {
-                            for (r in 0 until 5) {
-                                Row(modifier = Modifier.fillMaxWidth()) {
-                                    for (c in 0 until 5) {
-                                        val cell = card.cells[r * 5 + c]
-                                        val isDaubed = cell.isFree || daubedSet.contains(cell.key)
-                                        val cellLabel = if (cell.isFree) "FREE" else cell.label
-                                        val dynamicFontSize = when {
-                                            cell.isFree -> 12.sp
-                                            cellLabel.length <= 7 -> 11.5.sp
-                                            cellLabel.length <= 14 -> 10.sp
-                                            cellLabel.length <= 24 -> 9.sp
-                                            else -> 8.sp
-                                        }
-                                        Box(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .aspectRatio(1f)
-                                                .background(if (cell.isFree) Color(0xFFDBEAFE) else Color.White)
-                                                .border(0.75.dp, Color(0xFF334155))
-                                                .clickable(enabled = !cell.isFree) {
-                                                    onToggleHostCardDaub(activeSeed, cell.key)
-                                                }
-                                                .padding(3.dp),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text(
-                                                text = cellLabel,
-                                                color = if (cell.isFree) Color(0xFF1E3A8A) else Color(0xFF0F172A),
-                                                fontSize = dynamicFontSize,
-                                                fontWeight = if (cell.isFree) FontWeight.Black else FontWeight.SemiBold,
-                                                textAlign = TextAlign.Center,
-                                                lineHeight = (dynamicFontSize.value + 1.5f).sp,
-                                                maxLines = 4,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-
-                                            // Translucent crimson circular dauber stamp overlay matching play.css
-                                            if (isDaubed) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .fillMaxSize(0.74f)
-                                                        .aspectRatio(1f)
-                                                        .clip(CircleShape)
-                                                        .background(dauberFill)
-                                                        .border(2.5.dp, dauberRing, CircleShape)
+                        // Crisp 5×5 Square Cell Grid with Crimson Circular Dauber Stamp + WINNER Overlay
+                        val activeCardWon = activeSeed in ui.hostWonSeeds
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(1.dp, Color(0xFF334155))
+                            ) {
+                                for (r in 0 until 5) {
+                                    Row(modifier = Modifier.fillMaxWidth()) {
+                                        for (c in 0 until 5) {
+                                            val cell = card.cells[r * 5 + c]
+                                            val isDaubed = cell.isFree || daubedSet.contains(cell.key)
+                                            val cellLabel = if (cell.isFree) "FREE" else cell.label
+                                            val dynamicFontSize = when {
+                                                cell.isFree -> 12.sp
+                                                cellLabel.length <= 7 -> 11.5.sp
+                                                cellLabel.length <= 14 -> 10.sp
+                                                cellLabel.length <= 24 -> 9.sp
+                                                else -> 8.sp
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .aspectRatio(1f)
+                                                    .background(if (cell.isFree) Color(0xFFDBEAFE) else Color.White)
+                                                    .border(0.75.dp, Color(0xFF334155))
+                                                    .clickable(enabled = !cell.isFree) {
+                                                        onToggleHostCardDaub(activeSeed, cell.key)
+                                                    }
+                                                    .padding(3.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = cellLabel,
+                                                    color = if (cell.isFree) Color(0xFF1E3A8A) else Color(0xFF0F172A),
+                                                    fontSize = dynamicFontSize,
+                                                    fontWeight = if (cell.isFree) FontWeight.Black else FontWeight.SemiBold,
+                                                    textAlign = TextAlign.Center,
+                                                    lineHeight = (dynamicFontSize.value + 1.5f).sp,
+                                                    maxLines = 4,
+                                                    overflow = TextOverflow.Ellipsis
                                                 )
+
+                                                // Translucent crimson circular dauber stamp overlay matching play.css
+                                                if (isDaubed) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxSize(0.74f)
+                                                            .aspectRatio(1f)
+                                                            .clip(CircleShape)
+                                                            .background(dauberFill)
+                                                            .border(2.5.dp, dauberRing, CircleShape)
+                                                    )
+                                                }
                                             }
                                         }
+                                    }
+                                }
+                            }
+                            if (activeCardWon) {
+                                Box(
+                                    modifier = Modifier
+                                        .matchParentSize()
+                                        .background(Color(0x3D064E3B))
+                                        .border(4.dp, Color(0xFFFBBF24)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .rotate(-16f)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(
+                                                Brush.linearGradient(
+                                                    listOf(Color(0xF0F59E0B), Color(0xF0059669))
+                                                )
+                                            )
+                                            .border(3.5.dp, Color(0xFFFEF3C7), RoundedCornerShape(14.dp))
+                                            .padding(horizontal = 24.dp, vertical = 10.dp)
+                                    ) {
+                                        Text(
+                                            text = "🏆 WINNER",
+                                            color = Color.White,
+                                            fontSize = 26.sp,
+                                            fontWeight = FontWeight.Black,
+                                            letterSpacing = 2.sp
+                                        )
                                     }
                                 }
                             }
@@ -1872,8 +1911,10 @@ private fun PlayAlongPlayerView(
                 .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            val allHostCardsWon = ui.hostSeeds.isNotEmpty() && ui.hostSeeds.all { it in ui.hostWonSeeds }
             val alreadyClaimedThisDraw = drawnCount <= ui.hostLastClaimedDraw
             val canClaimBingo = drawnCount >= minDrawsForBingo &&
+                !allHostCardsWon &&
                 !alreadyClaimedThisDraw &&
                 ui.hostPlayerToken != null &&
                 ui.activeClaimBanner == null &&
@@ -1901,6 +1942,7 @@ private fun PlayAlongPlayerView(
             ) {
                 Text(
                     text = when {
+                        allHostCardsWon -> "🏆 ALL CARDS WON!"
                         drawnCount < minDrawsForBingo -> "BINGO! (Unlocks at draw #$minDrawsForBingo)"
                         alreadyClaimedThisDraw -> "Claimed on draw #$drawnCount"
                         else -> "BINGO!"
@@ -2066,7 +2108,8 @@ private fun PlayAlongPlayerView(
                             textAlign = TextAlign.Center
                         )
                         Text(
-                            win.playerName.uppercase(),
+                            if (win.winningCards.size > 1) "${win.playerName.uppercase()} — ${win.winningCards.size} Winning Cards!"
+                            else win.playerName.uppercase(),
                             fontSize = 24.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = Color(0xFFFDE68A),

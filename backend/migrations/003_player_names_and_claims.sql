@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS session_bingo_claims (
     status ENUM('pending', 'verifying', 'bingo', 'no_bingo', 'superseded') NOT NULL DEFAULT 'pending',
     winning_seed INT UNSIGNED NULL,
     winning_detail_json JSON NULL,
+    winning_seeds_json JSON NULL,
     drawn_count_at_claim INT UNSIGNED NOT NULL DEFAULT 0,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     resolved_at DATETIME NULL,
@@ -46,6 +47,8 @@ CREATE TABLE IF NOT EXISTS session_bingo_claims (
 ALTER TABLE session_issued_seeds
     ADD COLUMN player_id BIGINT UNSIGNED NULL AFTER source,
     ADD COLUMN round_number INT UNSIGNED NOT NULL DEFAULT 1 AFTER player_id,
+    ADD COLUMN won_at DATETIME NULL AFTER round_number,
+    ADD COLUMN winning_detail VARCHAR(255) NULL AFTER won_at,
     ADD KEY idx_session_seeds_player_round (session_id, player_id, round_number);
 
 -- 4. Session-level round tracking, Play-Along, auto-draw & QR lobby state

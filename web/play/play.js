@@ -93,6 +93,7 @@
   let lastClaimedDraw = -1;
   let claimSubmitting = false;
   let activeClaimId = null;
+  let wonSeeds = new Set();
   let livePollTimer = null;
   let claimPollTimer = null;
   let toastTimer = null;
@@ -196,9 +197,67 @@
     dom.claimStatusBanner.style.display = 'block';
   }
 
+  function allPlayerCardsWon() {
+    if (!activeCards || activeCards.length === 0) return false;
+    return activeCards.every(function (entry) {
+      return wonSeeds.has(entry.card.seed >>> 0);
+    });
+  }
+
+  function applyWonSeedsFromServer(rawWonSeeds, rawWinningCards) {
+    let changed = false;
+    if (Array.isArray(rawWonSeeds)) {
+      rawWonSeeds.forEach(function (s) {
+        const n = Number(s) >>> 0;
+        if (n > 0 && !wonSeeds.has(n)) {
+          wonSeeds.add(n);
+          changed = true;
+        }
+      });
+    }
+    if (Array.isArray(rawWinningCards)) {
+      rawWinningCards.forEach(function (wc) {
+        const n = wc && Number(wc.seed) >>> 0;
+        if (n > 0 && !wonSeeds.has(n)) {
+          wonSeeds.add(n);
+          changed = true;
+        }
+      });
+    }
+    if (changed) {
+      updateWinnerOverlaysInPlace();
+      syncPlayToolbarUI();
+    }
+    return changed;
+  }
+
+  function updateWinnerOverlaysInPlace() {
+    const count = activeCards.length;
+    const isStacked = count >= 2 && multiCardViewMode === 'stacked';
+    for (let i = 0; i < stageSlots.length; i++) {
+      const slotObj = stageSlots[i];
+      const cardIdx = isStacked ? i : activeCardIdx;
+      const entry = activeCards[cardIdx];
+      if (!entry) continue;
+      const isWon = wonSeeds.has(entry.card.seed >>> 0);
+      if (slotObj.winnerStamp) {
+        slotObj.winnerStamp.style.display = isWon ? 'flex' : 'none';
+      }
+      if (isStacked && slotObj.tag) {
+        slotObj.tag.textContent = (isWon ? '🏆 ' : '') + 'Card ' + (cardIdx + 1) + ' of ' + count;
+        slotObj.tag.classList.toggle('is-winner', isWon);
+      }
+    }
+  }
+
   function updateBingoButtonState() {
     const btn = dom.btnClaimBingo;
     if (!btn) return;
+    if (allPlayerCardsWon()) {
+      btn.disabled = true;
+      btn.textContent = '🏆 WINNER — All Cards Won!';
+      return;
+    }
     if (claimSubmitting || activeClaimId !== null) {
       btn.disabled = true;
       btn.textContent = 'Verifying…';
@@ -274,8 +333,21 @@
         }
         stopClaimPolling();
         activeClaimId = null;
+        applyWonSeedsFromServer(
+          data.wonSeeds || data.claim.wonSeeds,
+          data.claim.winningCards
+        );
         if (st === 'bingo') {
-          setClaimStatusBanner('🎉 BINGO! Confirmed!', 'bingo');
+          if (data.claim.winningSeed) {
+            applyWonSeedsFromServer([data.claim.winningSeed], null);
+          }
+          const wcCount = Array.isArray(data.claim.winningCards) ? data.claim.winningCards.length : 1;
+          setClaimStatusBanner(
+            wcCount > 1
+              ? ('🎉 BINGO! Confirmed on ' + wcCount + ' cards!')
+              : '🎉 BINGO! Confirmed!',
+            'bingo'
+          );
         } else if (st === 'no_bingo') {
           setClaimStatusBanner('No Bingo — unlocks on next draw', 'no-bingo');
         } else if (st === 'superseded') {
@@ -302,6 +374,7 @@
     activeClaimId = null;
     claimSubmitting = false;
     lastClaimedDraw = -1;
+    wonSeeds = new Set();
     setClaimStatusBanner('', '');
 
     try {
@@ -385,6 +458,7 @@
 
   async function submitBingoClaim() {
     if (!activeGame || !activeGame.code || claimSubmitting || activeClaimId !== null) return;
+    if (allPlayerCardsWon()) return;
     if (liveDrawnCount < liveMinDraws || liveDrawnCount <= lastClaimedDraw) return;
 
     claimSubmitting = true;
@@ -803,8 +877,17 @@
     overlay.className = 'daub-overlay';
     overlay.setAttribute('aria-label', 'Bingo Card ' + (idx + 1) + ' Squares');
 
+    const winnerStamp = document.createElement('div');
+    winnerStamp.className = 'card-winner-stamp';
+    winnerStamp.style.display = 'none';
+    winnerStamp.setAttribute('aria-label', 'Winning Card');
+    const winnerLabel = document.createElement('span');
+    winnerLabel.textContent = '🏆 WINNER';
+    winnerStamp.appendChild(winnerLabel);
+
     frame.appendChild(canvas);
     frame.appendChild(overlay);
+    frame.appendChild(winnerStamp);
     slot.appendChild(header);
     slot.appendChild(frame);
 
@@ -815,7 +898,8 @@
       seedText: seedText,
       frame: frame,
       canvas: canvas,
-      overlay: overlay
+      overlay: overlay,
+      winnerStamp: winnerStamp
     };
   }
 
@@ -890,6 +974,9 @@
 
     slotObj.overlay.innerHTML = '';
     slotObj.overlay.appendChild(frag);
+    if (slotObj.winnerStamp) {
+      slotObj.winnerStamp.style.display = wonSeeds.has(cardEntry.card.seed >>> 0) ? 'flex' : 'none';
+    }
   }
 
   function syncPlayToolbarUI() {
@@ -899,7 +986,9 @@
 
     dom.cardPagerGroup.style.display = (hasMulti && !isStacked) ? '' : 'none';
     if (hasMulti) {
-      dom.cardPagerText.textContent = (activeCardIdx + 1) + ' / ' + count;
+      const curWon = activeCards[activeCardIdx] && wonSeeds.has(activeCards[activeCardIdx].card.seed >>> 0);
+      dom.cardPagerText.textContent = (curWon ? '🏆 ' : '') + (activeCardIdx + 1) + ' / ' + count;
+      dom.cardPagerText.classList.toggle('is-winner', Boolean(curWon));
     }
 
     if (hasMulti) {
@@ -988,8 +1077,10 @@
       const tasks = [];
       for (let i = 0; i < count; i++) {
         const slotObj = stageSlots[i];
+        const isWon = wonSeeds.has(activeCards[i].card.seed >>> 0);
         slotObj.header.style.display = 'flex';
-        slotObj.tag.textContent = 'Card ' + (i + 1) + ' of ' + count;
+        slotObj.tag.textContent = (isWon ? '🏆 ' : '') + 'Card ' + (i + 1) + ' of ' + count;
+        slotObj.tag.classList.toggle('is-winner', isWon);
         slotObj.seedText.textContent = '#' + activeCards[i].card.seed;
         tasks.push(renderCardIntoSlot(slotObj, activeCards[i], cw, ch, tpl, false, 'Card ' + (i + 1) + ': '));
       }
@@ -1099,6 +1190,7 @@
     lastClaimedDraw = -1;
     activeClaimId = null;
     claimSubmitting = false;
+    wonSeeds = new Set(Array.isArray(data.wonSeeds) ? data.wonSeeds.map(function (s) { return Number(s) >>> 0; }) : []);
     setClaimStatusBanner('', '');
 
     buildActiveCards(activeGame, issuedSeeds, preferredViewMode);
@@ -1216,6 +1308,7 @@
     activeClaimId = null;
     claimSubmitting = false;
     lastClaimedDraw = -1;
+    wonSeeds = new Set();
     setClaimStatusBanner('', '');
     exitLandscapeFullscreen();
     try {

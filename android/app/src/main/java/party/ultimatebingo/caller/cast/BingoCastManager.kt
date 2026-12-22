@@ -9,6 +9,7 @@ import party.ultimatebingo.caller.core.LobbyPlayer
 import party.ultimatebingo.caller.core.RoundSummaryState
 import party.ultimatebingo.caller.core.RoundWinner
 import party.ultimatebingo.caller.core.VerificationResult
+import party.ultimatebingo.caller.core.WinningCardPayload
 import com.google.android.gms.cast.Cast
 import com.google.android.gms.cast.framework.CastContext
 import com.google.android.gms.cast.framework.CastSession
@@ -300,7 +301,11 @@ class BingoCastManager(
         sendEnvelope("CLAIM_FALSE_X", payload)
     }
 
-    fun sendVerifyOverlay(result: VerificationResult?, playerName: String? = null) {
+    fun sendVerifyOverlay(
+        result: VerificationResult?,
+        playerName: String? = null,
+        winningCards: List<WinningCardPayload> = emptyList()
+    ) {
         val payload = if (result == null) {
             buildJsonObject { put("status", "clear") }
         } else {
@@ -308,12 +313,29 @@ class BingoCastManager(
                 put("status", if (result.hasBingo) "bingo" else "no-bingo")
                 if (!playerName.isNullOrBlank()) put("playerName", playerName)
                 put("seed", result.seed)
-                put("linesText", result.winningLines.joinToString(", ") { it.name })
+                val joinedLines = result.winningLines.joinToString(", ") { it.name }
+                put("linesText", joinedLines)
+                if (winningCards.isNotEmpty()) {
+                    put("winningCards", buildJsonArray {
+                        winningCards.forEach { wc ->
+                            add(buildJsonObject {
+                                put("seed", wc.seed)
+                                put("linesText", wc.linesText)
+                                put("cardNumber", wc.cardNumber)
+                            })
+                        }
+                    })
+                }
                 put(
                     "detailText",
-                    if (!result.isRegistered) "Card #${result.seed} is not registered"
-                    else if (result.hasBingo) "Card #${result.seed} · ${result.winningLines.joinToString(", ") { it.name }}"
-                    else "Card #${result.seed}"
+                    when {
+                        winningCards.size > 1 -> winningCards.joinToString(" · ") { wc ->
+                            if (wc.linesText.isNotBlank()) "Card ${wc.cardNumber}: ${wc.linesText}" else "Card ${wc.cardNumber}"
+                        }
+                        !result.isRegistered -> "Card #${result.seed} is not registered"
+                        result.hasBingo -> "Card #${result.seed} · $joinedLines"
+                        else -> "Card #${result.seed}"
+                    }
                 )
             }
         }

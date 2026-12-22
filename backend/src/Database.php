@@ -102,6 +102,7 @@ final class Database
                 status ENUM('pending', 'verifying', 'bingo', 'no_bingo', 'superseded') NOT NULL DEFAULT 'pending',
                 winning_seed INT UNSIGNED NULL,
                 winning_detail_json JSON NULL,
+                winning_seeds_json JSON NULL,
                 drawn_count_at_claim INT UNSIGNED NOT NULL DEFAULT 0,
                 created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 resolved_at DATETIME NULL,
@@ -127,6 +128,22 @@ final class Database
         }
         if (!isset($seedCols['round_number'])) {
             $pdo->exec('ALTER TABLE session_issued_seeds ADD COLUMN round_number INT UNSIGNED NOT NULL DEFAULT 1 AFTER player_id');
+        }
+        if (!isset($seedCols['won_at'])) {
+            $pdo->exec('ALTER TABLE session_issued_seeds ADD COLUMN won_at DATETIME NULL AFTER round_number');
+        }
+        if (!isset($seedCols['winning_detail'])) {
+            $pdo->exec('ALTER TABLE session_issued_seeds ADD COLUMN winning_detail VARCHAR(255) NULL AFTER won_at');
+        }
+
+        $claimCols = [];
+        foreach ($pdo->query('SHOW COLUMNS FROM session_bingo_claims')->fetchAll() as $c) {
+            if (isset($c['Field'])) {
+                $claimCols[(string)$c['Field']] = true;
+            }
+        }
+        if (!isset($claimCols['winning_seeds_json'])) {
+            $pdo->exec('ALTER TABLE session_bingo_claims ADD COLUMN winning_seeds_json JSON NULL AFTER winning_detail_json');
         }
         $seedIdx = [];
         foreach ($pdo->query('SHOW INDEX FROM session_issued_seeds')->fetchAll() as $ix) {

@@ -11,6 +11,7 @@ import party.ultimatebingo.caller.core.HostJoinResult
 import party.ultimatebingo.caller.core.SessionLedger
 import party.ultimatebingo.caller.core.SessionPollResult
 import party.ultimatebingo.caller.core.UserProfile
+import party.ultimatebingo.caller.core.WinningCardPayload
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -271,6 +272,7 @@ class BingoApiClient(private val tokenStore: TokenStore) {
         result: String,
         winningSeed: Long? = null,
         winningDetail: String? = null,
+        winningCards: List<WinningCardPayload> = emptyList(),
         supersedeRemaining: Boolean = false
     ) {
         val body = buildJsonObject {
@@ -278,6 +280,17 @@ class BingoApiClient(private val tokenStore: TokenStore) {
             put("result", result)
             if (winningSeed != null && winningSeed > 0L) put("winningSeed", winningSeed)
             if (!winningDetail.isNullOrBlank()) put("winningDetail", winningDetail)
+            if (winningCards.isNotEmpty()) {
+                put("winningCards", buildJsonArray {
+                    winningCards.forEach { wc ->
+                        add(buildJsonObject {
+                            put("seed", wc.seed)
+                            put("linesText", wc.linesText)
+                            put("cardNumber", wc.cardNumber)
+                        })
+                    }
+                })
+            }
             if (supersedeRemaining) put("supersedeRemaining", true)
         }.toString()
         rawRequest("POST", "/sessions/$code/claims/resolve", body)

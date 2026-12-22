@@ -29,6 +29,7 @@ import party.ultimatebingo.caller.core.RoundWinner
 import party.ultimatebingo.caller.core.SeedCounts
 import party.ultimatebingo.caller.core.UserProfile
 import party.ultimatebingo.caller.core.VerificationResult
+import party.ultimatebingo.caller.core.WinningCardPayload
 import party.ultimatebingo.caller.data.ApiException
 import party.ultimatebingo.caller.data.BingoApiClient
 import party.ultimatebingo.caller.data.TokenStore
@@ -74,6 +75,7 @@ data class CallerUiState(
     val autoDrawRemainingSec: Int = 15,
     val hostPlayerToken: String? = null,
     val hostSeeds: List<Long> = emptyList(),
+    val hostWonSeeds: Set<Long> = emptySet(),
     val hostDaubedKeysBySeed: Map<Long, Set<String>> = emptyMap(),
     val hostLastClaimedDraw: Int = -1,
     val isPlayAlongPlaying: Boolean = false,
@@ -324,6 +326,7 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                 autoDrawRemainingSec = resumeAutoSec,
                 hostPlayerToken = null,
                 hostSeeds = emptyList(),
+                hostWonSeeds = emptySet(),
                 hostDaubedKeysBySeed = emptyMap(),
                 hostLastClaimedDraw = -1,
                 isPlayAlongPlaying = false,
@@ -404,6 +407,7 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                 postBingoWinner = null,
                 activeClaimBanner = null,
                 roundSummaryMode = false,
+                hostWonSeeds = emptySet(),
                 hostDaubedKeysBySeed = emptyMap(),
                 hostLastClaimedDraw = -1,
                 isPlayAlongPlaying = false
@@ -468,6 +472,7 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                 playAlongEnabled = if (disablePlayAlong) false else it.playAlongEnabled,
                 isPlayAlongPlaying = if (disablePlayAlong) false else it.isPlayAlongPlaying,
                 hostSeeds = if (disablePlayAlong) emptyList() else it.hostSeeds,
+                hostWonSeeds = if (disablePlayAlong) emptySet() else it.hostWonSeeds,
                 hostPlayerToken = if (disablePlayAlong) null else it.hostPlayerToken,
                 hostDaubedKeysBySeed = if (disablePlayAlong) emptyMap() else it.hostDaubedKeysBySeed,
                 lobbyPlayers = if (disablePlayAlong) it.lobbyPlayers.filterNot { p -> p.isHost } else it.lobbyPlayers
@@ -520,6 +525,10 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                 showToast("Connect to a Chromecast TV to enable Play-Along Mode.")
                 return
             }
+            if (_ui.value.drawnKeys.isNotEmpty() || _ui.value.activeSession?.started == true) {
+                showToast("Cannot join Play-Along after the game has already started.")
+                return
+            }
             _ui.update {
                 it.copy(
                     playAlongEnabled = true,
@@ -542,6 +551,7 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                     isPlayAlongPlaying = false,
                     hostPlayerToken = null,
                     hostSeeds = emptyList(),
+                    hostWonSeeds = emptySet(),
                     hostDaubedKeysBySeed = emptyMap(),
                     hostLastClaimedDraw = -1,
                     lobbyPlayers = it.lobbyPlayers.filterNot { p -> p.isHost }
@@ -624,7 +634,8 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                         if (it.activeSession?.code != code) it
                         else it.copy(
                             hostPlayerToken = res.playerToken,
-                            hostSeeds = res.seeds
+                            hostSeeds = res.seeds,
+                            hostWonSeeds = it.hostWonSeeds + res.wonSeeds.toSet()
                         )
                     }
                     pollSessionOnce(code)
@@ -749,6 +760,7 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                 castDisconnectBanner = null,
                 hostPlayerToken = null,
                 hostSeeds = emptyList(),
+                hostWonSeeds = emptySet(),
                 hostDaubedKeysBySeed = emptyMap(),
                 hostLastClaimedDraw = -1,
                 activeSession = null,
@@ -884,6 +896,10 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
         }
         val minDraws = if (lib.hasFreeSpace) 4 else 5
         val drawnCount = s.drawnKeys.size
+        if (s.hostSeeds.isNotEmpty() && s.hostSeeds.all { it in s.hostWonSeeds }) {
+            showToast("All of your cards have already won this round!")
+            return
+        }
         if (drawnCount < minDraws) {
             showToast("BINGO! unlocks after draw #$minDraws.")
             return
@@ -925,7 +941,8 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                     else it.copy(
                         lobbyPlayers = poll.players,
                         roundNumber = poll.roundNumber,
-                        roundWinners = poll.roundWinners
+                        roundWinners = poll.roundWinners,
+                        hostWonSeeds = if (poll.hostWonSeeds.isNotEmpty()) it.hostWonSeeds + poll.hostWonSeeds.toSet() else it.hostWonSeeds
                     )
                 }
                 if (playersChanged && _ui.value.drawnKeys.isEmpty()) {
@@ -964,9 +981,11 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                     delay(3000L)
 
                     val drawnSet = _ui.value.drawnKeys.toSet()
-                    val seedsToCheck = claim.seeds
+                    val alreadyWonSet = claim.wonSeeds.toSet()
+                    val allPlayerSeeds = claim.allSeeds.ifEmpty { claim.seeds }
+                    val seedsToCheck = claim.seeds.filter { it !in alreadyWonSet }
                     val registeredMap = seedsToCheck.associate { it.toString() to IssuedSeedEntry(source = "mobile") }
-                    var winningResult: VerificationResult? = null
+                    val winningResults = mutableListOf<Pair<VerificationResult, WinningCardPayload>>()
 
                     for (seed in seedsToCheck) {
                         val vr = runCatching {
@@ -980,32 +999,56 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                             )
                         }.getOrNull()
                         if (vr != null && vr.hasBingo) {
-                            winningResult = vr
-                            break
+                            val cardNum = (allPlayerSeeds.indexOf(seed).takeIf { it >= 0 } ?: winningResults.size) + 1
+                            val cardLines = vr.winningLines.joinToString(", ") { it.name }
+                            winningResults.add(
+                                vr to WinningCardPayload(
+                                    seed = vr.seed,
+                                    linesText = cardLines,
+                                    cardNumber = cardNum
+                                )
+                            )
                         }
                     }
 
-                    if (winningResult != null) {
-                        val linesText = winningResult.winningLines.joinToString(", ") { it.name }
+                    if (winningResults.isNotEmpty()) {
+                        val firstResult = winningResults.first().first
+                        val winningCards = winningResults.map { it.second }
+                        val linesText = if (winningCards.size == 1) {
+                            winningCards.first().linesText
+                        } else {
+                            winningCards.joinToString(" · ") { wc ->
+                                if (wc.linesText.isNotBlank()) "Card ${wc.cardNumber}: ${wc.linesText}" else "Card ${wc.cardNumber}"
+                            }
+                        }
                         runCatching {
                             api.resolveClaim(
                                 code = code,
                                 claimId = claim.id,
                                 result = "bingo",
-                                winningSeed = winningResult.seed,
+                                winningSeed = firstResult.seed,
                                 winningDetail = linesText,
+                                winningCards = winningCards,
                                 supersedeRemaining = true
                             )
                         }
-                        castManager.sendVerifyOverlay(winningResult, playerName = claim.displayName)
+                        val newlyWonSeeds = winningCards.map { it.seed }.toSet()
+                        val isHostClaim = _ui.value.hostSeeds.any { it in newlyWonSeeds }
+                        castManager.sendVerifyOverlay(
+                            result = firstResult,
+                            playerName = claim.displayName,
+                            winningCards = winningCards
+                        )
                         _ui.update {
                             it.copy(
                                 activeClaimBanner = null,
+                                hostWonSeeds = if (isHostClaim) it.hostWonSeeds + newlyWonSeeds else it.hostWonSeeds,
                                 postBingoWinner = PostBingoWinnerState(
                                     claimId = claim.id,
                                     playerName = claim.displayName,
-                                    winningSeed = winningResult.seed,
-                                    linesText = linesText
+                                    winningSeed = firstResult.seed,
+                                    linesText = linesText,
+                                    winningCards = winningCards
                                 )
                             )
                         }
@@ -1013,7 +1056,11 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                         runCatching { api.pollSession(code) }.onSuccess { p ->
                             _ui.update { st ->
                                 if (st.activeSession?.code != code) st
-                                else st.copy(roundWinners = p.roundWinners, lobbyPlayers = p.players)
+                                else st.copy(
+                                    roundWinners = p.roundWinners,
+                                    lobbyPlayers = p.players,
+                                    hostWonSeeds = if (p.hostWonSeeds.isNotEmpty()) st.hostWonSeeds + p.hostWonSeeds.toSet() else st.hostWonSeeds
+                                )
                             }
                         }
                         wonRound = true
@@ -1108,6 +1155,7 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                         activeSession = updatedSess,
                         roundNumber = updatedSess.roundNumber,
                         drawnKeys = emptyList(),
+                        hostWonSeeds = emptySet(),
                         hostDaubedKeysBySeed = emptyMap(),
                         hostLastClaimedDraw = -1,
                         postBingoWinner = null,
@@ -1203,6 +1251,7 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                         postBingoWinner = if (forceNewCode) null else it.postBingoWinner,
                         roundSummaryMode = if (forceNewCode) false else it.roundSummaryMode,
                         hostSeeds = if (forceNewCode) emptyList() else it.hostSeeds,
+                        hostWonSeeds = if (forceNewCode) emptySet() else it.hostWonSeeds,
                         hostDaubedKeysBySeed = if (forceNewCode) emptyMap() else it.hostDaubedKeysBySeed,
                         hostLastClaimedDraw = if (forceNewCode) -1 else it.hostLastClaimedDraw,
                         sessionSeedCounts = session.seedCounts,
@@ -1245,6 +1294,7 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                             isPlayAlongPlaying = if (wasCurrent) false else it.isPlayAlongPlaying,
                             hostPlayerToken = if (wasCurrent) null else it.hostPlayerToken,
                             hostSeeds = if (wasCurrent) emptyList() else it.hostSeeds,
+                            hostWonSeeds = if (wasCurrent) emptySet() else it.hostWonSeeds,
                             hostDaubedKeysBySeed = if (wasCurrent) emptyMap() else it.hostDaubedKeysBySeed,
                             showQrSheet = if (wasCurrent) false else it.showQrSheet
                         )

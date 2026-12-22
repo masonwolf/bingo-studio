@@ -863,12 +863,19 @@ final class SessionRepo
             );
             $tpl['columnColors'] = $cols['colors'];
 
+            $wonStmt = $pdo->prepare(
+                'SELECT seed FROM session_issued_seeds WHERE session_id = :sid AND round_number = :rnd AND player_id = :pid AND won_at IS NOT NULL ORDER BY id ASC'
+            );
+            $wonStmt->execute([':sid' => $sessionId, ':rnd' => $roundNumber, ':pid' => $playerId]);
+            $wonSeeds = array_map(static fn (array $wr): int => (int)$wr['seed'], $wonStmt->fetchAll());
+
             $pdo->commit();
 
             return [
                 'ok' => true,
                 'seeds' => $validSeeds,
                 'seed' => $validSeeds[0],
+                'wonSeeds' => $wonSeeds,
                 'restored' => $restored,
                 'playerToken' => $playerToken,
                 'playerId' => $playerId,
@@ -992,6 +999,24 @@ final class SessionRepo
         $playerId = (int)$player['id'];
         $displayName = (string)$player['display_name'];
 
+        // Block claim if all of this player's cards have already won this round
+        $seedCntStmt = $pdo->prepare(
+            'SELECT COUNT(*) AS total_cnt, SUM(CASE WHEN won_at IS NULL THEN 1 ELSE 0 END) AS unwon_cnt
+             FROM session_issued_seeds
+             WHERE session_id = :sid AND round_number = :rnd AND player_id = :pid'
+        );
+        $seedCntStmt->execute([':sid' => $sid, ':rnd' => $roundNumber, ':pid' => $playerId]);
+        $seedCntRow = $seedCntStmt->fetch();
+        $totalPlayerSeeds = (int)($seedCntRow['total_cnt'] ?? 0);
+        $unwonPlayerSeeds = (int)($seedCntRow['unwon_cnt'] ?? 0);
+        if ($totalPlayerSeeds > 0 && $unwonPlayerSeeds === 0) {
+            Http::json(409, [
+                'ok' => false,
+                'allCardsWon' => true,
+                'error' => 'All of your cards have already won this round!',
+            ]);
+        }
+
         // Touch away_since = NULL on active claim
         $touch = $pdo->prepare('UPDATE session_players SET away_since = NULL WHERE id = :id');
         $touch->execute([':id' => $playerId]);
@@ -1050,7 +1075,8 @@ final class SessionRepo
             Http::json(400, ['ok' => false, 'error' => 'Valid code and claimId are required.']);
         }
         $sql = "
-            SELECT c.id, c.status, c.winning_seed, c.winning_detail_json, c.drawn_count_at_claim, p.player_token
+            SELECT c.id, c.session_id, c.round_number, c.player_id, c.status, c.winning_seed,
+                   c.winning_detail_json, c.winning_seeds_json, c.drawn_count_at_claim, p.player_token
             FROM session_bingo_claims c
             INNER JOIN game_sessions gs ON gs.id = c.session_id
             INNER JOIN session_players p ON p.id = c.player_id
@@ -1070,13 +1096,32 @@ final class SessionRepo
         if (!empty($row['winning_detail_json']) && is_string($row['winning_detail_json'])) {
             $detail = json_decode($row['winning_detail_json'], true);
         }
+        $winningCards = [];
+        if (!empty($row['winning_seeds_json']) && is_string($row['winning_seeds_json'])) {
+            $parsedCards = json_decode($row['winning_seeds_json'], true);
+            if (is_array($parsedCards)) {
+                $winningCards = array_values($parsedCards);
+            }
+        }
+        $wonStmt = $pdo->prepare(
+            'SELECT seed FROM session_issued_seeds WHERE session_id = :sid AND round_number = :rnd AND player_id = :pid AND won_at IS NOT NULL ORDER BY id ASC'
+        );
+        $wonStmt->execute([
+            ':sid' => (int)$row['session_id'],
+            ':rnd' => (int)$row['round_number'],
+            ':pid' => (int)$row['player_id'],
+        ]);
+        $wonSeeds = array_map(static fn (array $wr): int => (int)$wr['seed'], $wonStmt->fetchAll());
         return [
             'ok' => true,
+            'wonSeeds' => $wonSeeds,
             'claim' => [
                 'id' => (int)$row['id'],
                 'status' => (string)$row['status'],
                 'winningSeed' => $row['winning_seed'] !== null ? (int)$row['winning_seed'] : null,
                 'winningDetail' => $detail,
+                'winningCards' => $winningCards,
+                'wonSeeds' => $wonSeeds,
                 'drawnCountAtClaim' => (int)$row['drawn_count_at_claim'],
             ],
         ];
@@ -1129,15 +1174,45 @@ final class SessionRepo
         );
         $pStmt->execute([':sid' => $sid, ':rnd' => $roundNumber]);
         $players = [];
+        $hostPlayerId = null;
         foreach ($pStmt->fetchAll() as $p) {
+            $isHost = !empty($p['is_host']);
+            if ($isHost && $hostPlayerId === null) {
+                $hostPlayerId = (int)$p['id'];
+            }
             $players[] = [
                 'id' => (int)$p['id'],
                 'displayName' => (string)$p['display_name'],
-                'isHost' => !empty($p['is_host']),
+                'isHost' => $isHost,
                 'cardCount' => (int)$p['card_count'],
                 'joinedAt' => $p['joined_at'],
             ];
         }
+
+        // Load all player seeds for this round so we know unwon vs won seeds & card numbering
+        $allSeedsByPlayer = [];
+        $unwonSeedsByPlayer = [];
+        $wonSeedsByPlayer = [];
+        $sStmt = $pdo->prepare(
+            'SELECT player_id, seed, won_at FROM session_issued_seeds WHERE session_id = :sid AND round_number = :rnd AND player_id IS NOT NULL ORDER BY id ASC'
+        );
+        $sStmt->execute([':sid' => $sid, ':rnd' => $roundNumber]);
+        foreach ($sStmt->fetchAll() as $sr) {
+            $pid = (int)$sr['player_id'];
+            $seedInt = (int)$sr['seed'];
+            if (!isset($allSeedsByPlayer[$pid])) {
+                $allSeedsByPlayer[$pid] = [];
+                $unwonSeedsByPlayer[$pid] = [];
+                $wonSeedsByPlayer[$pid] = [];
+            }
+            $allSeedsByPlayer[$pid][] = $seedInt;
+            if (!empty($sr['won_at'])) {
+                $wonSeedsByPlayer[$pid][] = $seedInt;
+            } else {
+                $unwonSeedsByPlayer[$pid][] = $seedInt;
+            }
+        }
+        $hostWonSeeds = ($hostPlayerId !== null) ? ($wonSeedsByPlayer[$hostPlayerId] ?? []) : [];
 
         // Pending / verifying claims in strict FIFO order (id ASC)
         $cStmt = $pdo->prepare(
@@ -1149,21 +1224,6 @@ final class SessionRepo
         $cStmt->execute([':sid' => $sid, ':rnd' => $roundNumber]);
         $claimRows = $cStmt->fetchAll();
 
-        $seedsByPlayer = [];
-        if (!empty($claimRows)) {
-            $sStmt = $pdo->prepare(
-                'SELECT player_id, seed FROM session_issued_seeds WHERE session_id = :sid AND round_number = :rnd AND player_id IS NOT NULL ORDER BY id ASC'
-            );
-            $sStmt->execute([':sid' => $sid, ':rnd' => $roundNumber]);
-            foreach ($sStmt->fetchAll() as $sr) {
-                $pid = (int)$sr['player_id'];
-                if (!isset($seedsByPlayer[$pid])) {
-                    $seedsByPlayer[$pid] = [];
-                }
-                $seedsByPlayer[$pid][] = (int)$sr['seed'];
-            }
-        }
-
         $pendingClaims = [];
         foreach ($claimRows as $cr) {
             $pid = (int)$cr['player_id'];
@@ -1173,14 +1233,17 @@ final class SessionRepo
                 'displayName' => (string)$cr['display_name'],
                 'status' => (string)$cr['status'],
                 'drawnCountAtClaim' => (int)$cr['drawn_count_at_claim'],
-                'seeds' => $seedsByPlayer[$pid] ?? [],
+                'seeds' => $unwonSeedsByPlayer[$pid] ?? [],
+                'allSeeds' => $allSeedsByPlayer[$pid] ?? [],
+                'wonSeeds' => $wonSeedsByPlayer[$pid] ?? [],
                 'createdAt' => $cr['created_at'],
             ];
         }
 
         // Valid winners for current round ordered by win order (resolved_at ASC, id ASC)
+        // Expanded to ONE entry per winning card so multi-card winners appear once per winning card
         $wStmt = $pdo->prepare(
-            "SELECT id, player_id, display_name, winning_seed, winning_detail_json, resolved_at
+            "SELECT id, player_id, display_name, winning_seed, winning_detail_json, winning_seeds_json, resolved_at
              FROM session_bingo_claims
              WHERE session_id = :sid AND round_number = :rnd AND status = 'bingo'
              ORDER BY resolved_at ASC, id ASC"
@@ -1188,18 +1251,45 @@ final class SessionRepo
         $wStmt->execute([':sid' => $sid, ':rnd' => $roundNumber]);
         $roundWinners = [];
         foreach ($wStmt->fetchAll() as $wr) {
-            $detail = null;
-            if (!empty($wr['winning_detail_json']) && is_string($wr['winning_detail_json'])) {
-                $detail = json_decode($wr['winning_detail_json'], true);
+            $expandedCards = [];
+            if (!empty($wr['winning_seeds_json']) && is_string($wr['winning_seeds_json'])) {
+                $parsed = json_decode($wr['winning_seeds_json'], true);
+                if (is_array($parsed) && count($parsed) > 0) {
+                    $expandedCards = array_values($parsed);
+                }
             }
-            $roundWinners[] = [
-                'claimId' => (int)$wr['id'],
-                'playerId' => (int)$wr['player_id'],
-                'displayName' => (string)$wr['display_name'],
-                'winningSeed' => $wr['winning_seed'] !== null ? (int)$wr['winning_seed'] : null,
-                'winningDetail' => $detail,
-                'resolvedAt' => $wr['resolved_at'],
-            ];
+            if (!empty($expandedCards)) {
+                foreach ($expandedCards as $wc) {
+                    if (!is_array($wc)) {
+                        continue;
+                    }
+                    $wcSeed = isset($wc['seed']) ? (int)$wc['seed'] : null;
+                    $wcLines = isset($wc['linesText']) ? (string)$wc['linesText'] : '';
+                    $wcNum = isset($wc['cardNumber']) ? (int)$wc['cardNumber'] : (isset($wc['cardIndex']) ? (int)$wc['cardIndex'] : 1);
+                    $roundWinners[] = [
+                        'claimId' => (int)$wr['id'],
+                        'playerId' => (int)$wr['player_id'],
+                        'displayName' => (string)$wr['display_name'],
+                        'winningSeed' => $wcSeed,
+                        'cardNumber' => $wcNum,
+                        'winningDetail' => $wcLines !== '' ? ['text' => $wcLines] : null,
+                        'resolvedAt' => $wr['resolved_at'],
+                    ];
+                }
+            } else {
+                $detail = null;
+                if (!empty($wr['winning_detail_json']) && is_string($wr['winning_detail_json'])) {
+                    $detail = json_decode($wr['winning_detail_json'], true);
+                }
+                $roundWinners[] = [
+                    'claimId' => (int)$wr['id'],
+                    'playerId' => (int)$wr['player_id'],
+                    'displayName' => (string)$wr['display_name'],
+                    'winningSeed' => $wr['winning_seed'] !== null ? (int)$wr['winning_seed'] : null,
+                    'winningDetail' => $detail,
+                    'resolvedAt' => $wr['resolved_at'],
+                ];
+            }
         }
 
         return [
@@ -1211,6 +1301,7 @@ final class SessionRepo
             'showQrLobby' => array_key_exists('show_qr_lobby', $sess) ? !empty($sess['show_qr_lobby']) : true,
             'playAlongEnabled' => !empty($sess['play_along_enabled']),
             'autoDrawSeconds' => isset($sess['auto_draw_seconds']) && $sess['auto_draw_seconds'] !== null ? (int)$sess['auto_draw_seconds'] : null,
+            'hostWonSeeds' => $hostWonSeeds,
             'players' => $players,
             'pendingClaims' => $pendingClaims,
             'roundWinners' => $roundWinners,
@@ -1257,11 +1348,22 @@ final class SessionRepo
             $sid = (int)$sess['id'];
             $roundNumber = max(1, (int)($sess['round_number'] ?? 1));
             $maxCards = max(1, min(20, (int)$sess['max_cards_per_player']));
+            $drawnCount = self::countDrawnKeys(is_string($sess['drawn_keys_json'] ?? null) ? $sess['drawn_keys_json'] : null);
+            $started = !empty($sess['started']) || $drawnCount > 0;
 
             // Check for existing host player row
             $pSel = $pdo->prepare('SELECT id, player_token FROM session_players WHERE session_id = :sid AND (player_token = :tok OR is_host = 1) ORDER BY is_host DESC LIMIT 1 FOR UPDATE');
             $pSel->execute([':sid' => $sid, ':tok' => $playerToken]);
             $existing = $pSel->fetch();
+
+            if ($started && !is_array($existing)) {
+                $pdo->rollBack();
+                Http::json(409, [
+                    'ok' => false,
+                    'started' => true,
+                    'error' => 'Cannot join Play-Along after the game has already started.',
+                ]);
+            }
 
             if (is_array($existing)) {
                 $playerId = (int)$existing['id'];
@@ -1307,6 +1409,12 @@ final class SessionRepo
                 }
             }
 
+            $wonSel = $pdo->prepare(
+                'SELECT seed FROM session_issued_seeds WHERE session_id = :sid AND round_number = :rnd AND player_id = :pid AND won_at IS NOT NULL ORDER BY id ASC'
+            );
+            $wonSel->execute([':sid' => $sid, ':rnd' => $roundNumber, ':pid' => $playerId]);
+            $wonSeeds = array_map(static fn (array $r): int => (int)$r['seed'], $wonSel->fetchAll());
+
             $pdo->commit();
             return [
                 'ok' => true,
@@ -1315,6 +1423,7 @@ final class SessionRepo
                 'displayName' => $cleanName,
                 'roundNumber' => $roundNumber,
                 'seeds' => $seeds,
+                'wonSeeds' => $wonSeeds,
             ];
         } catch (\Throwable $e) {
             if ($pdo->inTransaction()) {
@@ -1365,12 +1474,63 @@ final class SessionRepo
             Http::json(404, ['ok' => false, 'error' => 'Claim not found for this session.']);
         }
 
+        $winningCards = [];
+        if (isset($body['winningCards']) && is_array($body['winningCards'])) {
+            foreach ($body['winningCards'] as $wc) {
+                if (!is_array($wc)) {
+                    continue;
+                }
+                $wcSeed = isset($wc['seed']) ? (int)$wc['seed'] : 0;
+                if ($wcSeed <= 0) {
+                    continue;
+                }
+                $wcLines = isset($wc['linesText']) ? trim((string)$wc['linesText']) : '';
+                $wcNum = isset($wc['cardNumber']) ? max(1, (int)$wc['cardNumber']) : (isset($wc['cardIndex']) ? max(1, (int)$wc['cardIndex']) : 1);
+                $winningCards[] = [
+                    'seed' => $wcSeed,
+                    'linesText' => mb_substr($wcLines, 0, 250),
+                    'cardNumber' => $wcNum,
+                ];
+            }
+        }
+
         $winningSeed = isset($body['winningSeed']) && (int)$body['winningSeed'] > 0 ? (int)$body['winningSeed'] : null;
+        $detailText = '';
         $winningDetailJson = null;
         if (array_key_exists('winningDetail', $body) && $body['winningDetail'] !== null) {
-            $winningDetailJson = is_string($body['winningDetail'])
-                ? json_encode(['text' => $body['winningDetail']], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)
-                : json_encode($body['winningDetail'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            if (is_string($body['winningDetail'])) {
+                $detailText = trim($body['winningDetail']);
+                $winningDetailJson = json_encode(['text' => $detailText], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            } else {
+                $winningDetailJson = json_encode($body['winningDetail'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+                if (is_array($body['winningDetail']) && isset($body['winningDetail']['text'])) {
+                    $detailText = trim((string)$body['winningDetail']['text']);
+                }
+            }
+        }
+
+        // Normalize fallback single winningSeed into winningCards
+        if ($result === 'bingo' && empty($winningCards) && $winningSeed !== null) {
+            $winningCards[] = [
+                'seed' => $winningSeed,
+                'linesText' => mb_substr($detailText, 0, 250),
+                'cardNumber' => 1,
+            ];
+        }
+        if (!empty($winningCards) && $winningSeed === null) {
+            $winningSeed = (int)$winningCards[0]['seed'];
+        }
+        $winningSeedsJson = !empty($winningCards)
+            ? json_encode($winningCards, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)
+            : null;
+        if ($winningDetailJson === null && !empty($winningCards)) {
+            $summaryText = count($winningCards) === 1
+                ? (string)$winningCards[0]['linesText']
+                : implode(' · ', array_map(
+                    static fn (array $wc): string => 'Card ' . (int)$wc['cardNumber'] . ($wc['linesText'] !== '' ? ': ' . $wc['linesText'] : ''),
+                    $winningCards
+                ));
+            $winningDetailJson = json_encode(['text' => $summaryText], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         }
 
         $isTerminal = ($result === 'bingo' || $result === 'no_bingo');
@@ -1379,6 +1539,7 @@ final class SessionRepo
              SET status = :st,
                  winning_seed = COALESCE(:ws, winning_seed),
                  winning_detail_json = COALESCE(:wd, winning_detail_json),
+                 winning_seeds_json = COALESCE(:wsj, winning_seeds_json),
                  resolved_at = CASE WHEN :term = 1 THEN UTC_TIMESTAMP() ELSE resolved_at END
              WHERE id = :cid'
         );
@@ -1386,9 +1547,28 @@ final class SessionRepo
             ':st' => $result,
             ':ws' => $winningSeed,
             ':wd' => $winningDetailJson,
+            ':wsj' => $winningSeedsJson,
             ':term' => $isTerminal ? 1 : 0,
             ':cid' => $claimId,
         ]);
+
+        // Mark EVERY winning seed as won in session_issued_seeds for this round
+        if ($result === 'bingo' && !empty($winningCards)) {
+            $markWon = $pdo->prepare(
+                'UPDATE session_issued_seeds
+                 SET won_at = COALESCE(won_at, UTC_TIMESTAMP()),
+                     winning_detail = :detail
+                 WHERE session_id = :sid AND round_number = :rnd AND seed = :seed'
+            );
+            foreach ($winningCards as $wc) {
+                $markWon->execute([
+                    ':detail' => mb_substr((string)$wc['linesText'], 0, 255),
+                    ':sid' => $sid,
+                    ':rnd' => (int)$claim['round_number'],
+                    ':seed' => (int)$wc['seed'],
+                ]);
+            }
+        }
 
         if (!empty($body['supersedeRemaining'])) {
             $sup = $pdo->prepare(
@@ -1409,6 +1589,7 @@ final class SessionRepo
                 'id' => $claimId,
                 'status' => $result,
                 'winningSeed' => $winningSeed,
+                'winningCards' => $winningCards,
             ],
         ];
     }

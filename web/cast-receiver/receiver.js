@@ -459,8 +459,11 @@
 
     if (dom.resultOverlayPlayer) {
       const pName = String(ov.playerName || '').trim();
+      const winCards = Array.isArray(ov.winningCards) ? ov.winningCards : [];
       if (pName && !isFalseX) {
-        dom.resultOverlayPlayer.textContent = pName.toUpperCase();
+        dom.resultOverlayPlayer.textContent = (isBingo && winCards.length > 1)
+          ? (pName.toUpperCase() + ' · ' + winCards.length + ' WINNING CARDS!')
+          : pName.toUpperCase();
         dom.resultOverlayPlayer.style.display = 'block';
       } else {
         dom.resultOverlayPlayer.textContent = '';
@@ -479,11 +482,20 @@
       dom.resultOverlayTitle.textContent = '✕';
       dom.resultOverlayDetail.textContent = '';
     } else if (isBingo) {
+      const winCards = Array.isArray(ov.winningCards) ? ov.winningCards : [];
       dom.resultOverlay.classList.add('is-bingo');
       dom.resultOverlay.style.setProperty('--flash-speed', speedSec + 's');
       dom.resultOverlay.style.setProperty('--overlay-color', cfg.bingoColor || '#fbbf24');
       dom.resultOverlayTitle.textContent = (cfg.bingoMessage || 'BINGO').trim() || 'BINGO';
-      dom.resultOverlayDetail.textContent = ov.detailText || (ov.linesText ? (ov.seed ? ('Card #' + ov.seed + ' · ' + ov.linesText) : ov.linesText) : (ov.seed ? ('Card #' + ov.seed) : ''));
+      if (winCards.length > 1) {
+        dom.resultOverlayDetail.textContent = winCards.map((wc, i) => {
+          const num = wc && wc.cardNumber ? wc.cardNumber : (i + 1);
+          const lt = wc && wc.linesText ? String(wc.linesText).trim() : '';
+          return 'Card ' + num + (lt ? (': ' + lt) : '');
+        }).join(' · ');
+      } else {
+        dom.resultOverlayDetail.textContent = ov.detailText || (ov.linesText ? (ov.seed ? ('Card #' + ov.seed + ' · ' + ov.linesText) : ov.linesText) : (ov.seed ? ('Card #' + ov.seed) : ''));
+      }
     } else {
       dom.resultOverlay.classList.add('is-no-bingo');
       dom.resultOverlay.style.setProperty('--flash-speed', speedSec + 's');
@@ -786,7 +798,8 @@
           playerName: p.playerName ? String(p.playerName).trim() : '',
           seed: p.seed,
           linesText: p.linesText || p.winningLines || '',
-          detailText: p.detailText || p.detail || ''
+          detailText: p.detailText || p.detail || '',
+          winningCards: Array.isArray(p.winningCards) ? p.winningCards : []
         };
       }
       renderRoundSummaryOverlay();

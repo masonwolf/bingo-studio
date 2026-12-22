@@ -490,8 +490,11 @@
 
     if (dom.resultOverlayPlayer) {
       const pName = String(overlayState.playerName || '').trim();
+      const winCards = Array.isArray(overlayState.winningCards) ? overlayState.winningCards : [];
       if (pName && !isFalseX) {
-        dom.resultOverlayPlayer.textContent = pName.toUpperCase();
+        dom.resultOverlayPlayer.textContent = (isBingo && winCards.length > 1)
+          ? (pName.toUpperCase() + ' · ' + winCards.length + ' WINNING CARDS!')
+          : pName.toUpperCase();
         dom.resultOverlayPlayer.style.display = 'block';
       } else {
         dom.resultOverlayPlayer.textContent = '';
@@ -512,6 +515,7 @@
       dom.resultOverlayDetail.textContent = '';
       dom.resultOverlayHints.innerHTML = '';
     } else if (isBingo) {
+      const winCards = Array.isArray(overlayState.winningCards) ? overlayState.winningCards : [];
       dom.resultOverlay.classList.add('is-bingo');
       const msg = (cfg.bingoMessage !== undefined && String(cfg.bingoMessage).trim() !== '')
         ? String(cfg.bingoMessage).trim()
@@ -520,7 +524,15 @@
       dom.resultOverlay.style.setProperty('--overlay-color', color);
       dom.resultOverlay.style.setProperty('--flash-speed', speedSec + 's');
       dom.resultOverlayTitle.textContent = msg;
-      dom.resultOverlayDetail.textContent = overlayState.detailText || (overlayState.seed ? ('Card #' + overlayState.seed) : '');
+      if (winCards.length > 1) {
+        dom.resultOverlayDetail.textContent = winCards.map(function (wc, i) {
+          const num = wc && wc.cardNumber ? wc.cardNumber : (i + 1);
+          const lt = wc && wc.linesText ? String(wc.linesText).trim() : '';
+          return 'Card ' + num + (lt ? (': ' + lt) : '');
+        }).join(' · ');
+      } else {
+        dom.resultOverlayDetail.textContent = overlayState.detailText || (overlayState.seed ? ('Card #' + overlayState.seed) : '');
+      }
       dom.resultOverlayHints.innerHTML =
         'Press <kbd>+</kbd> to continue current game · Press <kbd>X</kbd> to reset game · <kbd>Esc</kbd> to dismiss';
     } else {
