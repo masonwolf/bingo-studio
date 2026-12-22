@@ -6,11 +6,11 @@ plugins {
 }
 
 android {
-    namespace = "com.bingostudio.caller"
+    namespace = "party.ultimatebingo.caller"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.bingostudio.caller"
+        applicationId = "party.ultimatebingo.caller"
         minSdk = 26
         targetSdk = 35
         versionCode = 1

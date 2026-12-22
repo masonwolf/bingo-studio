@@ -1,13 +1,13 @@
-package com.bingostudio.caller.data
+package party.ultimatebingo.caller.data
 
 import android.os.Build
-import com.bingostudio.caller.BuildConfig
-import com.bingostudio.caller.core.BingoLibrary
-import com.bingostudio.caller.core.CatalogPackSummary
-import com.bingostudio.caller.core.DisplaySettings
-import com.bingostudio.caller.core.GameSession
-import com.bingostudio.caller.core.SessionLedger
-import com.bingostudio.caller.core.UserProfile
+import party.ultimatebingo.caller.BuildConfig
+import party.ultimatebingo.caller.core.BingoLibrary
+import party.ultimatebingo.caller.core.CatalogPackSummary
+import party.ultimatebingo.caller.core.DisplaySettings
+import party.ultimatebingo.caller.core.GameSession
+import party.ultimatebingo.caller.core.SessionLedger
+import party.ultimatebingo.caller.core.UserProfile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable

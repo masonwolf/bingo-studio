@@ -1,11 +1,11 @@
-package com.bingostudio.caller.cast
+package party.ultimatebingo.caller.cast
 
 import android.content.Context
-import com.bingostudio.caller.BuildConfig
-import com.bingostudio.caller.core.BingoLibrary
-import com.bingostudio.caller.core.BingoPrng
-import com.bingostudio.caller.core.DisplaySettings
-import com.bingostudio.caller.core.VerificationResult
+import party.ultimatebingo.caller.BuildConfig
+import party.ultimatebingo.caller.core.BingoLibrary
+import party.ultimatebingo.caller.core.BingoPrng
+import party.ultimatebingo.caller.core.DisplaySettings
+import party.ultimatebingo.caller.core.VerificationResult
 import com.google.android.gms.cast.Cast
 import com.google.android.gms.cast.framework.CastContext
 import com.google.android.gms.cast.framework.CastSession
@@ -198,7 +198,7 @@ class BingoCastManager(
                     put(
                         "detailText",
                         if (!overlay.isRegistered) "Card #${overlay.seed} is not registered"
-                        else if (overlay.hasBingo) "Card #${overlay.seed} · ${overlay.winningLines.joinToString(", ") { it.name }}"
+                        else if (overlay.hasBingo) "Card #${overlay.seed} Â· ${overlay.winningLines.joinToString(", ") { it.name }}"
                         else "Card #${overlay.seed}"
                     )
                 })
@@ -237,7 +237,7 @@ class BingoCastManager(
                 put(
                     "detailText",
                     if (!result.isRegistered) "Card #${result.seed} is not registered"
-                    else if (result.hasBingo) "Card #${result.seed} · ${result.winningLines.joinToString(", ") { it.name }}"
+                    else if (result.hasBingo) "Card #${result.seed} Â· ${result.winningLines.joinToString(", ") { it.name }}"
                     else "Card #${result.seed}"
                 )
             }
@@ -251,8 +251,8 @@ class BingoCastManager(
 
     fun sendStandby() {
         sendEnvelope("STANDBY", buildJsonObject {
-            put("title", "Bingo Studio")
-            put("subtitle", "Connected to TV · Waiting for the caller to select a game…")
+            put("title", "Ultimate Bingo")
+            put("subtitle", "Connected to TV Â· Waiting for the caller to select a gameâ€¦")
             put("pill", "Ready for Next Game")
         })
     }

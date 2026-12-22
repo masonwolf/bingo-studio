@@ -1,4 +1,4 @@
-package com.bingostudio.caller.core
+package party.ultimatebingo.caller.core
 
 import android.graphics.Bitmap
 import android.graphics.Color

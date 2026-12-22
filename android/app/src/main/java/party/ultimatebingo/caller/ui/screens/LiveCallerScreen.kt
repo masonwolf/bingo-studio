@@ -1,4 +1,4 @@
-package com.bingostudio.caller.ui.screens
+package party.ultimatebingo.caller.ui.screens
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -64,14 +64,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
-import com.bingostudio.caller.cast.CastUiState
-import com.bingostudio.caller.core.BingoPrng
-import com.bingostudio.caller.core.DisplaySettings
-import com.bingostudio.caller.core.QrBitmapGenerator
-import com.bingostudio.caller.ui.CallerUiState
-import com.bingostudio.caller.ui.theme.BingoColors
-import com.bingostudio.caller.ui.theme.contrastTextFor
-import com.bingostudio.caller.ui.theme.parseHexColor
+import party.ultimatebingo.caller.cast.CastUiState
+import party.ultimatebingo.caller.core.BingoPrng
+import party.ultimatebingo.caller.core.DisplaySettings
+import party.ultimatebingo.caller.core.QrBitmapGenerator
+import party.ultimatebingo.caller.ui.CallerUiState
+import party.ultimatebingo.caller.ui.theme.BingoColors
+import party.ultimatebingo.caller.ui.theme.contrastTextFor
+import party.ultimatebingo.caller.ui.theme.parseHexColor
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -134,7 +134,7 @@ fun LiveCallerScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            if (cast.connected) "Casting: ${cast.deviceName}" else if (cast.connecting) "Connecting to TV…" else "Not Casting",
+                            if (cast.connected) "Casting: ${cast.deviceName}" else if (cast.connecting) "Connecting to TVâ€¦" else "Not Casting",
                             fontSize = 11.5.sp,
                             color = if (cast.connected) BingoColors.Success else BingoColors.Muted
                         )
@@ -308,14 +308,14 @@ fun LiveCallerScreen(
                             enabled = drawnItems.isNotEmpty(),
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(9.dp)
-                        ) { Text("↩ Undo") }
+                        ) { Text("â†© Undo") }
 
                         OutlinedButton(
                             onClick = { if (drawnItems.isNotEmpty()) confirmReset = true else onReset() },
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(9.dp),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFCA5A5))
-                        ) { Text("↻ Reset") }
+                        ) { Text("â†» Reset") }
                     }
                 }
             }
@@ -362,9 +362,9 @@ fun LiveCallerScreen(
                                 val src = vr.sourceLabel?.let { " ($it)" }.orEmpty()
                                 Text(
                                     when {
-                                        !vr.isRegistered -> "⚠️ Unregistered Card #${vr.seed}"
-                                        isWin -> "🎉 BINGO! Card #${vr.seed}$src"
-                                        else -> "❌ No Bingo — Card #${vr.seed}$src"
+                                        !vr.isRegistered -> "âš ï¸ Unregistered Card #${vr.seed}"
+                                        isWin -> "ðŸŽ‰ BINGO! Card #${vr.seed}$src"
+                                        else -> "âŒ No Bingo â€” Card #${vr.seed}$src"
                                     },
                                     fontWeight = FontWeight.ExtraBold,
                                     color = if (isWin) Color(0xFFA7F3D0) else Color(0xFFFCA5A5)
@@ -529,7 +529,7 @@ fun LiveCallerScreen(
                     ) {
                         Column {
                             Text("Drawn History", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
-                            Text("${drawnItems.size} item(s) · newest first", fontSize = 12.sp, color = BingoColors.Muted)
+                            Text("${drawnItems.size} item(s) Â· newest first", fontSize = 12.sp, color = BingoColors.Muted)
                         }
                         OutlinedButton(onClick = onToggleHistory, shape = RoundedCornerShape(8.dp)) {
                             Text(if (ui.showHistory) "Hide" else "Show")
@@ -583,7 +583,7 @@ fun LiveCallerScreen(
                 shape = RoundedCornerShape(14.dp)
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("📱 Phone Digital Cards (Game Code)", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
+                    Text("ðŸ“± Phone Digital Cards (Game Code)", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
                     val sess = ui.activeSession
                     if (sess == null) {
                         Button(
@@ -629,7 +629,7 @@ fun LiveCallerScreen(
                                     }
                                 }
                                 Text(
-                                    "${ui.sessionSeedCounts.mobile} phone card(s) · ${maxOf(ui.sessionSeedCounts.paper, lib.paperSeeds.size)} paper card(s) · ${if (sess.started || drawnItems.isNotEmpty()) "Locked (Started)" else "Open for Joins"}",
+                                    "${ui.sessionSeedCounts.mobile} phone card(s) Â· ${maxOf(ui.sessionSeedCounts.paper, lib.paperSeeds.size)} paper card(s) Â· ${if (sess.started || drawnItems.isNotEmpty()) "Locked (Started)" else "Open for Joins"}",
                                     fontSize = 12.sp,
                                     color = BingoColors.Muted
                                 )
@@ -639,14 +639,14 @@ fun LiveCallerScreen(
                                         modifier = Modifier.weight(1f),
                                         shape = RoundedCornerShape(9.dp),
                                         colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFCD34D))
-                                    ) { Text("🎲 New Code") }
+                                    ) { Text("ðŸŽ² New Code") }
 
                                     OutlinedButton(
                                         onClick = { confirmEndCode = true },
                                         modifier = Modifier.weight(1f),
                                         shape = RoundedCornerShape(9.dp),
                                         colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFCA5A5))
-                                    ) { Text("✕ End Code") }
+                                    ) { Text("âœ• End Code") }
                                 }
                             }
                         }
@@ -802,7 +802,7 @@ fun LiveCallerScreen(
                                 onUpdateDisplaySettings { it.copy(boardFontScale = next) }
                             },
                             shape = RoundedCornerShape(8.dp)
-                        ) { Text("−") }
+                        ) { Text("âˆ’") }
                         OutlinedButton(
                             onClick = {
                                 sliderScale = 1.0f

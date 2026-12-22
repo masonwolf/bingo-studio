@@ -1,7 +1,7 @@
-package com.bingostudio.caller.cast
+package party.ultimatebingo.caller.cast
 
 import android.content.Context
-import com.bingostudio.caller.BuildConfig
+import party.ultimatebingo.caller.BuildConfig
 import com.google.android.gms.cast.framework.CastOptions
 import com.google.android.gms.cast.framework.OptionsProvider
 import com.google.android.gms.cast.framework.SessionProvider

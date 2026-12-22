@@ -1,4 +1,4 @@
-package com.bingostudio.caller.core
+package party.ultimatebingo.caller.core
 
 import java.security.SecureRandom
 import kotlin.math.floor
@@ -24,8 +24,8 @@ object BingoPrng {
         WinningLine("Column 3 (Vertical)", "vertical", listOf(2, 7, 12, 17, 22)),
         WinningLine("Column 4 (Vertical)", "vertical", listOf(3, 8, 13, 18, 23)),
         WinningLine("Column 5 (Vertical)", "vertical", listOf(4, 9, 14, 19, 24)),
-        WinningLine("Main Diagonal (↘)", "diagonal", listOf(0, 6, 12, 18, 24)),
-        WinningLine("Anti-Diagonal (↙)", "diagonal", listOf(4, 8, 12, 16, 20))
+        WinningLine("Main Diagonal (â†˜)", "diagonal", listOf(0, 6, 12, 18, 24)),
+        WinningLine("Anti-Diagonal (â†™)", "diagonal", listOf(4, 8, 12, 16, 20))
     )
 
     private val secureRandom = SecureRandom()

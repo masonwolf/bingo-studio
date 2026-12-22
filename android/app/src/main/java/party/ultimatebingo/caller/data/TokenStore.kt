@@ -1,4 +1,4 @@
-package com.bingostudio.caller.data
+package party.ultimatebingo.caller.data
 
 import android.content.Context
 import kotlinx.serialization.encodeToString

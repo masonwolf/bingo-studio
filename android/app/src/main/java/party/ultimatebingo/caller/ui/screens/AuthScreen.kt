@@ -1,4 +1,4 @@
-package com.bingostudio.caller.ui.screens
+package party.ultimatebingo.caller.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -38,7 +38,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.bingostudio.caller.ui.theme.BingoColors
+import party.ultimatebingo.caller.ui.theme.BingoColors
 
 @Composable
 fun AuthScreen(
@@ -88,7 +88,7 @@ fun AuthScreen(
                 }
 
                 Spacer(Modifier.height(12.dp))
-                Text("Bingo Studio Caller", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = BingoColors.Text)
+                Text("Ultimate Bingo", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = BingoColors.Text)
                 Spacer(Modifier.height(4.dp))
                 Text(
                     "Sign in to call live games, cast to Chromecast TVs, and verify player cards.",

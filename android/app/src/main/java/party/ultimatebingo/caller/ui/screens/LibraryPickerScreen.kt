@@ -1,4 +1,4 @@
-package com.bingostudio.caller.ui.screens
+package party.ultimatebingo.caller.ui.screens
 
 import android.view.ContextThemeWrapper
 import androidx.compose.foundation.background
@@ -56,16 +56,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.mediarouter.app.MediaRouteButton
-import com.bingostudio.caller.R
-import com.bingostudio.caller.cast.CastUiState
-import com.bingostudio.caller.core.BingoLibrary
-import com.bingostudio.caller.core.BingoPrng
-import com.bingostudio.caller.core.CatalogPackSummary
-import com.bingostudio.caller.core.GameSession
-import com.bingostudio.caller.ui.CallerUiState
-import com.bingostudio.caller.ui.theme.BingoColors
-import com.bingostudio.caller.ui.theme.contrastTextFor
-import com.bingostudio.caller.ui.theme.parseHexColor
+import party.ultimatebingo.caller.R
+import party.ultimatebingo.caller.cast.CastUiState
+import party.ultimatebingo.caller.core.BingoLibrary
+import party.ultimatebingo.caller.core.BingoPrng
+import party.ultimatebingo.caller.core.CatalogPackSummary
+import party.ultimatebingo.caller.core.GameSession
+import party.ultimatebingo.caller.ui.CallerUiState
+import party.ultimatebingo.caller.ui.theme.BingoColors
+import party.ultimatebingo.caller.ui.theme.contrastTextFor
+import party.ultimatebingo.caller.ui.theme.parseHexColor
 import com.google.android.gms.cast.framework.CastButtonFactory
 
 @Composable
@@ -156,14 +156,14 @@ fun LibraryPickerScreen(
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                "Live Session ${sess.code} — ${sess.libraryName}",
+                                "Live Session ${sess.code} â€” ${sess.libraryName}",
                                 fontWeight = FontWeight.ExtraBold,
                                 color = Color(0xFFD1FAE5),
                                 fontSize = 14.5.sp
                             )
                         }
                         Text(
-                            "${sess.drawnCount} drawn · ${sess.seedCounts.mobile} phone card(s) · ${if (sess.started) "In Progress" else "Open for Joins"}",
+                            "${sess.drawnCount} drawn Â· ${sess.seedCounts.mobile} phone card(s) Â· ${if (sess.started) "In Progress" else "Open for Joins"}",
                             color = BingoColors.Muted,
                             fontSize = 12.5.sp
                         )
@@ -240,7 +240,7 @@ fun LibraryPickerScreen(
                         // Show library name cleanly without distracting fingerprint
                         Text(lib.name, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp, color = BingoColors.Text)
                         Text(
-                            "${lib.items.size} items · ${if (lib.hasFreeSpace) "FREE space ON" else "25 labels (no FREE)"} · ${lib.paperSeeds.size} paper seeds",
+                            "${lib.items.size} items Â· ${if (lib.hasFreeSpace) "FREE space ON" else "25 labels (no FREE)"} Â· ${lib.paperSeeds.size} paper seeds",
                             fontSize = 12.5.sp,
                             color = BingoColors.Muted
                         )

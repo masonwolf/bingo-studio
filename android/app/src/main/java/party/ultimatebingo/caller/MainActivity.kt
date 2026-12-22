@@ -1,4 +1,4 @@
-package com.bingostudio.caller
+package party.ultimatebingo.caller
 
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -27,14 +27,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.sp
-import com.bingostudio.caller.data.TokenStore
-import com.bingostudio.caller.ui.AppScreen
-import com.bingostudio.caller.ui.CallerViewModel
-import com.bingostudio.caller.ui.screens.AuthScreen
-import com.bingostudio.caller.ui.screens.LibraryPickerScreen
-import com.bingostudio.caller.ui.screens.LiveCallerScreen
-import com.bingostudio.caller.ui.theme.BingoColors
-import com.bingostudio.caller.ui.theme.BingoStudioTheme
+import party.ultimatebingo.caller.data.TokenStore
+import party.ultimatebingo.caller.ui.AppScreen
+import party.ultimatebingo.caller.ui.CallerViewModel
+import party.ultimatebingo.caller.ui.screens.AuthScreen
+import party.ultimatebingo.caller.ui.screens.LibraryPickerScreen
+import party.ultimatebingo.caller.ui.screens.LiveCallerScreen
+import party.ultimatebingo.caller.ui.theme.BingoColors
+import party.ultimatebingo.caller.ui.theme.BingoStudioTheme
 
 class MainActivity : AppCompatActivity() {
 
