@@ -33,6 +33,7 @@ final class AdminRepo
             'usersTotal' => (int)$pdo->query('SELECT COUNT(*) FROM users')->fetchColumn(),
             'usersActive' => (int)$pdo->query("SELECT COUNT(*) FROM users WHERE status = 'active'")->fetchColumn(),
             'usersSuspended' => (int)$pdo->query("SELECT COUNT(*) FROM users WHERE status = 'suspended'")->fetchColumn(),
+            'usersPro' => (int)$pdo->query("SELECT COUNT(*) FROM users WHERE plan = 'pro' OR role = 'owner'")->fetchColumn(),
             'librariesTotal' => (int)$pdo->query('SELECT COUNT(*) FROM libraries')->fetchColumn(),
             'catalogPacksTotal' => (int)$pdo->query('SELECT COUNT(*) FROM catalog_packs')->fetchColumn(),
             'catalogPacksPublished' => (int)$pdo->query('SELECT COUNT(*) FROM catalog_packs WHERE is_published = 1')->fetchColumn(),
@@ -52,6 +53,8 @@ final class AdminRepo
                 u.email,
                 u.username,
                 u.role,
+                u.plan,
+                u.plan_purchased_at,
                 u.status,
                 u.max_libraries,
                 u.stripe_onboarding_complete,
@@ -71,6 +74,8 @@ final class AdminRepo
                 'email' => (string)$r['email'],
                 'username' => (string)$r['username'],
                 'role' => (string)$r['role'],
+                'plan' => ((string)$r['role'] === 'owner') ? 'pro' : ((($r['plan'] ?? 'free') === 'pro') ? 'pro' : 'free'),
+                'planPurchasedAt' => $r['plan_purchased_at'] ?? null,
                 'status' => (string)$r['status'],
                 'maxLibraries' => (int)$r['max_libraries'],
                 'stripeOnboardingComplete' => !empty($r['stripe_onboarding_complete']),
@@ -126,6 +131,20 @@ final class AdminRepo
                 $rev = $pdo->prepare('UPDATE user_api_tokens SET revoked_at = UTC_TIMESTAMP() WHERE user_id = :uid AND revoked_at IS NULL');
                 $rev->execute([':uid' => $targetId]);
             }
+        }
+
+        if (isset($body['plan']) && is_string($body['plan'])) {
+            $newPlan = strtolower(trim($body['plan']));
+            if (!in_array($newPlan, ['free', 'pro'], true)) {
+                Http::json(400, ['ok' => false, 'error' => 'Plan must be free or pro.']);
+            }
+            if ((string)$target['role'] === 'owner' && $newPlan !== 'pro') {
+                Http::json(400, ['ok' => false, 'error' => 'Owner accounts always have Pro entitlements.']);
+            }
+            $updates[] = 'plan = :plan';
+            $updates[] = ($newPlan === 'pro') ? 'plan_purchased_at = COALESCE(plan_purchased_at, UTC_TIMESTAMP())' : 'plan_purchased_at = NULL';
+            $params[':plan'] = $newPlan;
+            $audit['plan'] = $newPlan;
         }
 
         if (isset($body['maxLibraries'])) {

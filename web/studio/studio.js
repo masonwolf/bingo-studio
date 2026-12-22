@@ -20,6 +20,8 @@
   const state = {
     user: null,
     defaultCastAppId: '',
+    studioAdConfig: { adsenseClient: '', adsenseSlot: '' },
+    adSlotMounted: false,
     libraries: [],
     activeLibId: null,
     catalogPacks: [],
@@ -60,6 +62,87 @@
 
   function isOwnerUser() {
     return Boolean(state.user && state.user.role === 'owner');
+  }
+
+  function isProUser() {
+    if (!state.user) return false;
+    if (state.user.role === 'owner') return true;
+    if (state.user.entitlements && typeof state.user.entitlements.isPro === 'boolean') {
+      return state.user.entitlements.isPro;
+    }
+    return state.user.plan === 'pro';
+  }
+
+  function openProUpgradeModal() {
+    $('proUpgradeModal').style.display = 'flex';
+  }
+
+  function syncPlanUi() {
+    const pro = isProUser();
+    const owner = isOwnerUser();
+
+    // Topbar plan badge
+    const pill = $('planPill');
+    pill.className = 'btn btn-sm ' + (pro ? 'plan-pill-pro' : 'plan-pill-free');
+    pill.textContent = owner ? '⭐ Pro (Owner)' : (pro ? '⭐ Pro' : 'Free · Upgrade');
+    pill.title = pro ? 'Lifetime Pro license active (zero ads, paper PDFs & digital card sales unlocked)' : 'Free plan — click to see Lifetime Pro benefits';
+
+    // Tab 2 Designer Pro badge & PDF gate
+    $('tabDesignerProLock').style.display = pro ? 'none' : 'inline-block';
+    $('designerProGateBanner').style.display = pro ? 'none' : 'flex';
+    const pdfBtn = $('btnGeneratePdf');
+    pdfBtn.textContent = pro ? '📄 Generate PDF' : '🔒 Pro Required — Generate PDF';
+    pdfBtn.className = pro ? 'btn btn-primary' : 'btn btn-warn';
+    $('pdfCardCount').disabled = !pro;
+
+    // Tab 4 Settings Plan Card & Pricing gate
+    $('settingsPlanBadge').textContent = owner ? '⭐ Pro (Owner)' : (pro ? '⭐ Lifetime Pro' : 'Free Plan');
+    $('settingsPlanDesc').textContent = pro
+      ? 'Lifetime Pro license active — zero ads, unlimited printable paper card PDFs, and digital card sales ($0.00 fee up to $4.99; 10% at $5.00+).'
+      : 'Free plan for personal parties & events — ad-supported in Studio (zero ads in Player View, Audience Display, or Cast TV).';
+    $('settingsUpgradeRow').style.display = pro ? 'none' : 'flex';
+
+    $('pricingProGateBanner').style.display = pro ? 'none' : 'flex';
+    $('gameCardPrice').disabled = !pro;
+    $('btnSetCardFree').disabled = !pro;
+    if (!pro) {
+      state.displayConfig.cardPriceCents = 0;
+      $('gameCardPrice').value = '0.00';
+    }
+
+    // Studio-only Ad Banner (ONLY for Free accounts; NEVER shown in Player View, Audience Display, or Cast TV)
+    const adWrap = $('studioAdBanner');
+    const adSlot = $('studioAdSlot');
+    if (pro) {
+      adWrap.style.display = 'none';
+      adSlot.innerHTML = '';
+      state.adSlotMounted = false;
+    } else {
+      adWrap.style.display = 'block';
+      if (!state.adSlotMounted) {
+        state.adSlotMounted = true;
+        const cfg = state.studioAdConfig || {};
+        if (cfg.adsenseClient && cfg.adsenseSlot) {
+          adSlot.innerHTML =
+            '<ins class="adsbygoogle" style="display:block; width:100%;" ' +
+            'data-ad-client="' + esc(cfg.adsenseClient) + '" ' +
+            'data-ad-slot="' + esc(cfg.adsenseSlot) + '" ' +
+            'data-ad-format="horizontal" data-full-width-responsive="true"></ins>';
+          if (!document.querySelector('script[data-bingo-adsense]')) {
+            const sc = document.createElement('script');
+            sc.async = true;
+            sc.src = 'https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=' + encodeURIComponent(cfg.adsenseClient);
+            sc.crossOrigin = 'anonymous';
+            sc.setAttribute('data-bingo-adsense', '1');
+            document.head.appendChild(sc);
+          }
+          try { (window.adsbygoogle = window.adsbygoogle || []).push({}); } catch (e) {}
+        } else {
+          adSlot.innerHTML =
+            '<div><strong>Studio Ad Slot (Free Plan)</strong> — Ads appear only here in Web Studio, never on Player phones, Audience Display, or Cast TV.</div>';
+        }
+      }
+    }
   }
 
   function isAllowedImageRef(val) {
@@ -497,6 +580,7 @@
     const lib = getActiveLib();
     const hasLib = Boolean(lib);
     $('noLibsEmptyState').style.display = hasLib ? 'none' : 'block';
+    $('libFreeSpaceWrap').style.display = hasLib ? 'flex' : 'none';
     $('columnsBarCard').style.display = hasLib ? 'block' : 'none';
     $('libraryEditorWrap').style.display = hasLib ? 'grid' : 'none';
     $('btnDupLib').disabled = !hasLib;
@@ -509,6 +593,7 @@
       renderSessionBanners();
       return;
     }
+    $('libFreeSpaceToggle').checked = Boolean(lib.hasFreeSpace);
     renderSessionBanners();
 
     const items = lib.items || [];
@@ -816,6 +901,10 @@
   }
 
   async function handleGeneratePdf() {
+    if (!isProUser()) {
+      openProUpgradeModal();
+      return;
+    }
     const lib = getActiveLib();
     if (!lib) return;
     const items = (lib.items || []).map((it) => ({
@@ -1017,20 +1106,24 @@
   }
 
   // ==================== LIVE MYSQL SESSIONS & PHONE CARDS ====================
-  const MIN_PAID_PRICE_CENTS = 200; // $2.00 minimum when not free
+  const MIN_PAID_PRICE_CENTS = 100; // $1.00 minimum when not free (Pro only)
+  const FEE_THRESHOLD_CENTS = 500;  // $0.00 platform fee up to $4.99; 10% at $5.00+
 
   function calculatePlatformFeePerCardCents(cardPriceCents) {
-    if (cardPriceCents <= 0 || isOwnerUser()) return 0;
-    return Math.max(100, Math.round(cardPriceCents * 0.10));
+    if (cardPriceCents < FEE_THRESHOLD_CENTS || isOwnerUser()) return 0;
+    return Math.round(cardPriceCents * 0.10);
   }
 
   function readPricingInputs(enforceMin) {
-    const rawPrice = parseFloat($('gameCardPrice').value);
-    let priceCents = Number.isFinite(rawPrice) ? Math.max(0, Math.min(50000, Math.round(rawPrice * 100))) : 0;
+    let priceCents = 0;
     let belowMin = false;
-    if (priceCents > 0 && priceCents < MIN_PAID_PRICE_CENTS) {
-      belowMin = true;
-      if (enforceMin) priceCents = MIN_PAID_PRICE_CENTS;
+    if (isProUser()) {
+      const rawPrice = parseFloat($('gameCardPrice').value);
+      priceCents = Number.isFinite(rawPrice) ? Math.max(0, Math.min(50000, Math.round(rawPrice * 100))) : 0;
+      if (priceCents > 0 && priceCents < MIN_PAID_PRICE_CENTS) {
+        belowMin = true;
+        if (enforceMin) priceCents = MIN_PAID_PRICE_CENTS;
+      }
     }
     const rawMax = parseInt($('gameMaxCardsPerPlayer').value, 10);
     const maxCards = Number.isFinite(rawMax) ? Math.max(1, Math.min(20, rawMax)) : 1;
@@ -1045,14 +1138,19 @@
 
     if (policyEl) {
       policyEl.textContent = isOwnerUser()
-        ? 'Owner account: $0.00 platform fee on your own games. Free games are always free; paid cards have a $2.00 minimum. Other hosts pay the greater of $1.00 or 10% per card.'
-        : 'Free games are always free. Paid cards require a $2.00 minimum. Platform fee is the greater of $1.00 or 10% per card; you keep the rest after Stripe processing fees.';
+        ? 'Owner account: $0.00 platform fee on your own games. Pro hosts pay $0.00 platform fee on digital cards up to $4.99 and 10% on cards priced $5.00+ ($1.00 min).'
+        : 'Free games are always free. Pro hosts can sell digital cards starting at $1.00: $0.00 platform fee up to $4.99, and 10% platform fee on cards priced $5.00 or more (plus standard Stripe processing).';
     }
 
     if (el) {
-      if (p.belowMin) {
+      if (!isProUser()) {
+        el.className = 'status-banner ok';
+        el.textContent = p.maxCardsPerPlayer === 1
+          ? 'Free Plan ($0.00) — each phone receives 1 free digital card. Upgrade to Lifetime Pro to sell digital cards.'
+          : ('Free Plan ($0.00) — each phone receives ' + p.maxCardsPerPlayer + ' free digital cards. Upgrade to Lifetime Pro to sell digital cards.');
+      } else if (p.belowMin) {
         el.className = 'status-banner warn';
-        el.textContent = 'Minimum paid card price is $2.00 — this will be adjusted to $2.00 (or click Free for $0.00).';
+        el.textContent = 'Minimum paid card price is $1.00 — this will be adjusted to $1.00 (or click Free for $0.00).';
       } else if (p.cardPriceCents === 0) {
         el.className = 'status-banner ok';
         el.textContent = p.maxCardsPerPlayer === 1
@@ -1062,17 +1160,24 @@
         el.className = 'status-banner info';
         const fee = calculatePlatformFeePerCardCents(p.cardPriceCents);
         const hostShare = Math.max(0, p.cardPriceCents - fee);
-        const feeText = isOwnerUser()
-          ? 'Owner account: $0.00 platform fee'
-          : ('Platform fee: ' + formatUsdCents(fee) + '/card (' + (fee > 100 ? '10%' : '$1.00 min') + ') · Host receives ' + formatUsdCents(hostShare) + '/card before Stripe processing');
+        let feeText;
+        if (isOwnerUser()) {
+          feeText = 'Owner account: $0.00 platform fee';
+        } else if (fee === 0) {
+          feeText = '$0.00 platform fee (under $5.00) · Host keeps 100% before Stripe processing';
+        } else {
+          feeText = 'Platform fee: ' + formatUsdCents(fee) + '/card (10% at $5.00+) · Host receives ' + formatUsdCents(hostShare) + '/card before Stripe processing';
+        }
         el.textContent = 'Paid (' + formatUsdCents(p.cardPriceCents) + ' / card · up to ' + p.maxCardsPerPlayer + ' card' + (p.maxCardsPerPlayer === 1 ? '' : 's') + '/phone) — ' + feeText + '.';
       }
     }
 
     if (callerSummaryEl) {
-      const effectivePrice = (state.activeSession && typeof state.activeSession.cardPriceCents === 'number')
-        ? state.activeSession.cardPriceCents
-        : (p.belowMin ? MIN_PAID_PRICE_CENTS : p.cardPriceCents);
+      const effectivePrice = !isProUser()
+        ? 0
+        : ((state.activeSession && typeof state.activeSession.cardPriceCents === 'number')
+            ? state.activeSession.cardPriceCents
+            : (p.belowMin ? MIN_PAID_PRICE_CENTS : p.cardPriceCents));
       const effectiveMax = (state.activeSession && state.activeSession.maxCardsPerPlayer)
         ? state.activeSession.maxCardsPerPlayer
         : p.maxCardsPerPlayer;
@@ -2126,6 +2231,7 @@
     if (state.user.displaySettings) {
       state.displayConfig = Object.assign(state.displayConfig, state.user.displaySettings);
     }
+    syncPlanUi();
     syncDisplaySettingsUI();
     configureCastSender();
 
@@ -2178,6 +2284,7 @@
       const me = await Api.request('/auth/me');
       Api.setCsrfToken(me.csrfToken || null);
       state.defaultCastAppId = me.defaultCastAppId || '';
+      state.studioAdConfig = me.studioAdConfig || { adsenseClient: '', adsenseSlot: '' };
       if (me.authenticated && me.user) {
         state.user = me.user;
         await enterStudio();
@@ -2267,6 +2374,9 @@
     state.activeSession = null;
     state.sessionIssuedSeeds = {};
     $('navTabCatalog').style.display = 'none';
+    $('studioAdBanner').style.display = 'none';
+    $('studioAdSlot').innerHTML = '';
+    state.adSlotMounted = false;
     await boot();
   });
 
@@ -2974,21 +3084,42 @@
     });
   }
 
-  $('tplFreeSpace').addEventListener('change', () => {
+  function toggleActiveLibFreeSpace(nextChecked) {
     const lib = getActiveLib();
     if (!lib) return;
     if (!confirmSeedInvalidationIfNeeded('Toggling FREE Center Space')) {
       $('tplFreeSpace').checked = Boolean(lib.hasFreeSpace);
+      $('libFreeSpaceToggle').checked = Boolean(lib.hasFreeSpace);
       return;
     }
-    lib.hasFreeSpace = $('tplFreeSpace').checked;
+    lib.hasFreeSpace = Boolean(nextChecked);
+    $('tplFreeSpace').checked = lib.hasFreeSpace;
+    $('libFreeSpaceToggle').checked = lib.hasFreeSpace;
     lib.template = Object.assign(getEffectiveTemplate(lib), { freeSpace: lib.hasFreeSpace });
     renderDesignerPreview();
     renderLibraryTab();
     renderCallerTab();
     scheduleLibrarySave(true);
     broadcastDisplayState();
+  }
+
+  $('tplFreeSpace').addEventListener('change', () => toggleActiveLibFreeSpace($('tplFreeSpace').checked));
+  $('libFreeSpaceToggle').addEventListener('change', () => toggleActiveLibFreeSpace($('libFreeSpaceToggle').checked));
+
+  // Plan & Upgrade modal listeners
+  $('planPill').addEventListener('click', () => {
+    if (isProUser()) {
+      switchTab('settings');
+    } else {
+      openProUpgradeModal();
+    }
   });
+  $('btnDesignerUpgradePro').addEventListener('click', openProUpgradeModal);
+  $('btnSettingsUpgradePro').addEventListener('click', openProUpgradeModal);
+  $('btnPricingUpgradePro').addEventListener('click', openProUpgradeModal);
+  $('btnAdUpgradePro').addEventListener('click', openProUpgradeModal);
+  $('btnCloseProModal').addEventListener('click', () => { $('proUpgradeModal').style.display = 'none'; });
+  $('btnProModalDone').addEventListener('click', () => { $('proUpgradeModal').style.display = 'none'; });
 
   bindTemplateField('tplFreeText', 'freeText');
   bindTemplateField('tplFreeBg', 'freeBgColor');
@@ -3101,7 +3232,7 @@
     state.displayConfig.cardPriceCents = p.cardPriceCents;
     state.displayConfig.maxCardsPerPlayer = p.maxCardsPerPlayer;
     if (showMinToast && p.belowMin) {
-      toast('Paid cards require a minimum price of $2.00 (click Free for $0.00).', 'err');
+      toast('Paid cards require a minimum price of $1.00 (click Free for $0.00).', 'err');
     }
     updatePricingSummaryHint();
     scheduleDisplaySettingsSave();

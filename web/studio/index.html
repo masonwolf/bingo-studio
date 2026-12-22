@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Bingo Studio</title>
-  <link rel="stylesheet" href="studio.css?v=3" />
+  <link rel="stylesheet" href="studio.css?v=4" />
 </head>
 <body class="auth-locked">
   <!-- Multi-User Sign In / Create Account Gate -->
@@ -71,7 +71,7 @@
           1. Library <span id="tabLibraryCount" class="tab-badge">0</span>
         </button>
         <button class="nav-tab" data-tab="designer" role="tab" aria-selected="false">
-          2. Card Designer &amp; PDF
+          2. Card Designer &amp; PDF <span id="tabDesignerProLock" class="tab-badge tab-badge-pro" style="display:none;">PRO</span>
         </button>
         <button class="nav-tab" data-tab="caller" role="tab" aria-selected="false">
           3. Live Caller <span id="tabDrawnCount" class="tab-badge">0</span>
@@ -88,6 +88,7 @@
         <div class="library-pill" title="Active library">
           <span id="topbarLibName"><strong>No Library</strong></span>
         </div>
+        <button id="planPill" class="btn btn-sm plan-pill-free" type="button" title="View plan details">Free Plan</button>
         <a id="linkOwnerAdmin" class="btn btn-sm btn-warn" href="../admin/" style="display:none; text-decoration:none;">👑 Admin</a>
         <span id="userPill" class="user-pill">user</span>
         <button id="btnSignOut" class="btn btn-sm btn-ghost" type="button">Sign Out</button>
@@ -113,6 +114,13 @@
 
           <div id="libraryStatusBanner" class="status-banner info" style="margin-top:12px;">
             <span id="libraryStatusText">Create a library or import a starter pack from the Shared Catalog to begin.</span>
+          </div>
+
+          <div id="libFreeSpaceWrap" style="display:none; margin-top:10px; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+            <label class="checkbox-row">
+              <input id="libFreeSpaceToggle" type="checkbox" checked />
+              <span><strong>FREE Center Space</strong> (24 labels + FREE; uncheck for all 25 labels)</span>
+            </label>
           </div>
 
           <div id="libraryResumeBanner" class="active-session-banner" style="display:none; margin-top:10px;">
@@ -366,6 +374,13 @@
             </div>
 
             <div class="card">
+              <div id="designerProGateBanner" class="pro-gate-banner" style="display:none; margin-bottom:14px;">
+                <div>
+                  <strong>⭐ Pro Feature — Printable Paper Card PDFs</strong>
+                  <div class="card-desc">Free accounts include unlimited free digital phone games. Unlock printable paper card PDFs, paper seed verification, zero ads, and digital card sales with a one-time Pro license.</div>
+                </div>
+                <button id="btnDesignerUpgradePro" class="btn btn-sm btn-warn" type="button">Upgrade to Pro</button>
+              </div>
               <div class="card-header">
                 <div>
                   <h2 class="card-title">Generate Printable PDF</h2>
@@ -562,6 +577,42 @@
       <!-- ==================== TAB 4: GLOBAL SETTINGS ==================== -->
       <section id="panel-settings" class="tab-panel" role="tabpanel">
         <div class="settings-layout">
+          <div id="settingsPlanCard" class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">⭐ Account Plan &amp; License</h2>
+                <p id="settingsPlanDesc" class="card-desc">Free plan for personal parties &amp; events (ad-supported in Studio; zero ads for players).</p>
+              </div>
+              <span id="settingsPlanBadge" class="user-pill">Free Plan</span>
+            </div>
+            <div class="plan-compare-grid">
+              <div class="plan-col">
+                <strong>Free — Parties &amp; Personal Events</strong>
+                <ul>
+                  <li>Unlimited free digital phone games (QR join)</li>
+                  <li>Audience Display &amp; Chromecast casting</li>
+                  <li>Custom libraries &amp; Shared Catalog packs</li>
+                  <li>Ad-supported in Web Studio (zero ads in Player View)</li>
+                  <li class="muted-li">No paper card PDF generation or paid digital cards</li>
+                </ul>
+              </div>
+              <div class="plan-col plan-col-pro">
+                <strong>⭐ Pro — One-Time Lifetime Business License</strong>
+                <ul>
+                  <li>Zero ads anywhere in Studio</li>
+                  <li>Unlimited printable Paper Card PDFs (keep 100% of cash/door sales)</li>
+                  <li>Sell digital phone cards from $1.00+ via Stripe</li>
+                  <li><strong>$0.00 platform fee</strong> on digital cards up to $4.99</li>
+                  <li><strong>10% platform fee</strong> only on digital cards priced $5.00+</li>
+                </ul>
+              </div>
+            </div>
+            <div id="settingsUpgradeRow" style="margin-top:12px; display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+              <button id="btnSettingsUpgradePro" class="btn btn-warn" type="button">⭐ Upgrade to Lifetime Pro</button>
+              <span class="card-desc" style="margin:0;">One-time web purchase via Stripe — works automatically in Web Studio &amp; Android Caller.</span>
+            </div>
+          </div>
+
           <div class="card">
             <div class="card-header">
               <div>
@@ -663,14 +714,22 @@
             <div class="card-header">
               <div>
                 <h2 class="card-title">💳 Digital Card Pricing &amp; Payments</h2>
-                <p id="settingsPricingPolicyDesc" class="card-desc">Free games are always free. Paid cards require a $2.00 minimum. Platform fee is the greater of $1.00 or 10% per card; you keep the rest after Stripe processing fees.</p>
+                <p id="settingsPricingPolicyDesc" class="card-desc">Free games are always free. Pro hosts can sell digital cards starting at $1.00: $0.00 platform fee up to $4.99, and 10% platform fee at $5.00 or more (plus standard Stripe processing).</p>
               </div>
               <span class="user-pill">Stripe: Not Connected</span>
             </div>
 
+            <div id="pricingProGateBanner" class="pro-gate-banner" style="display:none; margin-bottom:12px;">
+              <div>
+                <strong>⭐ Pro Required to Sell Digital Cards</strong>
+                <div class="card-desc">Free accounts host free ($0.00) digital games. Upgrade to a one-time Pro license to sell cards ($0 platform fee up to $4.99; 10% at $5.00+).</div>
+              </div>
+              <button id="btnPricingUpgradePro" class="btn btn-sm btn-warn" type="button">Upgrade to Pro</button>
+            </div>
+
             <div class="form-grid-2" style="margin-bottom:10px;">
               <div class="field">
-                <label for="gameCardPrice">Price per Card ($ USD · $0.00 Free or $2.00 min)</label>
+                <label for="gameCardPrice">Price per Card ($ USD · $0.00 Free or $1.00 min)</label>
                 <div style="display:flex; gap:6px; align-items:center;">
                   <input id="gameCardPrice" class="input" type="number" min="0" max="500" step="0.25" value="0.00" />
                   <button id="btnSetCardFree" class="btn btn-sm" type="button" title="Set cards to Free ($0.00)">Free</button>
@@ -869,7 +928,46 @@
           </div>
         </div>
       </section>
+
+      <!-- Studio-only Ad Slot (Rendered ONLY for Free accounts; NEVER shown in Player View, Audience Display, or Cast TV) -->
+      <aside id="studioAdBanner" class="studio-ad-banner" style="display:none;" aria-label="Advertisement">
+        <div class="studio-ad-meta">
+          <span class="studio-ad-tag">Sponsored · Free Plan</span>
+          <button id="btnAdUpgradePro" class="btn btn-sm btn-ghost" type="button" style="padding:2px 8px; font-size:11.5px; color:#fcd34d;">Remove ads forever with Pro →</button>
+        </div>
+        <div id="studioAdSlot" class="studio-ad-slot"></div>
+      </aside>
     </main>
+  </div>
+
+  <!-- One-Time Lifetime Pro License Modal -->
+  <div id="proUpgradeModal" class="modal-backdrop" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="proUpgradeTitle">
+    <div class="modal-card">
+      <div class="card-header">
+        <div>
+          <h2 id="proUpgradeTitle" class="card-title">⭐ Upgrade to Bingo Studio Pro</h2>
+          <p class="card-desc">One-time lifetime business license — no monthly subscription.</p>
+        </div>
+        <button id="btnCloseProModal" class="btn btn-sm btn-ghost" type="button">✕</button>
+      </div>
+      <div class="stack-form">
+        <div class="status-banner ok">
+          <strong>What's included forever:</strong>
+          <ul style="margin:6px 0 0 18px; padding:0; font-weight:500; line-height:1.5;">
+            <li><strong>Zero ads</strong> in Web Studio</li>
+            <li><strong>Printable Paper Card PDFs</strong> &amp; registered paper seeds (0% fee on paper sales)</li>
+            <li><strong>Sell Digital Phone Cards</strong> ($1.00 min) — <strong>$0.00 platform fee</strong> up to $4.99, and <strong>10%</strong> only on cards $5.00+</li>
+          </ul>
+        </div>
+        <p class="card-desc" style="margin:0;">
+          Self-serve Stripe one-time checkout is coming in Milestone 7. Until Stripe checkout goes live, the site administrator can activate Pro on your account from the Owner Admin panel.
+        </p>
+        <div style="display:flex; justify-content:flex-end; gap:8px;">
+          <button id="btnProModalDone" class="btn btn-sm" type="button">Close</button>
+          <button id="btnProStripeCheckout" class="btn btn-warn" type="button" disabled>Buy Lifetime Pro (Stripe — Coming Soon)</button>
+        </div>
+      </div>
+    </div>
   </div>
 
   <!-- Shared Catalog Modal -->
@@ -944,6 +1042,6 @@
   <script src="../shared/qr.js?v=1"></script>
   <script src="../shared/sync.js?v=2"></script>
   <script src="../shared/cast-sender.js?v=2"></script>
-  <script src="studio.js?v=16"></script>
+  <script src="studio.js?v=17"></script>
 </body>
 </html>

@@ -192,11 +192,28 @@ final class Auth
     }
 
     /**
+     * Returns true if the user has Pro entitlements (Owner accounts are always Pro).
+     *
+     * @param array<string, mixed> $user
+     */
+    public static function isProUser(array $user): bool
+    {
+        if (($user['role'] ?? 'user') === 'owner') {
+            return true;
+        }
+        return ($user['plan'] ?? 'free') === 'pro';
+    }
+
+    /**
      * @param array<string, mixed> $row
      * @return array<string, mixed>
      */
     public static function publicUser(array $row): array
     {
+        $role = (string)($row['role'] ?? 'user');
+        $plan = ($role === 'owner') ? 'pro' : ((($row['plan'] ?? 'free') === 'pro') ? 'pro' : 'free');
+        $isPro = ($plan === 'pro');
+
         $disp = null;
         if (!empty($row['display_settings_json']) && is_string($row['display_settings_json'])) {
             $parsed = json_decode($row['display_settings_json'], true);
@@ -208,10 +225,18 @@ final class Auth
             'id' => (int)$row['id'],
             'email' => (string)$row['email'],
             'username' => (string)$row['username'],
-            'role' => (string)$row['role'],
+            'role' => $role,
+            'plan' => $plan,
+            'planPurchasedAt' => $row['plan_purchased_at'] ?? null,
+            'entitlements' => [
+                'isPro' => $isPro,
+                'showStudioAds' => !$isPro,
+                'canPrintPaperCards' => $isPro,
+                'canSellDigitalCards' => $isPro,
+            ],
             'status' => (string)$row['status'],
             'maxLibraries' => (int)$row['max_libraries'],
-            'displaySettings' => self::normalizeDisplaySettings($disp),
+            'displaySettings' => self::normalizeDisplaySettings($disp, $isPro),
             'stripeOnboardingComplete' => !empty($row['stripe_onboarding_complete']),
             'lastLoginAt' => $row['last_login_at'] ?? null,
             'createdAt' => $row['created_at'] ?? null,
@@ -225,7 +250,7 @@ final class Auth
      * @param array<string, mixed>|null $raw
      * @return array<string, mixed>
      */
-    public static function normalizeDisplaySettings(?array $raw): array
+    public static function normalizeDisplaySettings(?array $raw, bool $canSellDigitalCards = true): array
     {
         $in = is_array($raw) ? $raw : [];
         $theme = in_array(($in['theme'] ?? 'dark'), ['dark', 'light', 'hall'], true) ? (string)$in['theme'] : 'dark';
@@ -253,10 +278,10 @@ final class Auth
         $noBingoMsg = mb_substr($noBingoMsg, 0, 40);
 
         $priceCents = isset($in['cardPriceCents']) ? (int)$in['cardPriceCents'] : 0;
-        if ($priceCents <= 0) {
+        if (!$canSellDigitalCards || $priceCents <= 0) {
             $priceCents = 0;
-        } elseif ($priceCents < 200) {
-            $priceCents = 200; // Minimum $2.00 for paid cards
+        } elseif ($priceCents < SessionRepo::MIN_PAID_CARD_PRICE_CENTS) {
+            $priceCents = SessionRepo::MIN_PAID_CARD_PRICE_CENTS; // Minimum $1.00 for paid cards
         } elseif ($priceCents > 50000) {
             $priceCents = 50000;
         }
@@ -360,17 +385,19 @@ final class Auth
 
             $userCount = (int)$pdo->query('SELECT COUNT(*) FROM users FOR UPDATE')->fetchColumn();
             $role = ($userCount === 0) ? 'owner' : 'user';
+            $plan = ($role === 'owner') ? 'pro' : 'free';
             $maxLibs = ($role === 'owner') ? 500 : 25;
 
             $ins = $pdo->prepare(
-                'INSERT INTO users (email, username, password_hash, role, status, max_libraries, display_settings_json, last_login_at)
-                 VALUES (:email, :username, :hash, :role, \'active\', :max_libs, :disp, UTC_TIMESTAMP())'
+                'INSERT INTO users (email, username, password_hash, role, plan, status, max_libraries, display_settings_json, last_login_at)
+                 VALUES (:email, :username, :hash, :role, :plan, \'active\', :max_libs, :disp, UTC_TIMESTAMP())'
             );
             $ins->execute([
                 ':email' => $email,
                 ':username' => $username,
                 ':hash' => $hash,
                 ':role' => $role,
+                ':plan' => $plan,
                 ':max_libs' => $maxLibs,
                 ':disp' => $defaultDisplay,
             ]);

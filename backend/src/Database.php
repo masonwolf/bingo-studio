@@ -40,4 +40,29 @@ final class Database
 
         return self::$pdo;
     }
+
+    /**
+     * Idempotently applies Migration 002 (users.plan, plan_purchased_at, stripe_customer_id)
+     * if missing on an existing database. Safe to call from /health.
+     */
+    public static function ensurePlanSchema(PDO $pdo): bool
+    {
+        $cols = [];
+        foreach ($pdo->query('SHOW COLUMNS FROM users')->fetchAll() as $c) {
+            if (isset($c['Field'])) {
+                $cols[(string)$c['Field']] = true;
+            }
+        }
+        if (!isset($cols['plan'])) {
+            $pdo->exec("ALTER TABLE users ADD COLUMN plan ENUM('free', 'pro') NOT NULL DEFAULT 'free' AFTER role");
+            $pdo->exec("UPDATE users SET plan = 'pro' WHERE role = 'owner'");
+        }
+        if (!isset($cols['plan_purchased_at'])) {
+            $pdo->exec('ALTER TABLE users ADD COLUMN plan_purchased_at DATETIME NULL AFTER plan');
+        }
+        if (!isset($cols['stripe_customer_id'])) {
+            $pdo->exec('ALTER TABLE users ADD COLUMN stripe_customer_id VARCHAR(64) NULL AFTER stripe_onboarding_complete');
+        }
+        return true;
+    }
 }

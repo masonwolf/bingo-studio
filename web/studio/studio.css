@@ -101,6 +101,71 @@ body {
   display: inline-block; padding: 2px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 800;
   background: rgba(245, 158, 11, 0.18); border: 1px solid rgba(245, 158, 11, 0.5); color: #fde68a;
 }
+
+/* Free vs. Pro Plan UI & Studio-Only Ad Slot */
+.plan-pill-free {
+  background: rgba(59, 130, 246, 0.14);
+  border-color: rgba(59, 130, 246, 0.45);
+  color: #bfdbfe;
+}
+.plan-pill-pro {
+  background: rgba(245, 158, 11, 0.18);
+  border-color: rgba(245, 158, 11, 0.55);
+  color: #fde68a;
+}
+.tab-badge-pro {
+  background: rgba(245, 158, 11, 0.28);
+  color: #fde68a;
+}
+.pro-gate-banner {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  padding: 12px 14px; border-radius: 11px;
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.14), rgba(59, 130, 246, 0.12));
+  border: 1px solid rgba(245, 158, 11, 0.48);
+  color: #fef3c7;
+  font-size: 13px;
+}
+.plan-compare-grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px;
+}
+.plan-col {
+  padding: 12px 14px; border-radius: 10px; background: var(--bg); border: 1px solid var(--border);
+  font-size: 12.5px;
+}
+.plan-col-pro {
+  border-color: rgba(245, 158, 11, 0.5);
+  background: linear-gradient(180deg, rgba(245, 158, 11, 0.08), var(--bg));
+}
+.plan-col ul { margin: 8px 0 0 18px; padding: 0; display: flex; flex-direction: column; gap: 4px; color: var(--text); }
+.plan-col li.muted-li { color: var(--muted); }
+
+.studio-ad-banner {
+  margin-top: 24px;
+  padding: 10px 14px 12px;
+  border-radius: 12px;
+  background: var(--card);
+  border: 1px dashed var(--border-strong);
+}
+.studio-ad-meta {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.studio-ad-tag {
+  font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted);
+}
+.studio-ad-slot {
+  min-height: 72px;
+  border-radius: 8px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  display: flex; align-items: center; justify-content: center; text-align: center;
+  padding: 10px 14px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+@media (max-width: 760px) {
+  .plan-compare-grid { grid-template-columns: 1fr; }
+}
 .tab-badge {
   padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 800;
   background: rgba(0, 0, 0, 0.25); font-family: ui-monospace, Consolas, monospace;

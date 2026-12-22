@@ -14,22 +14,23 @@ final class SessionRepo
 {
     private const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ';
     private const SESSION_TTL_HOURS = 72;
-    public const MIN_PAID_CARD_PRICE_CENTS = 200; // $2.00 minimum when not free
-    public const MIN_PLATFORM_FEE_PER_CARD_CENTS = 100; // $1.00 minimum share
-    public const PLATFORM_FEE_RATE = 0.10; // or 10% per card, whichever is greater
+    public const MIN_PAID_CARD_PRICE_CENTS = 100; // $1.00 minimum when not free
+    public const FEE_THRESHOLD_CENTS = 500;       // $0.00 platform fee up to $4.99; 10% at $5.00+
+    public const PLATFORM_FEE_RATE = 0.10;        // 10% per card at $5.00 or more
 
     /**
-     * Platform share per card for paid games (Stripe Connect application_fee_amount):
+     * Platform share per card for paid digital games (Stripe Connect application_fee_amount):
      *  - Free games ($0.00): 0 cents
      *  - Owner's own games (role === 'owner'): 0 cents
-     *  - All other hosts: greater of $1.00 (100 cents) or 10% per card.
+     *  - Pro hosts selling cards up to $4.99 (100–499 cents): 0 cents
+     *  - Pro hosts selling cards at $5.00+ (500+ cents): 10% per card.
      */
     public static function platformFeePerCardCents(int $cardPriceCents, string $hostRole): int
     {
-        if ($cardPriceCents <= 0 || $hostRole === 'owner') {
+        if ($cardPriceCents < self::FEE_THRESHOLD_CENTS || $hostRole === 'owner') {
             return 0;
         }
-        return max(self::MIN_PLATFORM_FEE_PER_CARD_CENTS, (int)round($cardPriceCents * self::PLATFORM_FEE_RATE));
+        return (int)round($cardPriceCents * self::PLATFORM_FEE_RATE);
     }
 
     public static function calculateApplicationFeeCents(int $cardPriceCents, int $quantity, string $hostRole): int
@@ -150,12 +151,14 @@ final class SessionRepo
      * Publishes a new session or updates an existing active session for the host's library.
      * When forceNewCode=true, deletes oldCode (invalidating its mobile seeds) and starts fresh (0 drawn).
      *
+     * @param array<string, mixed> $hostUser
      * @param array<string, mixed> $body
      * @return array<string, mixed>
      */
-    public static function publish(PDO $pdo, int $hostUserId, array $body): array
+    public static function publish(PDO $pdo, array $hostUser, array $body): array
     {
         self::pruneExpired($pdo);
+        $hostUserId = (int)$hostUser['id'];
         $libraryId = isset($body['libraryId']) ? (int)$body['libraryId'] : 0;
         if ($libraryId <= 0) {
             Http::json(400, ['ok' => false, 'error' => 'Valid libraryId is required.']);
@@ -174,10 +177,16 @@ final class SessionRepo
         $oldCode = isset($body['oldCode']) ? self::sanitizeCode((string)$body['oldCode']) : null;
         $requestedCode = (!$forceNew && isset($body['code'])) ? self::sanitizeCode((string)$body['code']) : null;
         $priceCents = max(0, min(50000, (int)($body['cardPriceCents'] ?? 0)));
+        if ($priceCents > 0 && !Auth::isProUser($hostUser)) {
+            Http::json(403, [
+                'ok' => false,
+                'error' => 'Selling digital cards requires a one-time Pro license. Free accounts can host unlimited free digital games.',
+            ]);
+        }
         if ($priceCents > 0 && $priceCents < self::MIN_PAID_CARD_PRICE_CENTS) {
             Http::json(400, [
                 'ok' => false,
-                'error' => 'Paid cards require a minimum price of $2.00 per card (or $0.00 for free games).',
+                'error' => 'Paid cards require a minimum price of $1.00 per card (or $0.00 for free games).',
             ]);
         }
         $maxCards = max(1, min(20, (int)($body['maxCardsPerPlayer'] ?? 1)));

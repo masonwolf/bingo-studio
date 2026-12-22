@@ -89,7 +89,7 @@
 
     const o = ov.overview || {};
     $('statUsers').textContent = String(o.usersTotal || 0);
-    $('statUsersSub').textContent = (o.usersActive || 0) + ' active · ' + (o.usersSuspended || 0) + ' suspended';
+    $('statUsersSub').textContent = (o.usersActive || 0) + ' active · ' + (o.usersPro || 0) + ' Pro · ' + (o.usersSuspended || 0) + ' suspended';
     $('statLibraries').textContent = String(o.librariesTotal || 0);
     $('statPacks').textContent = String(o.catalogPacksTotal || 0);
     $('statPacksSub').textContent = (o.catalogPacksPublished || 0) + ' published';
@@ -153,11 +153,13 @@
       const tr = document.createElement('tr');
       const isSelf = state.user && u.id === state.user.id;
       const isOwner = u.role === 'owner';
+      const isPro = isOwner || u.plan === 'pro';
 
       tr.innerHTML =
         '<td><strong>' + esc(u.username) + '</strong><div class="muted" style="font-size:12px;">' + esc(u.email) + '</div></td>' +
         '<td><div style="display:flex; gap:6px; flex-wrap:wrap;">' +
           '<span class="pill ' + (isOwner ? 'pill-owner' : 'pill-user') + '">' + esc(u.role) + '</span>' +
+          '<span class="pill ' + (isPro ? 'pill-pro' : 'pill-free') + '">' + (isPro ? '⭐ Pro' : 'Free') + '</span>' +
           '<span class="pill ' + (u.status === 'active' ? 'pill-active' : 'pill-suspended') + '">' + esc(u.status) + '</span>' +
         '</div></td>' +
         '<td>' + u.libraryCount + '</td>' +
@@ -185,6 +187,22 @@
 
       const slot = tr.querySelector('.actions-slot');
       if (!isOwner && !isSelf) {
+        const btnPlan = document.createElement('button');
+        btnPlan.type = 'button';
+        btnPlan.className = 'btn btn-sm ' + (isPro ? '' : 'btn-primary');
+        btnPlan.textContent = isPro ? 'Set Free' : 'Grant Pro';
+        btnPlan.addEventListener('click', async () => {
+          const nextPlan = isPro ? 'free' : 'pro';
+          try {
+            await api('/admin/users/update', { method: 'POST', body: { userId: u.id, plan: nextPlan } });
+            toast((nextPlan === 'pro' ? 'Granted Lifetime Pro to ' : 'Switched to Free: ') + u.username, 'ok');
+            await loadDashboardData();
+          } catch (err) {
+            toast(err.message, 'err');
+          }
+        });
+        slot.appendChild(btnPlan);
+
         const btnToggle = document.createElement('button');
         btnToggle.type = 'button';
         btnToggle.className = 'btn btn-sm ' + (u.status === 'active' ? 'btn-danger' : 'btn-success');

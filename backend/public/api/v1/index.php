@@ -30,12 +30,14 @@ try {
     // ==================== HEALTH ====================
     if ($route === '/health' && $method === 'GET') {
         $row = $pdo->query('SELECT 1 AS alive')->fetch();
+        $planReady = Database::ensurePlanSchema($pdo);
         Http::json(200, [
             'ok' => true,
             'service' => 'bingo-studio-api',
             'apiVersion' => 'v1',
             'phpVersion' => PHP_VERSION,
             'database' => ($row && (int)$row['alive'] === 1) ? 'connected' : 'error',
+            'planSchemaReady' => $planReady,
         ]);
     }
 
@@ -51,6 +53,10 @@ try {
             'user' => $ctx['user'],
             'csrfToken' => $csrf,
             'defaultCastAppId' => (trim((string)Config::get('cast_app_id', '')) ?: '1FFED2B5'),
+            'studioAdConfig' => [
+                'adsenseClient' => trim((string)Config::get('studio_adsense_client', '')),
+                'adsenseSlot' => trim((string)Config::get('studio_adsense_slot', '')),
+            ],
         ]);
     }
 
@@ -185,7 +191,7 @@ try {
     if ($route === '/settings/display' && ($method === 'PUT' || $method === 'POST')) {
         $user = Auth::requireUser($pdo, true);
         $body = Http::readJsonBody();
-        $normalized = Auth::normalizeDisplaySettings($body);
+        $normalized = Auth::normalizeDisplaySettings($body, Auth::isProUser($user));
         $upd = $pdo->prepare('UPDATE users SET display_settings_json = :json WHERE id = :id');
         $upd->execute([
             ':json' => json_encode($normalized, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
@@ -313,6 +319,12 @@ try {
 
     if ($route === '/libraries/paper-seeds/register' && $method === 'POST') {
         $user = Auth::requireUser($pdo, true);
+        if (!Auth::isProUser($user)) {
+            Http::json(403, [
+                'ok' => false,
+                'error' => 'Generating and registering printable paper cards requires a one-time Pro license.',
+            ]);
+        }
         $body = Http::readJsonBody();
         $libId = isset($body['libraryId']) ? (int)$body['libraryId'] : 0;
         $seeds = is_array($body['seeds'] ?? null) ? $body['seeds'] : [];
@@ -351,7 +363,7 @@ try {
     if ($route === '/sessions/publish' && $method === 'POST') {
         $user = Auth::requireUser($pdo, true);
         $body = Http::readJsonBody();
-        $session = SessionRepo::publish($pdo, (int)$user['id'], $body);
+        $session = SessionRepo::publish($pdo, $user, $body);
         Http::json(200, ['ok' => true, 'session' => $session]);
     }
 
