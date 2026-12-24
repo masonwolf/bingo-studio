@@ -1,4 +1,4 @@
-# Bingo Studio — Native Android Caller App (Milestone 5)
+# Ultimate Bingo — Native Android Host App
 
 Built with **Kotlin**, **Jetpack Compose (Material 3)**, and the first-party **Google Cast SDK** (`play-services-cast-framework`).
 
