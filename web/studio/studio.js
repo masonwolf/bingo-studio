@@ -345,7 +345,13 @@
       } : null,
       allItems: part.sorted.map((it) => {
         const k = Core.getItemKey(it);
-        return { key: k, number: it.number, label: it.label, column: part.columnByKey.get(k) || 1 };
+        return {
+          key: k,
+          number: it.number,
+          label: it.label,
+          column: part.columnByKey.get(k) || 1,
+          imageDataUrl: resolveAssetUrl(it.imageRef || '')
+        };
       }),
       drawnItems: drawnItems.map((it) => {
         const k = Core.getItemKey(it);

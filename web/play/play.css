@@ -116,6 +116,12 @@ html, body {
   border-color: var(--p-accent);
 }
 
+.join-name-input.is-required,
+.join-name-input.is-required:focus {
+  border-color: #ef4444;
+  box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.22);
+}
+
 .join-name-input::placeholder {
   color: #64748b;
   font-weight: 600;

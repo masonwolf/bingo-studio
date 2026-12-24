@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#0b1020" />
   <title>Play Ultimate Bingo</title>
-  <link rel="stylesheet" href="play/play.css?v=6" />
+  <link rel="stylesheet" href="play/play.css?v=7" />
 </head>
 <body>
   <!-- ==================== VIEW 1: ENTER GAME CODE ==================== -->
@@ -15,13 +15,15 @@
       <h1 class="join-title">Ultimate Bingo Party</h1>
       <p class="join-sub">Enter your 3-letter Game Code to join.</p>
 
-      <form id="joinForm" class="join-form" autocomplete="off">
+      <form id="joinForm" class="join-form" autocomplete="off" novalidate>
         <label for="playerNameInput" class="join-field-label">Your Name</label>
         <input
           id="playerNameInput"
           class="join-name-input"
           type="text"
           maxlength="40"
+          required
+          aria-required="true"
           placeholder="Your name or nickname"
           autocomplete="nickname"
           autocapitalize="words"
@@ -156,6 +158,6 @@
   <script src="shared/prng.js?v=1"></script>
   <script src="shared/themes.js?v=2"></script>
   <script src="shared/card-renderer.js?v=1"></script>
-  <script src="play/play.js?v=5"></script>
+  <script src="play/play.js?v=6"></script>
 </body>
 </html>

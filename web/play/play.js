@@ -19,6 +19,7 @@
   const LAST_CODE_KEY = 'bingo-studio-v2-last-code';
   const PLAYER_NAME_KEY = 'bingo-studio-v2-player-name';
   const PLAYER_TOKEN_KEY = 'bingo-studio-v2-player-token';
+  const PLAYER_NAME_REQUIRED_MESSAGE = 'Please enter your name before getting a bingo card.';
 
   const dom = {
     joinView: document.getElementById('joinView'),
@@ -666,6 +667,23 @@
     dom.joinError.style.display = 'block';
   }
 
+  function validatePlayerName() {
+    const input = dom.playerNameInput;
+    if (!input || input.value.trim()) {
+      if (input) {
+        input.classList.remove('is-required');
+        input.removeAttribute('aria-invalid');
+      }
+      return true;
+    }
+
+    input.classList.add('is-required');
+    input.setAttribute('aria-invalid', 'true');
+    showJoinError(PLAYER_NAME_REQUIRED_MESSAGE);
+    input.focus();
+    return false;
+  }
+
   function showGameStartedMessage(msg) {
     dom.joinError.style.display = 'none';
     dom.joinError.textContent = '';
@@ -785,6 +803,7 @@
         dom.btnResumeCard.textContent = 'Resume ' + saved.cards.length + ' Cards (Game ' + lastCode + ')';
       }
       dom.btnResumeCard.onclick = function () {
+        if (!validatePlayerName()) return;
         const wantLandscape = saved.cards.length === 1 || saved.viewMode === 'single';
         if (wantLandscape) enterLandscapeFullscreen(false);
         joinByCode(lastCode, saved.cards.length >= 2 ? saved.viewMode : undefined);
@@ -1232,6 +1251,7 @@
       showJoinError('Please enter the 3-letter Game Code shown on the main screen.');
       return;
     }
+    if (!validatePlayerName()) return;
 
     try {
       const u = new URL(window.location.href);
@@ -1304,6 +1324,13 @@
 
   if (dom.playerNameInput) {
     dom.playerNameInput.addEventListener('input', function () {
+      if (dom.playerNameInput.value.trim()) {
+        dom.playerNameInput.classList.remove('is-required');
+        dom.playerNameInput.removeAttribute('aria-invalid');
+        if (dom.joinError.textContent === PLAYER_NAME_REQUIRED_MESSAGE) {
+          showJoinError('');
+        }
+      }
       saveStoredPlayerName(dom.playerNameInput.value);
     });
   }
@@ -1362,6 +1389,7 @@
     e.preventDefault();
     const code = sanitizeCode(dom.joinCodeInput.value);
     if (code.length >= 3) {
+      if (!validatePlayerName()) return;
       const saved = loadSavedPlayerSession(code);
       const savedStacked = Boolean(saved && saved.cards.length >= 2 && saved.viewMode === 'stacked');
       if (!savedStacked) {
@@ -1381,6 +1409,7 @@
     dom.btnRetryJoin.addEventListener('click', function () {
       const code = sanitizeCode(dom.joinCodeInput.value);
       if (code.length >= 3) {
+        if (!validatePlayerName()) return;
         const saved = loadSavedPlayerSession(code);
         const savedStacked = Boolean(saved && saved.cards.length >= 2 && saved.viewMode === 'stacked');
         if (!savedStacked) enterLandscapeFullscreen(false);
@@ -1531,19 +1560,12 @@
 
   // Bootstrap
   currentPlayerToken = getOrCreatePlayerToken();
-  if (dom.playerNameInput) {
-    dom.playerNameInput.value = loadStoredPlayerName();
-  }
   updateLandscapeLockButton();
-  refreshResumePrompt();
 
   const params = new URLSearchParams(window.location.search);
   const urlCode = sanitizeCode(params.get('code') || '');
   if (urlCode.length >= 3) {
     dom.joinCodeInput.value = urlCode;
-    const existing = loadSavedPlayerSession(urlCode);
-    joinByCode(urlCode, (existing && existing.cards.length >= 2) ? existing.viewMode : undefined);
-  } else {
-    showJoinView();
   }
+  showJoinView();
 })();

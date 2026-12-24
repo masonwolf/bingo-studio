@@ -66,6 +66,7 @@
   let lastRenderedDrawKey = null;
   let lastRenderedQrUrl = null;
   let lastState = null;
+  const preloadedImageUrls = new Set();
   let receivedCallerState = false;
   let lastCallerContactTs = 0;
   let overlayTimerA = null;
@@ -168,6 +169,20 @@
     if (!it) return '';
     if (it.key) return it.key;
     return String(Number(it.number)) + '|' + String(it.label || '').trim().toLowerCase();
+  }
+
+  function preloadImages(items) {
+    if (!Array.isArray(items)) return;
+    items.forEach(function (item) {
+      const imageUrl = String((item && item.imageDataUrl) || '').trim();
+      if (!imageUrl || preloadedImageUrls.has(imageUrl)) return;
+      preloadedImageUrls.add(imageUrl);
+      const image = new Image();
+      image.onerror = function () {
+        preloadedImageUrls.delete(imageUrl);
+      };
+      image.src = imageUrl;
+    });
   }
 
   /**
@@ -638,6 +653,7 @@
     const allItems = Array.isArray(state.allItems) && state.allItems.length > 0
       ? state.allItems
       : drawnItems;
+    preloadImages(allItems);
     const totalCount = Number(state.totalLibraryCount) || allItems.length || 0;
 
     applyTheme(cfg.theme || 'dark');
@@ -821,7 +837,8 @@
         key: k,
         number: it.number,
         label: it.label,
-        column: (part && Core) ? part.columnByKey.get(k) : 1
+        column: (part && Core) ? part.columnByKey.get(k) : 1,
+        imageDataUrl: it.imageDataUrl || ''
       };
     });
 
