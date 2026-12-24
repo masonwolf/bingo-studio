@@ -98,6 +98,7 @@
   let claimPollTimer = null;
   let toastTimer = null;
   let isRefreshingRound = false;
+  let resumePromptCheckId = 0;
 
   function sanitizeCode(raw) {
     return String(raw || '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3);
@@ -636,6 +637,15 @@
     return null;
   }
 
+  function removeSavedPlayerSession(code) {
+    try { localStorage.removeItem(STORAGE_PREFIX + code); } catch (e) {}
+    try {
+      if (localStorage.getItem(LAST_CODE_KEY) === code) {
+        localStorage.removeItem(LAST_CODE_KEY);
+      }
+    } catch (e) {}
+  }
+
   function savePlayerSession() {
     if (!activeGame || activeCards.length === 0) return;
     const record = {
@@ -782,35 +792,53 @@
     dom.buyView.style.display = 'flex';
   }
 
-  function refreshResumePrompt() {
+  async function refreshResumePrompt() {
+    const checkId = ++resumePromptCheckId;
+    dom.resumeBox.style.display = 'none';
+
+    let lastCode;
+    let saved;
     try {
-      const lastCode = localStorage.getItem(LAST_CODE_KEY);
-      if (!lastCode) {
-        dom.resumeBox.style.display = 'none';
-        return;
-      }
-      const saved = loadSavedPlayerSession(lastCode);
-      if (!saved || !saved.cards || saved.cards.length === 0) {
-        dom.resumeBox.style.display = 'none';
-        return;
-      }
-      dom.resumeBox.style.display = 'block';
-      if (saved.cards.length === 1) {
-        dom.btnResumeCard.textContent = 'Resume Card #' + saved.cards[0].seed + ' (Game ' + lastCode + ')';
-      } else if (saved.cards.length === 2) {
-        dom.btnResumeCard.textContent = 'Resume 2 Cards (#' + saved.cards[0].seed + ', #' + saved.cards[1].seed + ' · Game ' + lastCode + ')';
-      } else {
-        dom.btnResumeCard.textContent = 'Resume ' + saved.cards.length + ' Cards (Game ' + lastCode + ')';
-      }
-      dom.btnResumeCard.onclick = function () {
-        if (!validatePlayerName()) return;
-        const wantLandscape = saved.cards.length === 1 || saved.viewMode === 'single';
-        if (wantLandscape) enterLandscapeFullscreen(false);
-        joinByCode(lastCode, saved.cards.length >= 2 ? saved.viewMode : undefined);
-      };
+      lastCode = sanitizeCode(localStorage.getItem(LAST_CODE_KEY));
+      if (lastCode.length < 3) return;
+      saved = loadSavedPlayerSession(lastCode);
     } catch (e) {
-      dom.resumeBox.style.display = 'none';
+      return;
     }
+    if (!saved || !saved.cards || saved.cards.length === 0) return;
+
+    try {
+      await fetchGameInfo(lastCode);
+    } catch (e) {
+      if (checkId === resumePromptCheckId && e.gameNotFound) {
+        removeSavedPlayerSession(lastCode);
+      }
+      return;
+    }
+
+    if (checkId !== resumePromptCheckId) return;
+    try {
+      if (localStorage.getItem(LAST_CODE_KEY) !== lastCode) return;
+    } catch (e) {
+      return;
+    }
+    saved = loadSavedPlayerSession(lastCode);
+    if (!saved || !saved.cards || saved.cards.length === 0) return;
+
+    dom.resumeBox.style.display = 'block';
+    if (saved.cards.length === 1) {
+      dom.btnResumeCard.textContent = 'Resume Card #' + saved.cards[0].seed + ' (Game ' + lastCode + ')';
+    } else if (saved.cards.length === 2) {
+      dom.btnResumeCard.textContent = 'Resume 2 Cards (#' + saved.cards[0].seed + ', #' + saved.cards[1].seed + ' · Game ' + lastCode + ')';
+    } else {
+      dom.btnResumeCard.textContent = 'Resume ' + saved.cards.length + ' Cards (Game ' + lastCode + ')';
+    }
+    dom.btnResumeCard.onclick = function () {
+      if (!validatePlayerName()) return;
+      const wantLandscape = saved.cards.length === 1 || saved.viewMode === 'single';
+      if (wantLandscape) enterLandscapeFullscreen(false);
+      joinByCode(lastCode, saved.cards.length >= 2 ? saved.viewMode : undefined);
+    };
   }
 
   function getMergedTemplate(game) {
@@ -1167,9 +1195,11 @@
   // ==================== JOIN & ISSUE FLOW (/api/v1/play/*) ====================
   async function fetchGameInfo(code) {
     const resp = await fetch(apiUrl('/play/info?code=' + encodeURIComponent(code)), { cache: 'no-store' });
-    const data = await resp.json();
+    const data = await resp.json().catch(function () { return {}; });
     if (!resp.ok || !data.ok || !data.info) {
-      throw new Error((data && data.error) || 'Could not find that game code.');
+      const error = new Error((data && data.error) || 'Could not find that game code.');
+      error.gameNotFound = resp.status === 404 && /^Game code\b.*\bwas not found\./i.test(String(data && data.error));
+      throw error;
     }
     return data.info;
   }

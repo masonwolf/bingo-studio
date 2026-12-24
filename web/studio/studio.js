@@ -57,6 +57,7 @@
     sessionSeedCounts: { paper: 0, mobile: 0, total: 0 },
     pricingRepublishTimer: null,
     saveTimer: null,
+    saveRevision: 0,
     displaySaveTimer: null
   };
 
@@ -456,6 +457,7 @@
   function scheduleLibrarySave(clearPaperSeeds) {
     const lib = getActiveLib();
     if (!lib) return;
+    const revision = ++state.saveRevision;
     $('libSaveIndicator').textContent = 'Saving…';
     clearTimeout(state.saveTimer);
     state.saveTimer = setTimeout(async () => {
@@ -472,13 +474,23 @@
             clearPaperSeeds: Boolean(clearPaperSeeds)
           }
         });
+        if (revision !== state.saveRevision) return;
         const idx = state.libraries.findIndex((l) => l.id === lib.id);
         if (idx !== -1 && res.library) {
-          state.libraries[idx] = res.library;
+          const currentLib = state.libraries[idx];
+          const currentItems = Array.isArray(currentLib.items) ? currentLib.items : [];
+          const savedItems = Array.isArray(res.library.items) ? res.library.items : [];
+          savedItems.forEach((savedItem, itemIdx) => {
+            if (currentItems[itemIdx]) Object.assign(currentItems[itemIdx], savedItem);
+            else currentItems[itemIdx] = savedItem;
+          });
+          currentItems.length = savedItems.length;
+          Object.assign(currentLib, res.library, { items: currentItems });
         }
         $('libSaveIndicator').textContent = 'Saved';
         updatePaperSeedIndicators();
       } catch (err) {
+        if (revision !== state.saveRevision) return;
         $('libSaveIndicator').textContent = 'Save failed';
         toast('Could not save library: ' + err.message, 'err');
       }
