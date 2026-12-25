@@ -12,6 +12,7 @@ use PDO;
 final class Database
 {
     private static ?PDO $pdo = null;
+    private static bool $schemaEnsured = false;
 
     public static function connection(): PDO
     {
@@ -185,6 +186,64 @@ final class Database
             $pdo->exec('ALTER TABLE game_sessions ADD COLUMN show_qr_lobby TINYINT(1) NOT NULL DEFAULT 1 AFTER auto_draw_seconds');
         }
 
+        return true;
+    }
+
+    /**
+     * Idempotently applies Migration 004 (multi-admin role ENUM + site_settings table).
+     */
+    public static function ensureAdminAndSettingsSchema(PDO $pdo): bool
+    {
+        $roleCol = $pdo->query("SHOW COLUMNS FROM users LIKE 'role'")->fetch();
+        $roleType = is_array($roleCol) ? strtolower((string)($roleCol['Type'] ?? '')) : '';
+        if ($roleType !== '' && !str_contains($roleType, "'admin'")) {
+            $pdo->exec("ALTER TABLE users MODIFY COLUMN role ENUM('owner', 'admin', 'user') NOT NULL DEFAULT 'user'");
+        }
+
+        $pdo->exec(
+            "CREATE TABLE IF NOT EXISTS site_settings (
+                setting_key VARCHAR(80) NOT NULL,
+                setting_value MEDIUMTEXT NULL,
+                is_secret TINYINT(1) NOT NULL DEFAULT 0,
+                updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (setting_key)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        );
+
+        $stmt = $pdo->prepare(
+            "INSERT INTO site_settings (setting_key, setting_value, is_secret)
+             VALUES ('schema_version', '4', 0)
+             ON DUPLICATE KEY UPDATE setting_value = '4'"
+        );
+        $stmt->execute();
+
+        return true;
+    }
+
+    /**
+     * Fast-path idempotent schema bootstrapper.
+     * Normal requests do at most 1 tiny PK lookup on site_settings('schema_version').
+     */
+    public static function ensureAllSchemas(PDO $pdo): bool
+    {
+        if (self::$schemaEnsured) {
+            return true;
+        }
+
+        try {
+            $ver = $pdo->query("SELECT setting_value FROM site_settings WHERE setting_key = 'schema_version' LIMIT 1")->fetchColumn();
+            if ($ver === '4') {
+                self::$schemaEnsured = true;
+                return true;
+            }
+        } catch (\Throwable $e) {
+            // Table doesn't exist yet -> fall through to full migration run
+        }
+
+        self::ensurePlanSchema($pdo);
+        self::ensureMilestone8Schema($pdo);
+        self::ensureAdminAndSettingsSchema($pdo);
+        self::$schemaEnsured = true;
         return true;
     }
 }

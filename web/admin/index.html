@@ -3,15 +3,16 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Bingo Studio — Owner Admin</title>
-  <link rel="stylesheet" href="admin.css?v=2" />
+  <title>Ultimate Bingo — Admin Portal</title>
+  <link rel="stylesheet" href="admin.css?v=3" />
+  <script src="../shared/branding.js?v=1"></script>
 </head>
 <body>
-  <!-- Auth Gate (First-Time Owner Setup OR Owner Sign In) -->
+  <!-- Auth Gate (First-Time Owner Setup OR Admin/Owner Sign In) -->
   <div id="authGate" class="auth-gate">
     <div class="auth-card">
-      <div class="brand-emblem">B</div>
-      <h1 id="authTitle" class="auth-title">Bingo Studio Owner Admin</h1>
+      <div id="gateBrandEmblem" class="brand-emblem">B</div>
+      <h1 id="authTitle" class="auth-title">Ultimate Bingo — Admin</h1>
       <p id="authSubtitle" class="auth-sub">Checking server status…</p>
       <div id="authError" class="alert-error" style="display:none;"></div>
 
@@ -36,8 +37,8 @@
         <button id="btnSetupSubmit" class="btn btn-primary btn-full" type="submit">Create Owner Account</button>
       </form>
 
-      <!-- Standard Owner Login Form -->
-      <form id="ownerLoginForm" class="stack-form" style="display:none;">
+      <!-- Standard Admin/Owner Login Form -->
+      <form id="adminLoginForm" class="stack-form" style="display:none;">
         <div class="field">
           <label for="loginIdentifier">Username or Email</label>
           <input id="loginIdentifier" class="input" type="text" autocomplete="username" required />
@@ -46,237 +47,614 @@
           <label for="loginPassword">Password</label>
           <input id="loginPassword" class="input" type="password" autocomplete="current-password" required />
         </div>
-        <button id="btnLoginSubmit" class="btn btn-primary btn-full" type="submit">Sign In as Owner</button>
+        <button id="btnLoginSubmit" class="btn btn-primary btn-full" type="submit">Sign In to Admin</button>
       </form>
 
-      <!-- Signed in as non-owner notice -->
-      <div id="notOwnerBox" style="display:none; margin-top:12px;">
-        <p class="auth-sub">Signed in as <strong id="notOwnerUser"></strong> (regular user). Owner privileges are required to view this dashboard.</p>
-        <button id="btnNotOwnerLogout" class="btn btn-danger btn-full" type="button">Sign Out</button>
+      <!-- Signed in as non-admin notice -->
+      <div id="notAdminBox" style="display:none; margin-top:12px;">
+        <p class="auth-sub">Signed in as <strong id="notAdminUser"></strong> (standard user). Admin or Owner privileges are required to view this portal.</p>
+        <div style="display:flex; gap:8px;">
+          <a class="btn btn-full" href="../studio/" style="text-decoration:none;">← Back to Studio</a>
+          <button id="btnNotAdminLogout" class="btn btn-danger btn-full" type="button">Sign Out</button>
+        </div>
       </div>
     </div>
   </div>
 
-  <!-- Main Owner Dashboard -->
+  <!-- Main Unified 4-Tab Admin Portal -->
   <div id="dashboardApp" style="display:none;">
     <header class="topbar">
       <div class="topbar-brand">
-        <div class="brand-emblem sm">B</div>
+        <div id="topbarBrandEmblem" class="brand-emblem sm">B</div>
         <div>
-          <div class="topbar-title">Bingo Studio — Owner Admin</div>
-          <div class="topbar-sub">Multi-Tenant Platform Management</div>
+          <div class="topbar-title"><span data-brand-name>Ultimate Bingo Party</span> — Admin</div>
+          <div class="topbar-sub">Platform Operations &amp; Settings</div>
         </div>
       </div>
+
+      <nav class="nav-tabs" role="tablist" aria-label="Admin sections">
+        <button class="tab active" data-tab="users" role="tab" aria-selected="true">👥 Users</button>
+        <button class="tab" data-tab="catalogs" role="tab" aria-selected="false">📚 Catalogs</button>
+        <button class="tab" data-tab="settings" role="tab" aria-selected="false">⚙️ Settings</button>
+        <a class="tab tab-link" href="../studio/" title="Open Bingo Studio">🎨 Studio</a>
+      </nav>
+
       <div class="topbar-actions">
-        <a class="btn btn-sm" href="../studio/" style="text-decoration:none;">← Open Studio</a>
-        <span id="ownerBadge" class="pill pill-owner">👑 owner</span>
-        <button id="btnRefreshAll" class="btn btn-sm" type="button">↻ Refresh</button>
-        <button id="btnOpenChangePw" class="btn btn-sm" type="button">🔑 Password</button>
+        <span id="actorBadge" class="pill pill-owner">👑 owner</span>
         <button id="btnSignOut" class="btn btn-sm btn-ghost" type="button">Sign Out</button>
       </div>
     </header>
 
     <main class="container">
-      <!-- Overview Stats -->
-      <section class="stats-grid" aria-label="Platform Overview">
-        <div class="stat-card">
-          <div class="stat-label">Studio Users</div>
-          <div id="statUsers" class="stat-value">0</div>
-          <div id="statUsersSub" class="stat-sub">0 active · 0 suspended</div>
-        </div>
-        <div class="stat-card">
-          <div class="stat-label">User Libraries</div>
-          <div id="statLibraries" class="stat-value">0</div>
-          <div class="stat-sub">Playable &amp; printable sets</div>
-        </div>
-        <div class="stat-card">
-          <div class="stat-label">Shared Catalog Packs</div>
-          <div id="statPacks" class="stat-value">0</div>
-          <div id="statPacksSub" class="stat-sub">0 published</div>
-        </div>
-        <div class="stat-card">
-          <div class="stat-label">Active Live Sessions</div>
-          <div id="statSessions" class="stat-value">0</div>
-          <div id="statTokensSub" class="stat-sub">0 Android tokens active</div>
-        </div>
-      </section>
-
-      <!-- Section Tabs -->
-      <nav class="tabs" role="tablist">
-        <button class="tab active" data-tab="users" role="tab" aria-selected="true">Users</button>
-        <button class="tab" data-tab="catalog" role="tab" aria-selected="false">Shared Catalog</button>
-        <button class="tab" data-tab="sessions" role="tab" aria-selected="false">Live Sessions</button>
-        <button class="tab" data-tab="audit" role="tab" aria-selected="false">Audit Log</button>
-      </nav>
-
-      <!-- TAB: USERS -->
+      <!-- ==================== TAB 1: USERS ==================== -->
       <section id="tab-users" class="panel active">
-        <div class="card">
-          <div class="card-head">
-            <div>
-              <h2>Registered Studio Users</h2>
-              <p class="muted">Manage library quotas, suspend abusive accounts, or issue temporary passwords.</p>
+        <!-- Users List View -->
+        <div id="usersListView">
+          <section class="stats-grid" aria-label="Platform Overview">
+            <div class="stat-card">
+              <div class="stat-label">Total Users</div>
+              <div id="statUsers" class="stat-value">0</div>
+              <div id="statUsersSub" class="stat-sub">0 active · 0 suspended</div>
             </div>
-            <input id="userSearchInput" class="input search-input" type="search" placeholder="Filter by username or email…" />
+            <div class="stat-card">
+              <div class="stat-label">Pro Accounts</div>
+              <div id="statPro" class="stat-value">0</div>
+              <div class="stat-sub">Lifetime Pro &amp; Owners</div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-label">Live Games Now</div>
+              <div id="statLiveNow" class="stat-value">0</div>
+              <div id="statTokensSub" class="stat-sub">0 Android tokens active</div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-label">Total Games Played</div>
+              <div id="statTotalGames" class="stat-value">0</div>
+              <div id="statLibrariesSub" class="stat-sub">0 libraries created</div>
+            </div>
+          </section>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2>Registered Users</h2>
+                <p class="muted">Click any username to inspect account stats, active sessions, and libraries.</p>
+              </div>
+              <div class="toolbar-inline">
+                <div class="chip-group" role="group" aria-label="Filter users">
+                  <button class="chip active" data-filter="all" type="button">All</button>
+                  <button class="chip" data-filter="pro" type="button">Pro</button>
+                  <button class="chip" data-filter="free" type="button">Free</button>
+                  <button class="chip" data-filter="live" type="button">Live Now</button>
+                </div>
+                <input id="userSearchInput" class="input search-input" type="search" placeholder="Search username or email…" />
+                <button id="btnRefreshUsers" class="btn btn-sm" type="button" title="Refresh list">↻</button>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>User</th>
+                    <th>Role</th>
+                    <th>Plan</th>
+                    <th>Status</th>
+                    <th>Live Session</th>
+                    <th>Games Played</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="usersTableBody">
+                  <tr><td colspan="7" class="empty-cell">Loading users…</td></tr>
+                </tbody>
+              </table>
+            </div>
           </div>
-          <div class="table-wrap">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>User</th>
-                  <th>Role / Plan / Status</th>
-                  <th>Libraries</th>
-                  <th>Quota</th>
-                  <th>Active / Devices</th>
-                  <th>Last Login</th>
-                  <th>Actions</th>
-                </tr>
-              </thead>
-              <tbody id="usersTableBody">
-                <tr><td colspan="7" class="empty-cell">Loading users…</td></tr>
-              </tbody>
-            </table>
+        </div>
+
+        <!-- User Details View -->
+        <div id="userDetailView" style="display:none;">
+          <div style="margin-bottom:14px;">
+            <button id="btnBackToUsers" class="btn btn-sm" type="button">← Back to Users</button>
+          </div>
+
+          <div class="card" style="margin-bottom:16px;">
+            <div class="detail-head">
+              <div>
+                <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                  <h2 id="detailUsername" style="margin:0; font-size:22px;">username</h2>
+                  <span id="detailRoleBadge" class="pill pill-user">user</span>
+                  <span id="detailStatusBadge" class="pill pill-active">active</span>
+                </div>
+                <div id="detailEmail" class="muted" style="margin-top:4px;">email@example.com</div>
+              </div>
+              <div class="detail-actions">
+                <label class="switch-wrap" title="Toggle Free / Pro plan">
+                  <span class="switch-lbl">Free</span>
+                  <input id="detailPlanToggle" type="checkbox" class="toggle-input" />
+                  <span class="toggle-slider"></span>
+                  <span class="switch-lbl">Pro</span>
+                </label>
+                <button id="btnDetailRoleToggle" class="btn btn-sm" type="button">Promote to Admin</button>
+                <button id="btnDetailSuspendToggle" class="btn btn-sm btn-danger" type="button">Suspend</button>
+                <button id="btnDetailResetPw" class="btn btn-sm" type="button" disabled title="Configure Email Gateway in Settings">Send Password Reset Link</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Active Session Card (when live) -->
+          <div id="detailActiveSessionCard" class="card session-live-card" style="display:none; margin-bottom:16px;">
+            <div class="card-head" style="margin-bottom:0;">
+              <div>
+                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                  <span class="pill pill-live">🟢 LIVE</span>
+                  <span id="detailSessionCode" class="code-pill">ABC</span>
+                  <strong id="detailSessionLibName">Library Name</strong>
+                </div>
+                <div id="detailSessionMeta" class="muted" style="margin-top:6px;">Round 1 · 0 drawn · 0 players</div>
+              </div>
+              <button id="btnDetailEndSession" class="btn btn-sm btn-danger" type="button">End Session</button>
+            </div>
+          </div>
+
+          <section class="stats-grid" style="margin-bottom:16px;">
+            <div class="stat-card">
+              <div class="stat-label">Games Played</div>
+              <div id="detailStatGames" class="stat-value">0</div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-label">Total Rounds</div>
+              <div id="detailStatRounds" class="stat-value">0</div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-label">Libraries</div>
+              <div id="detailStatLibraries" class="stat-value">0</div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-label">Last Active</div>
+              <div id="detailStatLastActive" class="stat-value stat-value-sm">Never</div>
+            </div>
+          </section>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2>User Libraries</h2>
+                <p class="muted">Click any library to inspect it in read-only mode (with optional guarded editing for tech support).</p>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Library Name</th>
+                    <th>Items</th>
+                    <th>FREE Space</th>
+                    <th>Paper Seeds</th>
+                    <th>Source</th>
+                    <th>Updated</th>
+                    <th>Action</th>
+                  </tr>
+                </thead>
+                <tbody id="detailLibrariesBody">
+                  <tr><td colspan="7" class="empty-cell">No libraries yet.</td></tr>
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       </section>
 
-      <!-- TAB: SHARED CATALOG -->
-      <section id="tab-catalog" class="panel">
-        <div class="card">
-          <div class="card-head">
-            <div>
-              <h2>Shared Catalog Packs</h2>
-              <p class="muted">Curated content packs available for all Studio users to import into their own playable libraries.</p>
+      <!-- ==================== TAB 2: CATALOGS ==================== -->
+      <section id="tab-catalogs" class="panel">
+        <div class="card" style="margin-bottom:16px;">
+          <div class="card-head" style="margin-bottom:12px;">
+            <div class="toolbar-inline">
+              <label for="catPackSelect" class="inline-lbl">Catalog Pack:</label>
+              <select id="catPackSelect" class="input" style="min-width:230px; width:auto;"></select>
+              <button id="btnCatNewPack" class="btn btn-sm btn-primary" type="button">+ New Pack</button>
+              <button id="btnCatSeedStarters" class="btn btn-sm" type="button">🌱 Seed Starters</button>
+              <button id="btnCatDeletePack" class="btn btn-sm btn-danger" type="button">Delete Pack</button>
             </div>
-            <button id="btnSeedStarters" class="btn btn-sm btn-primary" type="button">✨ Seed Starter Packs</button>
+            <span id="catSaveStatus" class="pill pill-active">Saved</span>
           </div>
-          <div class="table-wrap">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>Pack Name</th>
-                  <th>Status</th>
-                  <th>Items</th>
-                  <th>User Imports</th>
-                  <th>Updated</th>
-                  <th>Action</th>
-                </tr>
-              </thead>
-              <tbody id="catalogTableBody">
-                <tr><td colspan="6" class="empty-cell">No shared catalog packs yet. Click "Seed Starter Packs" or publish a library from Studio.</td></tr>
-              </tbody>
-            </table>
+
+          <div id="catPackMetaWrap" style="display:none;">
+            <div class="form-grid-3">
+              <div class="field">
+                <label for="catPackName">Pack Name</label>
+                <input id="catPackName" class="input" type="text" maxlength="160" />
+              </div>
+              <div class="field">
+                <label for="catPackDesc">Description</label>
+                <input id="catPackDesc" class="input" type="text" maxlength="1000" />
+              </div>
+              <div class="field" style="justify-content:flex-end;">
+                <label class="checkbox-row">
+                  <input id="catPackPublished" type="checkbox" />
+                  <span><strong>Published</strong> (visible to all users)</span>
+                </label>
+              </div>
+            </div>
+            <div id="catSlugHint" class="muted" style="margin-top:8px; font-size:12px;"></div>
+            <div id="catColumnsGrid" class="cat-cols-grid" style="margin-top:12px;"></div>
           </div>
+        </div>
+
+        <div id="catEditorGrid" class="cat-editor-grid" style="display:none;">
+          <div class="card">
+            <h3 style="margin:0 0 10px; font-size:15px;">Add Catalog Item</h3>
+            <form id="catAddItemForm" class="stack-form">
+              <div class="form-grid-2">
+                <div class="field">
+                  <label for="catItemNum">Number</label>
+                  <input id="catItemNum" class="input" type="number" required placeholder="1" />
+                </div>
+                <div class="field">
+                  <label for="catItemCol">Column</label>
+                  <select id="catItemCol" class="input">
+                    <option value="">Auto</option>
+                    <option value="1">Col 1</option>
+                    <option value="2">Col 2</option>
+                    <option value="3">Col 3</option>
+                    <option value="4">Col 4</option>
+                    <option value="5">Col 5</option>
+                  </select>
+                </div>
+              </div>
+              <div class="field">
+                <label for="catItemLabel">Label</label>
+                <input id="catItemLabel" class="input" type="text" maxlength="200" required placeholder="Item label" />
+              </div>
+              <div class="field">
+                <label for="catItemImg">Image URL or Curated Path</label>
+                <input id="catItemImg" class="input" type="text" maxlength="512" placeholder="assets/curated/... or https://..." />
+              </div>
+              <button class="btn btn-primary btn-sm" type="submit">+ Add Item</button>
+            </form>
+
+            <div class="divider"></div>
+            <h3 style="margin:0 0 8px; font-size:14px;">Bulk Import &amp; Curated Media</h3>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <input id="catCsvInput" type="file" accept=".csv,text/csv" style="display:none;" />
+              <input id="catBatchImgInput" type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple style="display:none;" />
+              <button id="btnCatImportCsv" class="btn btn-sm" type="button">📄 Import CSV</button>
+              <button id="btnCatBatchImg" class="btn btn-sm btn-warn" type="button">📤 Batch Upload Images</button>
+              <button id="btnCatSavePack" class="btn btn-sm btn-primary" type="button">💾 Save Pack</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h3 style="margin:0; font-size:15px;">Items (<span id="catItemsCount">0</span>)</h3>
+              <input id="catItemSearch" class="input" type="search" placeholder="Filter items…" style="width:200px;" />
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th style="width:68px;">#</th>
+                    <th>Label</th>
+                    <th style="width:92px;">Col</th>
+                    <th>Image</th>
+                    <th style="width:52px;"></th>
+                  </tr>
+                </thead>
+                <tbody id="catItemsBody">
+                  <tr><td colspan="5" class="empty-cell">Select or create a catalog pack.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div id="catEmptyState" class="card" style="text-align:center; padding:36px 20px; display:none;">
+          <h3 style="margin:0 0 6px;">No Shared Catalog Packs Yet</h3>
+          <p class="muted" style="margin-bottom:14px;">Click "+ New Pack" or "Seed Starters" to populate curated themes for Studio users.</p>
+          <button id="btnCatEmptySeed" class="btn btn-primary btn-sm" type="button">🌱 Seed Starter Packs</button>
         </div>
       </section>
 
-      <!-- TAB: LIVE SESSIONS -->
-      <section id="tab-sessions" class="panel">
-        <div class="card">
-          <div class="card-head">
-            <div>
-              <h2>Active Game Sessions</h2>
-              <p class="muted">Live 3-letter session codes currently active across all users.</p>
+      <!-- ==================== TAB 3: SETTINGS ==================== -->
+      <section id="tab-settings" class="panel">
+        <div class="settings-stack">
+          <!-- Site Branding -->
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2>🎨 Site Branding</h2>
+                <p class="muted">Applied live across Admin, Studio, Login, and Player View (never overrides TV Stage Themes).</p>
+              </div>
+              <button id="btnSaveBranding" class="btn btn-sm btn-primary" type="button">Save Branding</button>
             </div>
-          </div>
-          <div class="table-wrap">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>Code</th>
-                  <th>Host</th>
-                  <th>Library</th>
-                  <th>Progress</th>
-                  <th>Cards Issued</th>
-                  <th>Last Active</th>
-                  <th>Action</th>
-                </tr>
-              </thead>
-              <tbody id="sessionsTableBody">
-                <tr><td colspan="7" class="empty-cell">No active sessions.</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </section>
 
-      <!-- TAB: AUDIT LOG -->
-      <section id="tab-audit" class="panel">
-        <div class="card">
-          <div class="card-head">
-            <div>
-              <h2>Owner Audit Log</h2>
-              <p class="muted">Recorded administrative changes (most recent 100 entries).</p>
+            <div class="form-grid-3" style="margin-bottom:14px;">
+              <div class="field">
+                <label for="setSiteName">Site Name</label>
+                <input id="setSiteName" class="input" type="text" maxlength="80" placeholder="Ultimate Bingo Party" />
+              </div>
+              <div class="field">
+                <label for="setTagline">Tagline</label>
+                <input id="setTagline" class="input" type="text" maxlength="120" placeholder="Custom Bingo Studio" />
+              </div>
+              <div class="field">
+                <label for="setPrimaryDomain">Primary Domain</label>
+                <input id="setPrimaryDomain" class="input" type="text" maxlength="160" placeholder="ultimatebingo.party" />
+              </div>
+            </div>
+
+            <div class="field" style="margin-bottom:16px;">
+              <label>Site Logo (PNG, JPG, or WEBP, max 2 MB)</label>
+              <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+                <img id="setLogoPreview" class="logo-preview" alt="Site logo preview" style="display:none;" />
+                <input id="setLogoFileInput" type="file" accept="image/png,image/jpeg,image/webp" style="display:none;" />
+                <button id="btnUploadLogo" class="btn btn-sm" type="button">📤 Upload Logo</button>
+                <button id="btnClearLogo" class="btn btn-sm btn-ghost" type="button" style="display:none;">Remove</button>
+                <span id="setLogoStatus" class="muted" style="font-size:12px;">No custom logo uploaded</span>
+              </div>
+            </div>
+
+            <div class="field" style="margin-bottom:14px;">
+              <label>Theme Presets</label>
+              <div id="themePresetsRow" class="preset-grid"></div>
+            </div>
+
+            <div class="field">
+              <label>Individual Palette Colors (live preview)</label>
+              <div id="colorPickersGrid" class="color-grid"></div>
             </div>
           </div>
-          <div class="table-wrap">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>Time (UTC)</th>
-                  <th>Admin</th>
-                  <th>Action</th>
-                  <th>Target User</th>
-                  <th>Details</th>
-                </tr>
-              </thead>
-              <tbody id="auditTableBody">
-                <tr><td colspan="5" class="empty-cell">No audit events recorded yet.</td></tr>
-              </tbody>
-            </table>
+
+          <!-- App Encryption Key -->
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2>🔐 App Encryption Key</h2>
+                <p class="muted">Required in <code>config.php</code> to encrypt SMTP &amp; Stripe secret credentials at rest (AES-256-GCM).</p>
+              </div>
+              <span id="encKeyStatusBadge" class="pill pill-suspended">Not Configured</span>
+            </div>
+            <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+              <button id="btnGenerateEncKey" class="btn btn-sm btn-warn" type="button">Generate New App Encryption Key</button>
+            </div>
+            <div id="encKeyOutputBox" class="key-output-box" style="display:none; margin-top:12px;">
+              <div class="muted" style="font-size:12px; margin-bottom:6px;">Copy this line into your server <code>config.php</code> (outside <code>public_html</code>):</div>
+              <div style="display:flex; gap:8px; align-items:center;">
+                <code id="encKeySnippet" class="code-block"></code>
+                <button id="btnCopyEncKey" class="btn btn-sm btn-primary" type="button">Copy</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Email Gateway -->
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2>✉️ Email Gateway</h2>
+                <p class="muted">Used for password reset links and transactional notifications.</p>
+              </div>
+              <div style="display:flex; gap:8px;">
+                <button id="btnTestEmail" class="btn btn-sm" type="button">Send Test Email</button>
+                <button id="btnSaveEmail" class="btn btn-sm btn-primary" type="button">Save Email Settings</button>
+              </div>
+            </div>
+            <div class="form-grid-3" style="margin-bottom:12px;">
+              <div class="field">
+                <label for="setEmailProvider">Provider</label>
+                <select id="setEmailProvider" class="input">
+                  <option value="smtp">SMTP</option>
+                  <option value="sendgrid">SendGrid</option>
+                  <option value="mailgun">Mailgun</option>
+                  <option value="postmark">Postmark</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="setEmailHost">Host</label>
+                <input id="setEmailHost" class="input" type="text" placeholder="smtp.example.com" />
+              </div>
+              <div class="field">
+                <label for="setEmailPort">Port</label>
+                <input id="setEmailPort" class="input" type="number" min="1" max="65535" value="587" />
+              </div>
+            </div>
+            <div class="form-grid-3" style="margin-bottom:12px;">
+              <div class="field">
+                <label for="setEmailEncryption">Encryption</label>
+                <select id="setEmailEncryption" class="input">
+                  <option value="tls">TLS</option>
+                  <option value="ssl">SSL</option>
+                  <option value="none">None</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="setEmailFromName">From Name</label>
+                <input id="setEmailFromName" class="input" type="text" placeholder="Ultimate Bingo Party" />
+              </div>
+              <div class="field">
+                <label for="setEmailFromAddress">From Email</label>
+                <input id="setEmailFromAddress" class="input" type="email" placeholder="noreply@ultimatebingo.party" />
+              </div>
+            </div>
+            <div class="form-grid-2">
+              <div class="field">
+                <label for="setEmailUsername">Username</label>
+                <input id="setEmailUsername" class="input" type="text" autocomplete="off" placeholder="Optional for API keys" />
+              </div>
+              <div class="field">
+                <label for="setEmailPassword">Password / API Key <span id="emailPwFlag" class="secret-flag"></span></label>
+                <div class="secret-row">
+                  <input id="setEmailPassword" class="input" type="password" autocomplete="new-password" placeholder="Leave blank to keep existing" />
+                  <button class="btn btn-sm btn-eye" data-target="setEmailPassword" type="button" title="Toggle visibility">👁</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Owner Stripe Gateway -->
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2>💳 Owner Stripe Gateway</h2>
+                <p class="muted">Platform Stripe credentials for Pro licenses and paid digital cards ($1.00 minimum, $0.25 increments).</p>
+              </div>
+              <button id="btnSaveStripe" class="btn btn-sm btn-primary" type="button">Save Stripe Settings</button>
+            </div>
+            <div class="form-grid-3" style="margin-bottom:12px;">
+              <div class="field">
+                <label for="setStripeMode">Mode</label>
+                <select id="setStripeMode" class="input">
+                  <option value="test">Test</option>
+                  <option value="live">Live</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="setMinCardPrice">Minimum Card Price (USD)</label>
+                <input id="setMinCardPrice" class="input" type="number" min="0.50" step="0.25" value="1.00" />
+              </div>
+              <div class="field">
+                <label>Price Increment</label>
+                <input class="input" type="text" value="$0.25 fixed increment" disabled />
+              </div>
+            </div>
+            <div class="form-grid-3">
+              <div class="field">
+                <label for="setStripePubKey">Publishable Key</label>
+                <input id="setStripePubKey" class="input" type="text" autocomplete="off" placeholder="pk_test_..." />
+              </div>
+              <div class="field">
+                <label for="setStripeSecretKey">Secret Key <span id="stripeSecFlag" class="secret-flag"></span></label>
+                <div class="secret-row">
+                  <input id="setStripeSecretKey" class="input" type="password" autocomplete="new-password" placeholder="Leave blank to keep existing" />
+                  <button class="btn btn-sm btn-eye" data-target="setStripeSecretKey" type="button" title="Toggle visibility">👁</button>
+                </div>
+              </div>
+              <div class="field">
+                <label for="setStripeWebhookSecret">Webhook Secret <span id="stripeWhFlag" class="secret-flag"></span></label>
+                <div class="secret-row">
+                  <input id="setStripeWebhookSecret" class="input" type="password" autocomplete="new-password" placeholder="Leave blank to keep existing" />
+                  <button class="btn btn-sm btn-eye" data-target="setStripeWebhookSecret" type="button" title="Toggle visibility">👁</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Platform Defaults & Companion App Links -->
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2>🛡️ Platform Defaults &amp; Companion App Links</h2>
+                <p class="muted">Global defaults and mobile store links displayed on Studio's Live Caller tab when populated.</p>
+              </div>
+              <button id="btnSavePlatform" class="btn btn-sm btn-primary" type="button">Save Platform Defaults</button>
+            </div>
+            <div class="form-grid-2" style="margin-bottom:14px;">
+              <label class="checkbox-row">
+                <input id="setAllowSignups" type="checkbox" checked />
+                <span><strong>Allow Public Signups</strong> (new users can self-register)</span>
+              </label>
+            </div>
+            <div class="form-grid-3" style="margin-bottom:14px;">
+              <div class="field">
+                <label for="setDefaultMaxCards">Default Max Cards</label>
+                <input id="setDefaultMaxCards" class="input" type="number" min="1" max="20" value="4" />
+              </div>
+              <div class="field">
+                <label for="setPlayerNameMax">Player Name Max Length</label>
+                <input id="setPlayerNameMax" class="input" type="number" min="6" max="40" value="15" />
+              </div>
+              <div class="field">
+                <label for="setSessionExpiry">Session Expiry Hours</label>
+                <input id="setSessionExpiry" class="input" type="number" min="1" max="168" value="24" />
+              </div>
+            </div>
+            <div class="form-grid-3">
+              <div class="field">
+                <label for="setGooglePlayUrl">Google Play Store URL</label>
+                <input id="setGooglePlayUrl" class="input" type="url" placeholder="https://play.google.com/store/apps/details?id=..." />
+              </div>
+              <div class="field">
+                <label for="setAppleAppStoreUrl">Apple App Store URL</label>
+                <input id="setAppleAppStoreUrl" class="input" type="url" placeholder="https://apps.apple.com/app/..." />
+              </div>
+              <div class="field">
+                <label for="setAndroidPackage">Android Package Name</label>
+                <input id="setAndroidPackage" class="input" type="text" placeholder="party.ultimatebingo.caller" />
+              </div>
+            </div>
           </div>
         </div>
       </section>
     </main>
   </div>
 
-  <!-- Reset User Password Modal -->
-  <div id="resetPwModal" class="modal-backdrop" style="display:none;" role="dialog" aria-modal="true">
+  <!-- Guarded Confirmation Modal (reused for role, suspend, end session, enable edit, regen key) -->
+  <div id="confirmModal" class="modal-backdrop" style="display:none;" role="dialog" aria-modal="true">
     <div class="modal-card">
       <div class="modal-head">
-        <h3>Reset Password for <span id="resetPwTargetName"></span></h3>
-        <button id="btnCloseResetPw" class="btn btn-sm btn-ghost" type="button">✕</button>
+        <h3 id="confirmTitle">Confirm Action</h3>
+        <button id="btnConfirmClose" class="btn btn-sm btn-ghost" type="button">✕</button>
       </div>
-      <form id="resetPwForm" class="stack-form">
-        <input id="resetPwUserId" type="hidden" />
-        <div class="field">
-          <label for="resetPwValue">New Temporary Password (min 8 chars)</label>
-          <input id="resetPwValue" class="input" type="text" minlength="8" maxlength="128" required placeholder="Enter temporary password…" />
-        </div>
-        <p class="muted" style="font-size:12px;">Saving revokes all existing Android API tokens for this user.</p>
-        <div class="modal-actions">
-          <button id="btnCancelResetPw" class="btn btn-sm" type="button">Cancel</button>
-          <button class="btn btn-sm btn-primary" type="submit">Reset Password</button>
-        </div>
-      </form>
+      <p id="confirmMessage" class="muted" style="line-height:1.5; margin-bottom:14px;"></p>
+      <div class="modal-actions">
+        <button id="btnConfirmCancel" class="btn btn-sm" type="button">Cancel</button>
+        <button id="btnConfirmOk" class="btn btn-sm btn-danger" type="button">Confirm</button>
+      </div>
     </div>
   </div>
 
-  <!-- Change Owner Password Modal -->
-  <div id="changePwModal" class="modal-backdrop" style="display:none;" role="dialog" aria-modal="true">
-    <div class="modal-card">
+  <!-- Read-Only / Guarded Editable User Library Inspector Modal -->
+  <div id="libraryInspectorModal" class="modal-backdrop" style="display:none;" role="dialog" aria-modal="true">
+    <div class="modal-card modal-wide">
       <div class="modal-head">
-        <h3>Change Owner Password</h3>
-        <button id="btnCloseChangePw" class="btn btn-sm btn-ghost" type="button">✕</button>
+        <div>
+          <h3 id="inspModalTitle">Library Inspector</h3>
+          <div id="inspModalSub" class="muted" style="font-size:12px;">Read-only view</div>
+        </div>
+        <div style="display:flex; gap:8px; align-items:center;">
+          <button id="btnInspEnableEdit" class="btn btn-sm btn-warn" type="button">🔓 Enable Editing</button>
+          <button id="btnInspClose" class="btn btn-sm btn-ghost" type="button">✕</button>
+        </div>
       </div>
-      <form id="changePwForm" class="stack-form">
+
+      <div id="inspEditBanner" class="edit-warning-banner" style="display:none;">
+        Editing <strong id="inspEditUsername">user</strong>'s library — changes save directly to their account.
+      </div>
+
+      <div class="form-grid-2" style="margin-bottom:12px;">
         <div class="field">
-          <label for="curPw">Current Password</label>
-          <input id="curPw" class="input" type="password" required />
+          <label for="inspLibName">Library Name</label>
+          <input id="inspLibName" class="input" type="text" readonly />
         </div>
-        <div class="field">
-          <label for="newPw">New Password (min 8 chars)</label>
-          <input id="newPw" class="input" type="password" minlength="8" required />
+        <div class="field" style="justify-content:flex-end;">
+          <div style="display:flex; gap:14px; align-items:center; flex-wrap:wrap;">
+            <label class="checkbox-row" style="margin:0;">
+              <input id="inspFreeSpace" type="checkbox" disabled />
+              <span>FREE Space</span>
+            </label>
+            <span id="inspPaperSeedsBadge" class="pill pill-free">0 paper seeds</span>
+          </div>
         </div>
-        <div class="field">
-          <label for="confirmPw">Confirm New Password</label>
-          <input id="confirmPw" class="input" type="password" minlength="8" required />
-        </div>
-        <div class="modal-actions">
-          <button id="btnCancelChangePw" class="btn btn-sm" type="button">Cancel</button>
-          <button class="btn btn-sm btn-primary" type="submit">Update Password</button>
-        </div>
-      </form>
+      </div>
+
+      <div id="inspColumnsRow" class="cat-cols-grid" style="margin-bottom:12px;"></div>
+
+      <div class="table-wrap" style="max-height:360px; overflow-y:auto;">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th style="width:68px;">#</th>
+              <th>Label</th>
+              <th style="width:86px;">Col</th>
+              <th>Image</th>
+            </tr>
+          </thead>
+          <tbody id="inspItemsBody"></tbody>
+        </table>
+      </div>
+
+      <div id="inspEditActions" class="modal-actions" style="display:none; margin-top:14px;">
+        <button id="btnInspCancelEdit" class="btn btn-sm" type="button">Cancel</button>
+        <button id="btnInspSaveEdit" class="btn btn-sm btn-primary" type="button">Save Changes</button>
+      </div>
     </div>
   </div>
 

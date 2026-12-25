@@ -13,11 +13,13 @@ use BingoStudio\AdminRepo;
 use BingoStudio\Auth;
 use BingoStudio\CatalogRepo;
 use BingoStudio\Config;
+use BingoStudio\Crypto;
 use BingoStudio\CuratedMedia;
 use BingoStudio\Database;
 use BingoStudio\Http;
 use BingoStudio\LibraryRepo;
 use BingoStudio\SessionRepo;
+use BingoStudio\SettingsRepo;
 
 Http::sendSecurityHeaders();
 
@@ -26,21 +28,27 @@ $route = Http::routePath();
 
 try {
     $pdo = Database::connection();
+    Database::ensureAllSchemas($pdo);
 
     // ==================== HEALTH ====================
     if ($route === '/health' && $method === 'GET') {
         $row = $pdo->query('SELECT 1 AS alive')->fetch();
-        $planReady = Database::ensurePlanSchema($pdo);
-        $m8Ready = Database::ensureMilestone8Schema($pdo);
+        $allReady = Database::ensureAllSchemas($pdo);
         Http::json(200, [
             'ok' => true,
             'service' => 'bingo-studio-api',
             'apiVersion' => 'v1',
             'phpVersion' => PHP_VERSION,
             'database' => ($row && (int)$row['alive'] === 1) ? 'connected' : 'error',
-            'planSchemaReady' => $planReady,
-            'milestone8SchemaReady' => $m8Ready,
+            'planSchemaReady' => $allReady,
+            'milestone8SchemaReady' => $allReady,
+            'adminSettingsSchemaReady' => $allReady,
         ]);
+    }
+
+    // ==================== PUBLIC SITE BRANDING ====================
+    if ($route === '/branding' && $method === 'GET') {
+        Http::json(200, array_merge(['ok' => true], SettingsRepo::getPublicBranding($pdo)));
     }
 
     // ==================== AUTH ====================
@@ -205,14 +213,14 @@ try {
     // ==================== SHARED CATALOG PACKS ====================
     if ($route === '/catalog' && $method === 'GET') {
         $user = Auth::requireUser($pdo, false);
-        $isOwner = ($user['role'] ?? 'user') === 'owner';
-        Http::json(200, ['ok' => true, 'packs' => CatalogRepo::listPacks($pdo, $isOwner)]);
+        $isAdmin = Auth::isAdmin($user);
+        Http::json(200, ['ok' => true, 'packs' => CatalogRepo::listPacks($pdo, $isAdmin)]);
     }
 
     if (preg_match('#^/catalog/(\d+)$#', $route, $m) && $method === 'GET') {
         $user = Auth::requireUser($pdo, false);
-        $isOwner = ($user['role'] ?? 'user') === 'owner';
-        $pack = CatalogRepo::getPack($pdo, (int)$m[1], $isOwner);
+        $isAdmin = Auth::isAdmin($user);
+        $pack = CatalogRepo::getPack($pdo, (int)$m[1], $isAdmin);
         if ($pack === null) {
             Http::json(404, ['ok' => false, 'error' => 'Catalog pack not found.']);
         }
@@ -234,35 +242,35 @@ try {
     }
 
     if ($route === '/catalog/save' && $method === 'POST') {
-        $owner = Auth::requireOwner($pdo, true);
+        $admin = Auth::requireAdmin($pdo, true);
         $body = Http::readJsonBody();
-        $pack = CatalogRepo::savePack($pdo, (int)$owner['id'], $body);
+        $pack = CatalogRepo::savePack($pdo, (int)$admin['id'], $body);
         Http::json(200, ['ok' => true, 'pack' => $pack]);
     }
 
     if ($route === '/catalog/delete' && $method === 'POST') {
-        $owner = Auth::requireOwner($pdo, true);
+        $admin = Auth::requireAdmin($pdo, true);
         $body = Http::readJsonBody();
         $packId = isset($body['packId']) ? (int)$body['packId'] : 0;
         if ($packId <= 0) {
             Http::json(400, ['ok' => false, 'error' => 'Valid packId is required.']);
         }
-        CatalogRepo::deletePack($pdo, (int)$owner['id'], $packId);
+        CatalogRepo::deletePack($pdo, (int)$admin['id'], $packId);
         Http::json(200, ['ok' => true]);
     }
 
     if ($route === '/catalog/seed-starters' && $method === 'POST') {
-        $owner = Auth::requireOwner($pdo, true);
-        $created = CatalogRepo::seedStarterPacks($pdo, (int)$owner['id']);
+        $admin = Auth::requireAdmin($pdo, true);
+        $created = CatalogRepo::seedStarterPacks($pdo, (int)$admin['id']);
         Http::json(200, ['ok' => true, 'created' => $created, 'packs' => CatalogRepo::listPacks($pdo, true)]);
     }
 
-    // ==================== OWNER-ONLY CURATED IMAGE UPLOADS ====================
+    // ==================== ADMIN-ONLY CURATED IMAGE UPLOADS ====================
     if ($route === '/curated/upload' && $method === 'POST') {
-        $owner = Auth::requireOwner($pdo, true);
+        $admin = Auth::requireAdmin($pdo, true);
         $folder = (string)($_POST['folder'] ?? ($_GET['folder'] ?? 'curated'));
         $uploaded = CuratedMedia::handleUpload($folder);
-        AdminRepo::logAction($pdo, (int)$owner['id'], 'curated_media_upload', null, [
+        AdminRepo::logAction($pdo, (int)$admin['id'], 'curated_media_upload', null, [
             'folder' => $folder,
             'count' => count($uploaded),
         ]);
@@ -270,7 +278,7 @@ try {
     }
 
     if ($route === '/curated/list' && $method === 'GET') {
-        Auth::requireOwner($pdo, false);
+        Auth::requireAdmin($pdo, false);
         $folder = (string)($_GET['folder'] ?? '');
         Http::json(200, ['ok' => true, 'images' => CuratedMedia::listImages($folder)]);
     }
@@ -479,47 +487,116 @@ try {
         Http::json(200, $res);
     }
 
-    // ==================== OWNER ADMIN ENDPOINTS (role === 'owner') ====================
+    // ==================== ADMIN ENDPOINTS (role === 'owner' | 'admin') ====================
     if ($route === '/admin/overview' && $method === 'GET') {
-        Auth::requireOwner($pdo, false);
+        Auth::requireAdmin($pdo, false);
         Http::json(200, ['ok' => true, 'overview' => AdminRepo::getOverview($pdo)]);
     }
 
+    if ($route === '/admin/settings' && $method === 'GET') {
+        Auth::requireAdmin($pdo, false);
+        Http::json(200, ['ok' => true, 'settings' => SettingsRepo::getAdminSettings($pdo)]);
+    }
+
+    if ($route === '/admin/settings' && $method === 'PUT') {
+        $admin = Auth::requireAdmin($pdo, true);
+        $body = Http::readJsonBody();
+        $saved = SettingsRepo::saveAdminSettings($pdo, $body);
+        AdminRepo::logAction($pdo, (int)$admin['id'], 'settings_update', null, ['keys' => array_keys($body)]);
+        Http::json(200, ['ok' => true, 'settings' => $saved]);
+    }
+
+    if ($route === '/admin/settings/logo' && $method === 'POST') {
+        $admin = Auth::requireAdmin($pdo, true);
+        $res = SettingsRepo::uploadBrandingLogo($pdo, $_FILES['logo'] ?? []);
+        AdminRepo::logAction($pdo, (int)$admin['id'], 'settings_logo_upload', null, ['logoUrl' => $res['logoUrl']]);
+        Http::json(200, $res);
+    }
+
+    if ($route === '/admin/settings/generate-encryption-key' && $method === 'POST') {
+        Auth::requireAdmin($pdo, true);
+        $key = Crypto::generateKeyHex();
+        $snippet = "'app_encryption_key' => '" . $key . "',";
+        Http::json(200, [
+            'ok' => true,
+            'key' => $key,
+            'snippet' => $snippet,
+            'alreadyConfigured' => Crypto::hasEncryptionKey(),
+        ]);
+    }
+
     if ($route === '/admin/users' && $method === 'GET') {
-        Auth::requireOwner($pdo, false);
+        Auth::requireAdmin($pdo, false);
         Http::json(200, ['ok' => true, 'users' => AdminRepo::listUsers($pdo)]);
     }
 
-    if ($route === '/admin/users/update' && $method === 'POST') {
-        $admin = Auth::requireOwner($pdo, true);
+    if (preg_match('#^/admin/users/(\d+)$#', $route, $m) && $method === 'GET') {
+        Auth::requireAdmin($pdo, false);
+        Http::json(200, array_merge(['ok' => true], AdminRepo::getUserDetail($pdo, (int)$m[1])));
+    }
+
+    if (preg_match('#^/admin/users/(\d+)$#', $route, $m) && $method === 'PATCH') {
+        $admin = Auth::requireAdmin($pdo, true);
         $body = Http::readJsonBody();
-        $updated = AdminRepo::updateUser($pdo, (int)$admin['id'], $body);
+        $updated = AdminRepo::updateUser($pdo, $admin, (int)$m[1], $body);
+        Http::json(200, ['ok' => true, 'user' => $updated]);
+    }
+
+    if (preg_match('#^/admin/users/(\d+)/libraries/(\d+)$#', $route, $m) && $method === 'GET') {
+        Auth::requireAdmin($pdo, false);
+        $lib = AdminRepo::getUserLibrary($pdo, (int)$m[1], (int)$m[2]);
+        Http::json(200, ['ok' => true, 'library' => $lib]);
+    }
+
+    if (preg_match('#^/admin/users/(\d+)/libraries/(\d+)$#', $route, $m) && $method === 'PUT') {
+        $admin = Auth::requireAdmin($pdo, true);
+        $body = Http::readJsonBody();
+        $lib = AdminRepo::updateUserLibrary($pdo, (int)$admin['id'], (int)$m[1], (int)$m[2], $body);
+        Http::json(200, ['ok' => true, 'library' => $lib]);
+    }
+
+    if ($route === '/admin/users/update' && $method === 'POST') {
+        $admin = Auth::requireAdmin($pdo, true);
+        $body = Http::readJsonBody();
+        $updated = AdminRepo::updateUser($pdo, $admin, (int)($body['userId'] ?? 0), $body);
         Http::json(200, ['ok' => true, 'user' => $updated]);
     }
 
     if ($route === '/admin/users/delete' && $method === 'POST') {
-        $admin = Auth::requireOwner($pdo, true);
+        $admin = Auth::requireAdmin($pdo, true);
         $body = Http::readJsonBody();
         AdminRepo::deleteUser($pdo, (int)$admin['id'], (int)($body['userId'] ?? 0));
         Http::json(200, ['ok' => true]);
     }
 
     if ($route === '/admin/sessions' && $method === 'GET') {
-        Auth::requireOwner($pdo, false);
+        Auth::requireAdmin($pdo, false);
         Http::json(200, ['ok' => true, 'sessions' => AdminRepo::listActiveSessions($pdo)]);
     }
 
+    if (preg_match('#^/admin/sessions/([A-Za-z0-9]{3,10})/end$#', $route, $m) && $method === 'POST') {
+        $admin = Auth::requireAdmin($pdo, true);
+        $res = AdminRepo::endUserSession($pdo, (int)$admin['id'], $m[1]);
+        Http::json(200, $res);
+    }
+
     if ($route === '/admin/sessions/end' && $method === 'POST') {
-        $admin = Auth::requireOwner($pdo, true);
+        $admin = Auth::requireAdmin($pdo, true);
         $body = Http::readJsonBody();
         AdminRepo::forceEndSession($pdo, (int)$admin['id'], (string)($body['code'] ?? ''));
         Http::json(200, ['ok' => true]);
     }
 
     if ($route === '/admin/audit' && $method === 'GET') {
-        Auth::requireOwner($pdo, false);
+        Auth::requireAdmin($pdo, false);
         $limit = isset($_GET['limit']) ? (int)$_GET['limit'] : 100;
         Http::json(200, ['ok' => true, 'audit' => AdminRepo::listAuditLog($pdo, $limit)]);
+    }
+
+    // Open-core commercial plugin hook (gitignored plugins/pro/bootstrap.php)
+    $proPlugin = dirname(__DIR__, 3) . '/plugins/pro/bootstrap.php';
+    if (is_file($proPlugin)) {
+        require_once $proPlugin;
     }
 
     Http::json(404, ['ok' => false, 'error' => 'Endpoint not found.', 'route' => $route]);

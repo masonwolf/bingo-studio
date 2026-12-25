@@ -7,6 +7,8 @@ config.local.php
 .env.*
 env.json
 bingo-secrets/
+backend/plugins/
+web/plugins/
 
 # PHP & Composer
 vendor/

@@ -4,13 +4,54 @@
   const API_BASE = '../api/v1';
   const $ = (id) => document.getElementById(id);
 
+  const THEME_PRESETS = {
+    midnight: {
+      label: 'Midnight Blue',
+      colors: { primary: '#3b82f6', bg: '#0b1020', card: '#121a2f', elev: '#192440', text: '#f1f5f9', muted: '#94a3b8' }
+    },
+    emerald: {
+      label: 'Emerald Hall',
+      colors: { primary: '#10b981', bg: '#071612', card: '#0d231d', elev: '#14332b', text: '#ecfdf5', muted: '#86b8a8' }
+    },
+    violet: {
+      label: 'Royal Violet',
+      colors: { primary: '#8b5cf6', bg: '#0f0a1d', card: '#19112f', elev: '#251a44', text: '#f5f3ff', muted: '#a99dc9' }
+    },
+    sunset: {
+      label: 'Sunset Gold',
+      colors: { primary: '#f59e0b', bg: '#161108', card: '#231b0e', elev: '#322714', text: '#fffbeb', muted: '#c7b287' }
+    },
+    bordeaux: {
+      label: 'Red Wine',
+      colors: { primary: '#be123c', bg: '#14090e', card: '#1f0f17', elev: '#2d1622', text: '#fff1f2', muted: '#caa5b0' }
+    }
+  };
+
+  const COLOR_KEYS = [
+    ['primary', 'Primary'],
+    ['bg', 'Background'],
+    ['card', 'Card'],
+    ['elev', 'Elevated'],
+    ['text', 'Text'],
+    ['muted', 'Muted']
+  ];
+
   const state = {
-    user: null,
+    actor: null,
     csrfToken: null,
     users: [],
+    userFilter: 'all',
+    selectedUserDetail: null,
     packs: [],
-    sessions: [],
-    audit: []
+    activePack: null,
+    settings: null,
+    draftPreset: 'midnight',
+    draftColors: Object.assign({}, THEME_PRESETS.midnight.colors),
+    inspUserId: null,
+    inspUsername: '',
+    inspLib: null,
+    inspEditing: false,
+    confirmCallback: null
   };
 
   function toast(msg, kind) {
@@ -29,9 +70,13 @@
       .replace(/"/g, '&quot;');
   }
 
+  function isActorAdmin(user) {
+    return Boolean(user && (user.isAdmin || user.role === 'owner' || user.role === 'admin'));
+  }
+
   async function api(route, opts) {
     const o = Object.assign({ method: 'GET', credentials: 'same-origin', headers: {} }, opts || {});
-    if (o.body && typeof o.body !== 'string') {
+    if (o.body && typeof o.body !== 'string' && !(o.body instanceof FormData)) {
       o.headers['Content-Type'] = 'application/json';
       o.body = JSON.stringify(o.body);
     }
@@ -46,6 +91,51 @@
     return data;
   }
 
+  function openConfirm(title, message, okLabel, onConfirm, danger = true) {
+    $('confirmTitle').textContent = title;
+    $('confirmMessage').textContent = message;
+    const btn = $('btnConfirmOk');
+    btn.textContent = okLabel || 'Confirm';
+    btn.className = 'btn btn-sm ' + (danger ? 'btn-danger' : 'btn-primary');
+    state.confirmCallback = onConfirm;
+    $('confirmModal').style.display = 'flex';
+  }
+
+  function closeConfirm() {
+    $('confirmModal').style.display = 'none';
+    state.confirmCallback = null;
+  }
+
+  $('btnConfirmClose').addEventListener('click', closeConfirm);
+  $('btnConfirmCancel').addEventListener('click', closeConfirm);
+  $('btnConfirmOk').addEventListener('click', async () => {
+    const fn = state.confirmCallback;
+    closeConfirm();
+    if (typeof fn === 'function') {
+      try {
+        await fn();
+      } catch (err) {
+        toast(err.message, 'err');
+      }
+    }
+  });
+
+  function applyBrandEmblems(branding) {
+    const url = branding && branding.logoUrl ? ('../' + branding.logoUrl.replace(/^\/+/, '')) : '';
+    ['gateBrandEmblem', 'topbarBrandEmblem'].forEach((id) => {
+      const el = $(id);
+      if (!el) return;
+      if (url && !/^https?:/i.test(branding.logoUrl)) {
+        el.innerHTML = '<img src="' + esc(url) + '" alt="Logo" />';
+      } else if (branding && branding.logoUrl && /^https?:/i.test(branding.logoUrl)) {
+        el.innerHTML = '<img src="' + esc(branding.logoUrl) + '" alt="Logo" />';
+      } else {
+        el.textContent = (branding && branding.siteName ? branding.siteName.trim().charAt(0).toUpperCase() : 'B') || 'B';
+      }
+    });
+  }
+
+  // ==================== AUTH GATE ====================
   function showAuthError(msg) {
     const el = $('authError');
     if (!msg) {
@@ -61,268 +151,937 @@
     $('dashboardApp').style.display = 'none';
     $('authGate').style.display = 'flex';
     $('ownerSetupForm').style.display = mode === 'setup' ? 'flex' : 'none';
-    $('ownerLoginForm').style.display = mode === 'login' ? 'flex' : 'none';
-    $('notOwnerBox').style.display = mode === 'not-owner' ? 'block' : 'none';
+    $('adminLoginForm').style.display = mode === 'login' ? 'flex' : 'none';
+    $('notAdminBox').style.display = mode === 'not-admin' ? 'block' : 'none';
     showAuthError('');
 
     if (mode === 'setup') {
       $('authTitle').textContent = 'Create Platform Owner Account';
-      $('authSubtitle').textContent = 'First-time setup: the very first account created becomes the platform Owner with full administrative access.';
+      $('authSubtitle').textContent = 'First-time setup: the first account created becomes the Owner.';
     } else if (mode === 'login') {
-      $('authTitle').textContent = 'Bingo Studio Owner Admin';
-      $('authSubtitle').textContent = 'Sign in with your Owner account to manage Studio users, quotas, and live sessions.';
-    } else if (mode === 'not-owner') {
-      $('authTitle').textContent = 'Owner Access Required';
+      $('authTitle').textContent = 'Ultimate Bingo — Admin';
+      $('authSubtitle').textContent = 'Sign in with an Owner or Admin account.';
+    } else if (mode === 'not-admin') {
+      $('authTitle').textContent = 'Admin Access Required';
       $('authSubtitle').textContent = '';
-      $('notOwnerUser').textContent = extra || 'user';
+      $('notAdminUser').textContent = extra || 'user';
     }
   }
 
-  async function loadDashboardData() {
-    const [ov, us, cp, se, au] = await Promise.all([
+  // ==================== TAB 1: USERS ====================
+  async function loadOverviewAndUsers() {
+    const [ov, us] = await Promise.all([
       api('/admin/overview'),
-      api('/admin/users'),
-      api('/catalog'),
-      api('/admin/sessions'),
-      api('/admin/audit?limit=100')
+      api('/admin/users')
     ]);
-
     const o = ov.overview || {};
     $('statUsers').textContent = String(o.usersTotal || 0);
-    $('statUsersSub').textContent = (o.usersActive || 0) + ' active · ' + (o.usersPro || 0) + ' Pro · ' + (o.usersSuspended || 0) + ' suspended';
-    $('statLibraries').textContent = String(o.librariesTotal || 0);
-    $('statPacks').textContent = String(o.catalogPacksTotal || 0);
-    $('statPacksSub').textContent = (o.catalogPacksPublished || 0) + ' published';
-    $('statSessions').textContent = String(o.activeSessionsTotal || 0);
+    $('statUsersSub').textContent = (o.usersActive || 0) + ' active · ' + (o.usersSuspended || 0) + ' suspended';
+    $('statPro').textContent = String(o.usersPro || 0);
+    $('statLiveNow').textContent = String(o.activeSessionsTotal || 0);
     $('statTokensSub').textContent = (o.activeApiTokens || 0) + ' Android tokens active';
+    $('statTotalGames').textContent = String(o.totalGamesPlayed || 0);
+    $('statLibrariesSub').textContent = (o.librariesTotal || 0) + ' libraries created';
 
     state.users = us.users || [];
-    state.packs = cp.packs || [];
-    state.sessions = se.sessions || [];
-    state.audit = au.audit || [];
-
     renderUsersTable();
-    renderCatalogTable();
-    renderSessionsTable();
-    renderAuditTable();
-  }
-
-  function renderCatalogTable() {
-    const tbody = $('catalogTableBody');
-    if (state.packs.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="6" class="empty-cell">No shared catalog packs yet. Click "Seed Starter Packs" or build one in Studio → 📚 Catalogs.</td></tr>';
-      return;
-    }
-    tbody.innerHTML = '';
-    state.packs.forEach((p) => {
-      const tr = document.createElement('tr');
-      tr.innerHTML =
-        '<td><strong>' + esc(p.name) + '</strong><div class="muted" style="font-size:12px;">' + esc(p.description || '') + '</div></td>' +
-        '<td><span class="pill ' + (p.isPublished ? 'pill-active' : 'pill-suspended') + '">' + (p.isPublished ? 'Published' : 'Draft') + '</span></td>' +
-        '<td>' + p.itemCount + '</td>' +
-        '<td>' + (p.importCount || 0) + '</td>' +
-        '<td style="font-size:12px; color:var(--muted);">' + esc(p.updatedAt || '') + '</td>' +
-        '<td><button class="btn btn-sm btn-danger btn-del-pack" type="button">Delete</button></td>';
-      tr.querySelector('.btn-del-pack').addEventListener('click', async () => {
-        if (!window.confirm('Delete Shared Catalog pack "' + p.name + '"? Existing user libraries imported from it will NOT be affected.')) return;
-        try {
-          await api('/catalog/delete', { method: 'POST', body: { packId: p.id } });
-          toast('Deleted catalog pack ' + p.name, 'ok');
-          await loadDashboardData();
-        } catch (err) {
-          toast(err.message, 'err');
-        }
-      });
-      tbody.appendChild(tr);
-    });
   }
 
   function renderUsersTable() {
     const q = ($('userSearchInput').value || '').trim().toLowerCase();
     const list = state.users.filter((u) => {
-      if (!q) return true;
-      return u.username.toLowerCase().includes(q) || u.email.toLowerCase().includes(q);
+      const isPro = u.role === 'owner' || u.plan === 'pro';
+      if (state.userFilter === 'pro' && !isPro) return false;
+      if (state.userFilter === 'free' && isPro) return false;
+      if (state.userFilter === 'live' && !u.activeSession) return false;
+      if (q && !u.username.toLowerCase().includes(q) && !u.email.toLowerCase().includes(q)) return false;
+      return true;
     });
+
     const tbody = $('usersTableBody');
     if (list.length === 0) {
       tbody.innerHTML = '<tr><td colspan="7" class="empty-cell">No matching users.</td></tr>';
       return;
     }
+
     tbody.innerHTML = '';
     list.forEach((u) => {
-      const tr = document.createElement('tr');
-      const isSelf = state.user && u.id === state.user.id;
       const isOwner = u.role === 'owner';
+      const isAdmin = u.role === 'admin';
       const isPro = isOwner || u.plan === 'pro';
+      const roleClass = isOwner ? 'pill-owner' : (isAdmin ? 'pill-admin' : 'pill-user');
+      const liveHtml = u.activeSession
+        ? '<span class="pill pill-live">🟢 LIVE · ' + esc(u.activeSession.code) + '</span>'
+        : '<span class="muted">—</span>';
 
+      const tr = document.createElement('tr');
       tr.innerHTML =
-        '<td><strong>' + esc(u.username) + '</strong><div class="muted" style="font-size:12px;">' + esc(u.email) + '</div></td>' +
-        '<td><div style="display:flex; gap:6px; flex-wrap:wrap;">' +
-          '<span class="pill ' + (isOwner ? 'pill-owner' : 'pill-user') + '">' + esc(u.role) + '</span>' +
-          '<span class="pill ' + (isPro ? 'pill-pro' : 'pill-free') + '">' + (isPro ? '⭐ Pro' : 'Free') + '</span>' +
-          '<span class="pill ' + (u.status === 'active' ? 'pill-active' : 'pill-suspended') + '">' + esc(u.status) + '</span>' +
-        '</div></td>' +
-        '<td>' + u.libraryCount + '</td>' +
+        '<td><button class="user-link" type="button">' + esc(u.username) + '</button>' +
+          '<div class="muted" style="font-size:12px;">' + esc(u.email) + '</div></td>' +
+        '<td><span class="pill ' + roleClass + '">' + esc(u.role) + '</span></td>' +
+        '<td><label class="switch-wrap" title="Toggle Free ↔ Pro">' +
+          '<span class="switch-lbl">Free</span>' +
+          '<input type="checkbox" class="toggle-input plan-toggle"' + (isPro ? ' checked' : '') + (isOwner ? ' disabled' : '') + ' />' +
+          '<span class="toggle-slider"></span>' +
+          '<span class="switch-lbl">Pro</span></label></td>' +
+        '<td><span class="pill ' + (u.status === 'active' ? 'pill-active' : 'pill-suspended') + '">' + esc(u.status) + '</span></td>' +
+        '<td>' + liveHtml + '</td>' +
+        '<td>' + String(u.gamesPlayed || 0) + '</td>' +
         '<td><div class="row-actions">' +
-          '<input class="quota-input" type="number" min="1" max="1000" value="' + u.maxLibraries + '" />' +
-          '<button class="btn btn-sm btn-save-quota" type="button">Save</button>' +
-        '</div></td>' +
-        '<td>' + u.activeSessionCount + ' live · ' + u.activeTokenCount + ' Android</td>' +
-        '<td style="font-size:12px; color:var(--muted);">' + esc(u.lastLoginAt || 'Never') + '</td>' +
-        '<td><div class="row-actions actions-slot"></div></td>';
+          '<button class="btn btn-sm" type="button" disabled title="Configure Email Gateway in Settings">🔑 Reset PW</button>' +
+          '<button class="btn btn-sm btn-primary btn-details" type="button">Details →</button>' +
+        '</div></td>';
 
-      const qInput = tr.querySelector('.quota-input');
-      tr.querySelector('.btn-save-quota').addEventListener('click', async () => {
+      tr.querySelector('.user-link').addEventListener('click', () => openUserDetail(u.id));
+      tr.querySelector('.btn-details').addEventListener('click', () => openUserDetail(u.id));
+      const toggle = tr.querySelector('.plan-toggle');
+      toggle.addEventListener('change', async () => {
+        const nextPlan = toggle.checked ? 'pro' : 'free';
+        toggle.disabled = true;
         try {
-          await api('/admin/users/update', {
-            method: 'POST',
-            body: { userId: u.id, maxLibraries: parseInt(qInput.value, 10) }
-          });
-          toast('Updated library quota for ' + u.username, 'ok');
-          await loadDashboardData();
+          await api('/admin/users/' + u.id, { method: 'PATCH', body: { plan: nextPlan } });
+          u.plan = nextPlan;
+          toast(u.username + ' switched to ' + nextPlan.toUpperCase(), 'ok');
+          await loadOverviewAndUsers();
         } catch (err) {
+          toggle.checked = !toggle.checked;
           toast(err.message, 'err');
+        } finally {
+          if (!isOwner) toggle.disabled = false;
         }
       });
 
-      const slot = tr.querySelector('.actions-slot');
-      if (!isOwner && !isSelf) {
-        const btnPlan = document.createElement('button');
-        btnPlan.type = 'button';
-        btnPlan.className = 'btn btn-sm ' + (isPro ? '' : 'btn-primary');
-        btnPlan.textContent = isPro ? 'Set Free' : 'Grant Pro';
-        btnPlan.addEventListener('click', async () => {
-          const nextPlan = isPro ? 'free' : 'pro';
-          try {
-            await api('/admin/users/update', { method: 'POST', body: { userId: u.id, plan: nextPlan } });
-            toast((nextPlan === 'pro' ? 'Granted Lifetime Pro to ' : 'Switched to Free: ') + u.username, 'ok');
-            await loadDashboardData();
-          } catch (err) {
-            toast(err.message, 'err');
-          }
-        });
-        slot.appendChild(btnPlan);
+      tbody.appendChild(tr);
+    });
+  }
 
-        const btnToggle = document.createElement('button');
-        btnToggle.type = 'button';
-        btnToggle.className = 'btn btn-sm ' + (u.status === 'active' ? 'btn-danger' : 'btn-success');
-        btnToggle.textContent = u.status === 'active' ? 'Suspend' : 'Reactivate';
-        btnToggle.addEventListener('click', async () => {
-          const nextStatus = u.status === 'active' ? 'suspended' : 'active';
-          if (nextStatus === 'suspended' && !window.confirm('Suspend ' + u.username + '? Their active web sessions and Android tokens will be revoked immediately.')) return;
-          try {
-            await api('/admin/users/update', { method: 'POST', body: { userId: u.id, status: nextStatus } });
-            toast((nextStatus === 'suspended' ? 'Suspended ' : 'Reactivated ') + u.username, 'ok');
-            await loadDashboardData();
-          } catch (err) {
-            toast(err.message, 'err');
-          }
-        });
-        slot.appendChild(btnToggle);
+  async function openUserDetail(userId) {
+    try {
+      const data = await api('/admin/users/' + userId);
+      state.selectedUserDetail = data;
+      renderUserDetail(data);
+      $('usersListView').style.display = 'none';
+      $('userDetailView').style.display = 'block';
+    } catch (err) {
+      toast(err.message, 'err');
+    }
+  }
 
-        const btnReset = document.createElement('button');
-        btnReset.type = 'button';
-        btnReset.className = 'btn btn-sm';
-        btnReset.textContent = 'Reset PW';
-        btnReset.addEventListener('click', () => {
-          $('resetPwUserId').value = String(u.id);
-          $('resetPwTargetName').textContent = u.username;
-          $('resetPwValue').value = '';
-          $('resetPwModal').style.display = 'flex';
-          $('resetPwValue').focus();
-        });
-        slot.appendChild(btnReset);
+  function renderUserDetail(data) {
+    const u = data.user;
+    const stats = data.stats || {};
+    const isSelf = state.actor && u.id === state.actor.id;
+    const isOwner = u.role === 'owner';
+    const isAdmin = u.role === 'admin';
+    const isPro = isOwner || u.plan === 'pro';
 
-        const btnDel = document.createElement('button');
-        btnDel.type = 'button';
-        btnDel.className = 'btn btn-sm btn-danger';
-        btnDel.textContent = 'Delete';
-        btnDel.addEventListener('click', async () => {
-          if (!window.confirm('Permanently delete user "' + u.username + '" and ALL of their libraries and sessions? This cannot be undone.')) return;
-          try {
-            await api('/admin/users/delete', { method: 'POST', body: { userId: u.id } });
-            toast('Deleted user ' + u.username, 'ok');
-            await loadDashboardData();
-          } catch (err) {
-            toast(err.message, 'err');
-          }
-        });
-        slot.appendChild(btnDel);
+    $('detailUsername').textContent = u.username;
+    $('detailEmail').textContent = u.email;
+    $('detailRoleBadge').textContent = u.role;
+    $('detailRoleBadge').className = 'pill ' + (isOwner ? 'pill-owner' : (isAdmin ? 'pill-admin' : 'pill-user'));
+    $('detailStatusBadge').textContent = u.status;
+    $('detailStatusBadge').className = 'pill ' + (u.status === 'active' ? 'pill-active' : 'pill-suspended');
+
+    const pt = $('detailPlanToggle');
+    pt.checked = isPro;
+    pt.disabled = isOwner;
+
+    const roleBtn = $('btnDetailRoleToggle');
+    if (isOwner || isSelf) {
+      roleBtn.style.display = 'none';
+    } else {
+      roleBtn.style.display = 'inline-flex';
+      roleBtn.textContent = isAdmin ? 'Revoke Admin' : 'Promote to Admin';
+      roleBtn.className = 'btn btn-sm ' + (isAdmin ? 'btn-warn' : '');
+    }
+
+    const suspBtn = $('btnDetailSuspendToggle');
+    if (isOwner || isSelf) {
+      suspBtn.style.display = 'none';
+    } else {
+      suspBtn.style.display = 'inline-flex';
+      suspBtn.textContent = u.status === 'active' ? 'Suspend' : 'Unsuspend';
+      suspBtn.className = 'btn btn-sm ' + (u.status === 'active' ? 'btn-danger' : 'btn-success');
+    }
+
+    // Active Session Card
+    const sess = data.activeSession;
+    if (sess) {
+      $('detailActiveSessionCard').style.display = 'block';
+      $('detailSessionCode').textContent = sess.code;
+      $('detailSessionLibName').textContent = sess.libraryName;
+      $('detailSessionMeta').textContent = 'Round ' + sess.roundNumber + ' · ' + sess.drawnCount + ' drawn · ' + sess.playerCount + ' player(s)';
+    } else {
+      $('detailActiveSessionCard').style.display = 'none';
+    }
+
+    $('detailStatGames').textContent = String(stats.gamesPlayed || 0);
+    $('detailStatRounds').textContent = String(stats.totalRounds || 0);
+    $('detailStatLibraries').textContent = String(stats.libraryCount || 0);
+    $('detailStatLastActive').textContent = stats.lastLoginAt ? String(stats.lastLoginAt).slice(0, 16) : 'Never';
+
+    const tbody = $('detailLibrariesBody');
+    const libs = data.libraries || [];
+    if (libs.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="7" class="empty-cell">This user has no libraries yet.</td></tr>';
+      return;
+    }
+    tbody.innerHTML = '';
+    libs.forEach((l) => {
+      const tr = document.createElement('tr');
+      tr.innerHTML =
+        '<td><strong>' + esc(l.name) + '</strong></td>' +
+        '<td>' + l.itemCount + '</td>' +
+        '<td>' + (l.hasFreeSpace ? 'Yes' : 'No') + '</td>' +
+        '<td>' + (l.paperSeedCount || 0) + '</td>' +
+        '<td>' + (l.sourceCatalogPackId ? '<span class="pill pill-user">Catalog</span>' : '<span class="muted">Custom</span>') + '</td>' +
+        '<td style="font-size:12px; color:var(--muted);">' + esc((l.updatedAt || '').slice(0, 16)) + '</td>' +
+        '<td><button class="btn btn-sm btn-inspect" type="button">Inspect →</button></td>';
+      tr.querySelector('.btn-inspect').addEventListener('click', () => openLibraryInspector(u.id, u.username, l.id));
+      tbody.appendChild(tr);
+    });
+  }
+
+  $('btnBackToUsers').addEventListener('click', () => {
+    $('userDetailView').style.display = 'none';
+    $('usersListView').style.display = 'block';
+    loadOverviewAndUsers().catch((err) => toast(err.message, 'err'));
+  });
+
+  $('detailPlanToggle').addEventListener('change', async () => {
+    const d = state.selectedUserDetail;
+    if (!d) return;
+    const nextPlan = $('detailPlanToggle').checked ? 'pro' : 'free';
+    try {
+      await api('/admin/users/' + d.user.id, { method: 'PATCH', body: { plan: nextPlan } });
+      toast(d.user.username + ' switched to ' + nextPlan.toUpperCase(), 'ok');
+      await openUserDetail(d.user.id);
+    } catch (err) {
+      $('detailPlanToggle').checked = !($('detailPlanToggle').checked);
+      toast(err.message, 'err');
+    }
+  });
+
+  $('btnDetailRoleToggle').addEventListener('click', () => {
+    const d = state.selectedUserDetail;
+    if (!d) return;
+    const promoting = d.user.role !== 'admin';
+    openConfirm(
+      promoting ? 'Promote to Admin?' : 'Revoke Admin Role?',
+      promoting
+        ? 'Give ' + d.user.username + ' full access to Users, Catalogs, and Site Settings?'
+        : 'Remove Admin privileges from ' + d.user.username + ' and return them to standard User role?',
+      promoting ? 'Promote to Admin' : 'Revoke Admin',
+      async () => {
+        await api('/admin/users/' + d.user.id, { method: 'PATCH', body: { role: promoting ? 'admin' : 'user' } });
+        toast('Updated role for ' + d.user.username, 'ok');
+        await openUserDetail(d.user.id);
+      },
+      !promoting
+    );
+  });
+
+  $('btnDetailSuspendToggle').addEventListener('click', () => {
+    const d = state.selectedUserDetail;
+    if (!d) return;
+    const suspending = d.user.status === 'active';
+    openConfirm(
+      suspending ? 'Suspend Account?' : 'Unsuspend Account?',
+      suspending
+        ? 'Suspend ' + d.user.username + '? Their active web sessions and Android API tokens will be revoked immediately.'
+        : 'Restore access for ' + d.user.username + '?',
+      suspending ? 'Suspend User' : 'Unsuspend User',
+      async () => {
+        await api('/admin/users/' + d.user.id, { method: 'PATCH', body: { status: suspending ? 'suspended' : 'active' } });
+        toast((suspending ? 'Suspended ' : 'Unsuspended ') + d.user.username, 'ok');
+        await openUserDetail(d.user.id);
+      },
+      suspending
+    );
+  });
+
+  $('btnDetailEndSession').addEventListener('click', () => {
+    const d = state.selectedUserDetail;
+    if (!d || !d.activeSession) return;
+    const s = d.activeSession;
+    openConfirm(
+      'End Live Session ' + s.code + '?',
+      'Game Code ' + s.code + ' hosted by ' + d.user.username + ' currently has ' + s.playerCount + ' active player(s). Ending it will immediately disconnect the display and players.',
+      'End Session',
+      async () => {
+        await api('/admin/sessions/' + encodeURIComponent(s.code) + '/end', { method: 'POST', body: {} });
+        toast('Ended session ' + s.code, 'ok');
+        await openUserDetail(d.user.id);
+      },
+      true
+    );
+  });
+
+  // ==================== LIBRARY INSPECTOR (READ-ONLY + GUARDED EDIT) ====================
+  async function openLibraryInspector(userId, username, libraryId) {
+    try {
+      const res = await api('/admin/users/' + userId + '/libraries/' + libraryId);
+      state.inspUserId = userId;
+      state.inspUsername = username;
+      state.inspLib = res.library;
+      state.inspEditing = false;
+      renderLibraryInspector();
+      $('libraryInspectorModal').style.display = 'flex';
+    } catch (err) {
+      toast(err.message, 'err');
+    }
+  }
+
+  function renderLibraryInspector() {
+    const lib = state.inspLib;
+    if (!lib) return;
+    const ed = state.inspEditing;
+
+    $('inspModalTitle').textContent = lib.name + ' (' + state.inspUsername + ')';
+    $('inspModalSub').textContent = ed ? 'Editing enabled — changes affect this user directly.' : 'Read-only tech-support inspection';
+    $('btnInspEnableEdit').style.display = ed ? 'none' : 'inline-flex';
+    $('inspEditBanner').style.display = ed ? 'block' : 'none';
+    $('inspEditUsername').textContent = state.inspUsername;
+    $('inspEditActions').style.display = ed ? 'flex' : 'none';
+
+    $('inspLibName').value = lib.name;
+    $('inspLibName').readOnly = !ed;
+    $('inspFreeSpace').checked = Boolean(lib.hasFreeSpace);
+    $('inspFreeSpace').disabled = !ed;
+    $('inspPaperSeedsBadge').textContent = (lib.paperSeedCount || 0) + ' paper seeds';
+
+    // Columns
+    const colRow = $('inspColumnsRow');
+    colRow.innerHTML = '';
+    const labels = (lib.columns && lib.columns.labels) || ['B', 'I', 'N', 'G', 'O'];
+    const colors = (lib.columns && lib.columns.colors) || ['#2563eb', '#7c3aed', '#db2777', '#ea580c', '#059669'];
+    for (let i = 0; i < 5; i++) {
+      const box = document.createElement('div');
+      box.className = 'cat-col-chip';
+      box.innerHTML =
+        '<input type="color" class="insp-col-color" data-idx="' + i + '" value="' + esc(colors[i] || '#3b82f6') + '"' + (ed ? '' : ' disabled') + ' />' +
+        '<input type="text" class="input insp-col-lbl" data-idx="' + i + '" value="' + esc(labels[i] || '') + '"' + (ed ? '' : ' readonly') + ' style="padding:4px 6px; font-size:12px;" />';
+      colRow.appendChild(box);
+    }
+
+    // Items
+    const tbody = $('inspItemsBody');
+    tbody.innerHTML = '';
+    (lib.items || []).forEach((it, idx) => {
+      const tr = document.createElement('tr');
+      if (ed) {
+        tr.innerHTML =
+          '<td><input type="number" class="input insp-it-num" data-idx="' + idx + '" value="' + esc(it.number) + '" style="padding:5px 6px;" /></td>' +
+          '<td><input type="text" class="input insp-it-lbl" data-idx="' + idx + '" value="' + esc(it.label) + '" style="padding:5px 6px;" /></td>' +
+          '<td><input type="number" min="1" max="5" class="input insp-it-col" data-idx="' + idx + '" value="' + esc(it.column || '') + '" placeholder="Auto" style="padding:5px 6px;" /></td>' +
+          '<td><input type="text" class="input insp-it-img" data-idx="' + idx + '" value="' + esc(it.imageRef || '') + '" style="padding:5px 6px;" /></td>';
       } else {
-        slot.innerHTML = '<span class="muted" style="font-size:12px;">Owner account</span>';
+        const imgHtml = it.imageRef
+          ? '<span style="font-size:11.5px; color:var(--muted);">' + esc(it.imageRef.slice(0, 48)) + '</span>'
+          : '<span class="muted">—</span>';
+        tr.innerHTML =
+          '<td>' + esc(it.number) + '</td>' +
+          '<td><strong>' + esc(it.label) + '</strong></td>' +
+          '<td>' + (it.column ? 'Col ' + it.column : 'Auto') + '</td>' +
+          '<td>' + imgHtml + '</td>';
       }
-
       tbody.appendChild(tr);
     });
   }
 
-  function renderSessionsTable() {
-    const tbody = $('sessionsTableBody');
-    if (state.sessions.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="7" class="empty-cell">No active game sessions right now.</td></tr>';
+  $('btnInspEnableEdit').addEventListener('click', () => {
+    const lib = state.inspLib;
+    if (!lib) return;
+    const warnings = [];
+    if (lib.hasActiveSession) warnings.push('This library has a LIVE game session (' + lib.activeSessionCode + ').');
+    if (lib.paperSeedCount > 0) warnings.push('This library has ' + lib.paperSeedCount + ' registered printed paper card seed(s) that could be affected.');
+    const msg = (warnings.length > 0 ? warnings.join(' ') + ' ' : '') +
+      'Are you sure you want to unlock and edit ' + state.inspUsername + '\'s library "' + lib.name + '"?';
+    openConfirm('Enable Editing?', msg, 'Unlock Editing', () => {
+      state.inspEditing = true;
+      renderLibraryInspector();
+    }, true);
+  });
+
+  $('btnInspCancelEdit').addEventListener('click', () => {
+    state.inspEditing = false;
+    renderLibraryInspector();
+  });
+
+  $('btnInspClose').addEventListener('click', () => {
+    $('libraryInspectorModal').style.display = 'none';
+    state.inspEditing = false;
+  });
+
+  $('btnInspSaveEdit').addEventListener('click', async () => {
+    const lib = state.inspLib;
+    if (!lib) return;
+    const labels = [];
+    const colors = [];
+    document.querySelectorAll('.insp-col-lbl').forEach((el) => { labels.push(el.value.trim()); });
+    document.querySelectorAll('.insp-col-color').forEach((el) => { colors.push(el.value); });
+
+    const items = (lib.items || []).map((it, idx) => {
+      const nEl = document.querySelector('.insp-it-num[data-idx="' + idx + '"]');
+      const lEl = document.querySelector('.insp-it-lbl[data-idx="' + idx + '"]');
+      const cEl = document.querySelector('.insp-it-col[data-idx="' + idx + '"]');
+      const iEl = document.querySelector('.insp-it-img[data-idx="' + idx + '"]');
+      const colVal = cEl && cEl.value.trim() !== '' ? parseInt(cEl.value, 10) : null;
+      return {
+        number: nEl ? parseInt(nEl.value, 10) : it.number,
+        label: lEl ? lEl.value.trim() : it.label,
+        column: (colVal >= 1 && colVal <= 5) ? colVal : null,
+        imageRef: iEl ? iEl.value.trim() : (it.imageRef || '')
+      };
+    });
+
+    try {
+      const res = await api('/admin/users/' + state.inspUserId + '/libraries/' + lib.id, {
+        method: 'PUT',
+        body: {
+          name: $('inspLibName').value.trim(),
+          hasFreeSpace: $('inspFreeSpace').checked,
+          columns: { labels, colors, fullNames: (lib.columns && lib.columns.fullNames) || ['', '', '', '', ''] },
+          items
+        }
+      });
+      state.inspLib = res.library;
+      state.inspEditing = false;
+      renderLibraryInspector();
+      toast('Saved changes to ' + state.inspUsername + '\'s library.', 'ok');
+      await openUserDetail(state.inspUserId);
+    } catch (err) {
+      toast(err.message, 'err');
+    }
+  });
+
+  // ==================== TAB 2: CATALOGS ====================
+  async function loadCatalogs(selectId) {
+    const res = await api('/catalog');
+    state.packs = res.packs || [];
+    const sel = $('catPackSelect');
+    sel.innerHTML = '';
+
+    if (state.packs.length === 0) {
+      state.activePack = null;
+      $('catPackMetaWrap').style.display = 'none';
+      $('catEditorGrid').style.display = 'none';
+      $('catEmptyState').style.display = 'block';
       return;
     }
+
+    $('catEmptyState').style.display = 'none';
+    state.packs.forEach((p) => {
+      const opt = document.createElement('option');
+      opt.value = String(p.id);
+      opt.textContent = (p.isPublished ? '🌐 ' : '📝 ') + p.name + ' (' + p.itemCount + ')';
+      sel.appendChild(opt);
+    });
+
+    const targetId = selectId || (state.activePack ? state.activePack.id : state.packs[0].id);
+    const exists = state.packs.some((p) => Number(p.id) === Number(targetId));
+    sel.value = String(exists ? targetId : state.packs[0].id);
+    await loadCatalogPackDetail(parseInt(sel.value, 10));
+  }
+
+  async function loadCatalogPackDetail(packId) {
+    const res = await api('/catalog/' + packId);
+    state.activePack = res.pack;
+    renderCatalogEditor();
+  }
+
+  function renderCatalogEditor() {
+    const p = state.activePack;
+    if (!p) return;
+    $('catPackMetaWrap').style.display = 'block';
+    $('catEditorGrid').style.display = 'grid';
+    $('catPackName').value = p.name || '';
+    $('catPackDesc').value = p.description || '';
+    $('catPackPublished').checked = Boolean(p.isPublished);
+    $('catSlugHint').textContent = 'Slug: ' + (p.slug || '') + ' · Imports: ' + (p.importCount || 0);
+
+    const colsGrid = $('catColumnsGrid');
+    colsGrid.innerHTML = '';
+    const labels = (p.defaultColumns && p.defaultColumns.labels) || ['B', 'I', 'N', 'G', 'O'];
+    const colors = (p.defaultColumns && p.defaultColumns.colors) || ['#2563eb', '#7c3aed', '#db2777', '#ea580c', '#059669'];
+    for (let i = 0; i < 5; i++) {
+      const div = document.createElement('div');
+      div.className = 'cat-col-chip';
+      div.innerHTML =
+        '<input type="color" class="cat-col-color" data-idx="' + i + '" value="' + esc(colors[i] || '#3b82f6') + '" />' +
+        '<input type="text" class="input cat-col-lbl" data-idx="' + i + '" value="' + esc(labels[i] || '') + '" style="padding:4px 6px; font-size:12px;" />';
+      colsGrid.appendChild(div);
+    }
+
+    renderCatalogItems();
+  }
+
+  function renderCatalogItems() {
+    const p = state.activePack;
+    if (!p) return;
+    const q = ($('catItemSearch').value || '').trim().toLowerCase();
+    const items = p.items || [];
+    $('catItemsCount').textContent = String(items.length);
+    const tbody = $('catItemsBody');
     tbody.innerHTML = '';
-    state.sessions.forEach((s) => {
+
+    const filtered = items
+      .map((it, idx) => ({ it, idx }))
+      .filter(({ it }) => !q || String(it.label || '').toLowerCase().includes(q) || String(it.number).includes(q));
+
+    if (filtered.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="5" class="empty-cell">No items match.</td></tr>';
+      return;
+    }
+
+    filtered.forEach(({ it, idx }) => {
       const tr = document.createElement('tr');
       tr.innerHTML =
-        '<td><span class="code-pill">' + esc(s.code) + '</span></td>' +
-        '<td>' + esc(s.hostUsername) + '</td>' +
-        '<td>' + esc(s.libraryName) + '</td>' +
-        '<td>' + (s.started ? (s.drawnCount + ' drawn') : 'Waiting to start') + '</td>' +
-        '<td>' + s.mobileCards + ' phone · ' + s.paperCards + ' paper</td>' +
-        '<td style="font-size:12px; color:var(--muted);">' + esc(s.updatedAt) + '</td>' +
-        '<td><button class="btn btn-sm btn-danger btn-end-sess" type="button">Force End</button></td>';
-      tr.querySelector('.btn-end-sess').addEventListener('click', async () => {
-        if (!window.confirm('Force-end live session ' + s.code + ' (host: ' + s.hostUsername + ')?')) return;
-        try {
-          await api('/admin/sessions/end', { method: 'POST', body: { code: s.code } });
-          toast('Ended session ' + s.code, 'ok');
-          await loadDashboardData();
-        } catch (err) {
-          toast(err.message, 'err');
-        }
+        '<td>' + esc(it.number) + '</td>' +
+        '<td><strong>' + esc(it.label) + '</strong></td>' +
+        '<td>' + (it.column ? 'Col ' + it.column : 'Auto') + '</td>' +
+        '<td style="font-size:11.5px; color:var(--muted);">' + esc(it.imageRef || '—') + '</td>' +
+        '<td><button class="btn btn-sm btn-danger btn-del-item" type="button">✕</button></td>';
+      tr.querySelector('.btn-del-item').addEventListener('click', () => {
+        p.items.splice(idx, 1);
+        $('catSaveStatus').textContent = 'Unsaved';
+        $('catSaveStatus').className = 'pill pill-pro';
+        renderCatalogItems();
       });
       tbody.appendChild(tr);
     });
   }
 
-  function renderAuditTable() {
-    const tbody = $('auditTableBody');
-    if (state.audit.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="5" class="empty-cell">No audit events recorded yet.</td></tr>';
-      return;
+  async function saveActivePack() {
+    const p = state.activePack;
+    if (!p) return;
+    const labels = [];
+    const colors = [];
+    document.querySelectorAll('.cat-col-lbl').forEach((el) => labels.push(el.value.trim()));
+    document.querySelectorAll('.cat-col-color').forEach((el) => colors.push(el.value));
+
+    const res = await api('/catalog/save', {
+      method: 'POST',
+      body: {
+        id: p.id,
+        name: $('catPackName').value.trim(),
+        description: $('catPackDesc').value.trim(),
+        isPublished: $('catPackPublished').checked,
+        defaultColumns: { labels, colors, fullNames: (p.defaultColumns && p.defaultColumns.fullNames) || ['', '', '', '', ''] },
+        items: p.items || []
+      }
+    });
+    state.activePack = res.pack;
+    $('catSaveStatus').textContent = 'Saved';
+    $('catSaveStatus').className = 'pill pill-active';
+    toast('Saved catalog pack "' + res.pack.name + '"', 'ok');
+    await loadCatalogs(res.pack.id);
+  }
+
+  $('catPackSelect').addEventListener('change', (e) => {
+    const id = parseInt(e.target.value, 10);
+    if (id) loadCatalogPackDetail(id).catch((err) => toast(err.message, 'err'));
+  });
+  $('catItemSearch').addEventListener('input', renderCatalogItems);
+  $('btnCatSavePack').addEventListener('click', () => saveActivePack().catch((err) => toast(err.message, 'err')));
+
+  $('btnCatNewPack').addEventListener('click', async () => {
+    const name = window.prompt('New Catalog Pack Name:', 'New Curated Pack');
+    if (!name || !name.trim()) return;
+    try {
+      const res = await api('/catalog/save', {
+        method: 'POST',
+        body: { name: name.trim(), description: '', isPublished: false, items: [] }
+      });
+      toast('Created "' + res.pack.name + '"', 'ok');
+      await loadCatalogs(res.pack.id);
+    } catch (err) {
+      toast(err.message, 'err');
     }
-    tbody.innerHTML = '';
-    state.audit.forEach((a) => {
-      const tr = document.createElement('tr');
-      tr.innerHTML =
-        '<td style="font-size:12px; color:var(--muted);">' + esc(a.createdAt) + '</td>' +
-        '<td>' + esc(a.adminUsername) + '</td>' +
-        '<td><code>' + esc(a.action) + '</code></td>' +
-        '<td>' + esc(a.targetUsername || '—') + '</td>' +
-        '<td style="font-size:12px; color:var(--muted);"><code>' + esc(a.detail ? JSON.stringify(a.detail) : '—') + '</code></td>';
-      tbody.appendChild(tr);
+  });
+
+  async function seedStarterPacks() {
+    try {
+      const res = await api('/catalog/seed-starters', { method: 'POST', body: {} });
+      toast((res.created || []).length > 0 ? ('Seeded ' + res.created.length + ' starter pack(s)!') : 'All starter packs already exist.', 'ok');
+      await loadCatalogs();
+    } catch (err) {
+      toast(err.message, 'err');
+    }
+  }
+  $('btnCatSeedStarters').addEventListener('click', seedStarterPacks);
+  $('btnCatEmptySeed').addEventListener('click', seedStarterPacks);
+
+  $('btnCatDeletePack').addEventListener('click', () => {
+    const p = state.activePack;
+    if (!p) return;
+    openConfirm(
+      'Delete Catalog Pack?',
+      'Delete "' + p.name + '"? Existing user libraries imported from this pack will NOT be affected.',
+      'Delete Pack',
+      async () => {
+        await api('/catalog/delete', { method: 'POST', body: { packId: p.id } });
+        toast('Deleted "' + p.name + '"', 'ok');
+        state.activePack = null;
+        await loadCatalogs();
+      },
+      true
+    );
+  });
+
+  $('catAddItemForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const p = state.activePack;
+    if (!p) return;
+    const num = parseInt($('catItemNum').value, 10);
+    const lbl = $('catItemLabel').value.trim();
+    const colVal = $('catItemCol').value ? parseInt($('catItemCol').value, 10) : null;
+    const img = $('catItemImg').value.trim();
+    if (!Number.isFinite(num) || !lbl) return;
+    p.items = p.items || [];
+    p.items.push({ number: num, label: lbl, column: colVal, imageRef: img });
+    $('catItemNum').value = String(num + 1);
+    $('catItemLabel').value = '';
+    $('catItemImg').value = '';
+    $('catSaveStatus').textContent = 'Unsaved';
+    $('catSaveStatus').className = 'pill pill-pro';
+    renderCatalogItems();
+  });
+
+  $('btnCatImportCsv').addEventListener('click', () => $('catCsvInput').click());
+  $('catCsvInput').addEventListener('change', async (e) => {
+    const f = e.target.files && e.target.files[0];
+    if (!f || !state.activePack) return;
+    const text = await f.text();
+    const lines = text.split(/\r?\n/).filter((l) => l.trim());
+    let added = 0;
+    for (let i = 0; i < lines.length; i++) {
+      const parts = lines[i].split(',').map((s) => s.replace(/^"|"$/g, '').trim());
+      if (i === 0 && isNaN(parseInt(parts[0], 10))) continue;
+      const num = parseInt(parts[0], 10);
+      const lbl = parts[1] || '';
+      if (!Number.isFinite(num) || !lbl) continue;
+      const img = parts[2] || '';
+      const col = parts[3] ? parseInt(parts[3], 10) : null;
+      state.activePack.items.push({ number: num, label: lbl, imageRef: img, column: (col >= 1 && col <= 5) ? col : null });
+      added++;
+    }
+    e.target.value = '';
+    renderCatalogItems();
+    toast('Added ' + added + ' items from CSV (click Save Pack to persist).', 'ok');
+  });
+
+  $('btnCatBatchImg').addEventListener('click', () => $('catBatchImgInput').click());
+  $('catBatchImgInput').addEventListener('change', async (e) => {
+    const files = Array.from(e.target.files || []);
+    if (!files.length || !state.activePack) return;
+    try {
+      const fd = new FormData();
+      fd.append('folder', state.activePack.slug || 'curated');
+      files.forEach((f) => fd.append('files[]', f));
+      const res = await api('/curated/upload', { method: 'POST', body: fd });
+      const uploaded = res.uploaded || [];
+      let matched = 0;
+      (state.activePack.items || []).forEach((it) => {
+        const curName = (it.imageRef || '').split('/').pop().toLowerCase();
+        const hit = uploaded.find((u) => (u.originalName || '').toLowerCase() === curName || (u.filename || '').toLowerCase() === curName);
+        if (hit && hit.relativePath) {
+          it.imageRef = hit.relativePath;
+          matched++;
+        }
+      });
+      renderCatalogItems();
+      toast('Uploaded ' + uploaded.length + ' image(s)' + (matched ? (' · linked ' + matched) : ''), 'ok');
+    } catch (err) {
+      toast(err.message, 'err');
+    } finally {
+      e.target.value = '';
+    }
+  });
+
+  // ==================== TAB 3: SETTINGS ====================
+  function renderPresetButtons() {
+    const row = $('themePresetsRow');
+    row.innerHTML = '';
+    Object.keys(THEME_PRESETS).forEach((key) => {
+      const preset = THEME_PRESETS[key];
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'preset-btn' + (state.draftPreset === key ? ' active' : '');
+      btn.innerHTML = '<span class="preset-swatch" style="background:' + esc(preset.colors.primary) + ';"></span><span>' + esc(preset.label) + '</span>';
+      btn.addEventListener('click', () => {
+        state.draftPreset = key;
+        state.draftColors = Object.assign({}, preset.colors);
+        renderPresetButtons();
+        renderColorPickers();
+        if (window.BingoBranding) window.BingoBranding.applyColors({ colors: state.draftColors });
+      });
+      row.appendChild(btn);
     });
   }
+
+  function renderColorPickers() {
+    const grid = $('colorPickersGrid');
+    grid.innerHTML = '';
+    COLOR_KEYS.forEach(([key, label]) => {
+      const val = state.draftColors[key] || '#3b82f6';
+      const box = document.createElement('div');
+      box.className = 'color-field';
+      box.innerHTML =
+        '<label>' + esc(label) + '</label>' +
+        '<div class="color-input-row">' +
+          '<input type="color" value="' + esc(val) + '" />' +
+          '<input type="text" class="input" maxlength="7" value="' + esc(val) + '" />' +
+        '</div>';
+      const cPick = box.querySelector('input[type="color"]');
+      const hInp = box.querySelector('input[type="text"]');
+      const sync = (next) => {
+        if (!/^#[0-9a-fA-F]{6}$/.test(next)) return;
+        state.draftPreset = 'custom';
+        state.draftColors[key] = next.toLowerCase();
+        cPick.value = next.toLowerCase();
+        hInp.value = next.toLowerCase();
+        renderPresetButtons();
+        if (window.BingoBranding) window.BingoBranding.applyColors({ colors: state.draftColors });
+      };
+      cPick.addEventListener('input', () => sync(cPick.value));
+      hInp.addEventListener('input', () => sync(hInp.value.trim()));
+      grid.appendChild(box);
+    });
+  }
+
+  function populateSettingsUI(s) {
+    state.settings = s;
+    state.draftPreset = s.themePreset || 'midnight';
+    state.draftColors = Object.assign({}, THEME_PRESETS.midnight.colors, s.colors || {});
+
+    $('setSiteName').value = s.siteName || '';
+    $('setTagline').value = s.tagline || '';
+    $('setPrimaryDomain').value = s.primaryDomain || '';
+
+    if (s.logoUrl) {
+      const src = /^https?:/i.test(s.logoUrl) ? s.logoUrl : ('../' + s.logoUrl.replace(/^\/+/, ''));
+      $('setLogoPreview').src = src;
+      $('setLogoPreview').style.display = 'block';
+      $('btnClearLogo').style.display = 'inline-flex';
+      $('setLogoStatus').textContent = s.logoUrl;
+    } else {
+      $('setLogoPreview').style.display = 'none';
+      $('btnClearLogo').style.display = 'none';
+      $('setLogoStatus').textContent = 'No custom logo uploaded';
+    }
+
+    renderPresetButtons();
+    renderColorPickers();
+
+    const encBadge = $('encKeyStatusBadge');
+    encBadge.textContent = s.encryptionKeyConfigured ? 'Configured' : 'Not Configured';
+    encBadge.className = 'pill ' + (s.encryptionKeyConfigured ? 'pill-active' : 'pill-suspended');
+
+    $('setEmailProvider').value = s.emailProvider || 'smtp';
+    $('setEmailHost').value = s.emailHost || '';
+    $('setEmailPort').value = String(s.emailPort || 587);
+    $('setEmailEncryption').value = s.emailEncryption || 'tls';
+    $('setEmailFromName').value = s.emailFromName || '';
+    $('setEmailFromAddress').value = s.emailFromAddress || '';
+    $('setEmailUsername').value = s.emailUsername || '';
+    $('setEmailPassword').value = '';
+    $('emailPwFlag').textContent = s.emailPasswordConfigured ? '(Saved)' : '';
+
+    $('setStripeMode').value = s.stripeMode || 'test';
+    $('setStripePubKey').value = s.stripePublishableKey || '';
+    $('setStripeSecretKey').value = '';
+    $('setStripeWebhookSecret').value = '';
+    $('stripeSecFlag').textContent = s.stripeSecretKeyConfigured ? '(Saved)' : '';
+    $('stripeWhFlag').textContent = s.stripeWebhookSecretConfigured ? '(Saved)' : '';
+    $('setMinCardPrice').value = ((s.minCardPriceCents || 100) / 100).toFixed(2);
+
+    $('setAllowSignups').checked = s.allowPublicSignups !== false;
+    $('setDefaultMaxCards').value = String(s.defaultMaxCards || 4);
+    $('setPlayerNameMax').value = String(s.playerNameMaxLength || 15);
+    $('setSessionExpiry').value = String(s.sessionExpiryHours || 24);
+    $('setGooglePlayUrl').value = s.googlePlayUrl || '';
+    $('setAppleAppStoreUrl').value = s.appleAppStoreUrl || '';
+    $('setAndroidPackage').value = s.androidPackageName || 'party.ultimatebingo.caller';
+
+    applyBrandEmblems(s);
+  }
+
+  async function loadSettings() {
+    const res = await api('/admin/settings');
+    populateSettingsUI(res.settings || {});
+  }
+
+  async function saveSettingsPatch(payload, msg) {
+    const res = await api('/admin/settings', { method: 'PUT', body: payload });
+    populateSettingsUI(res.settings || {});
+    if (window.BingoBranding && window.BingoBranding.refresh) {
+      await window.BingoBranding.refresh();
+    }
+    toast(msg || 'Settings saved!', 'ok');
+  }
+
+  $('btnSaveBranding').addEventListener('click', () => {
+    saveSettingsPatch({
+      siteName: $('setSiteName').value.trim(),
+      tagline: $('setTagline').value.trim(),
+      primaryDomain: $('setPrimaryDomain').value.trim(),
+      themePreset: state.draftPreset,
+      colors: state.draftColors
+    }, 'Site branding saved & applied!').catch((err) => toast(err.message, 'err'));
+  });
+
+  $('btnUploadLogo').addEventListener('click', () => $('setLogoFileInput').click());
+  $('setLogoFileInput').addEventListener('change', async (e) => {
+    const f = e.target.files && e.target.files[0];
+    if (!f) return;
+    try {
+      const fd = new FormData();
+      fd.append('logo', f);
+      await api('/admin/settings/logo', { method: 'POST', body: fd });
+      await loadSettings();
+      if (window.BingoBranding && window.BingoBranding.refresh) await window.BingoBranding.refresh();
+      toast('Site logo uploaded!', 'ok');
+    } catch (err) {
+      toast(err.message, 'err');
+    } finally {
+      e.target.value = '';
+    }
+  });
+
+  $('btnClearLogo').addEventListener('click', () => {
+    saveSettingsPatch({ logoUrl: '' }, 'Logo removed.').catch((err) => toast(err.message, 'err'));
+  });
+
+  $('btnGenerateEncKey').addEventListener('click', () => {
+    const run = async () => {
+      const res = await api('/admin/settings/generate-encryption-key', { method: 'POST', body: {} });
+      $('encKeySnippet').textContent = res.snippet;
+      $('encKeyOutputBox').style.display = 'block';
+      toast('Generated encryption key snippet!', 'ok');
+    };
+    if (state.settings && state.settings.encryptionKeyConfigured) {
+      openConfirm(
+        'Generate New Encryption Key?',
+        'An encryption key is already configured. Replacing it in config.php will make previously encrypted SMTP/Stripe secrets unreadable until re-saved.',
+        'Generate Anyway',
+        run,
+        true
+      );
+    } else {
+      run().catch((err) => toast(err.message, 'err'));
+    }
+  });
+
+  $('btnCopyEncKey').addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText($('encKeySnippet').textContent);
+      toast('Copied snippet to clipboard!', 'ok');
+    } catch (e) {
+      toast('Select and copy the snippet manually.', 'err');
+    }
+  });
+
+  $('btnTestEmail').addEventListener('click', () => {
+    toast('Email delivery activates in Milestone OS-5.', 'ok');
+  });
+
+  $('btnSaveEmail').addEventListener('click', () => {
+    saveSettingsPatch({
+      emailProvider: $('setEmailProvider').value,
+      emailHost: $('setEmailHost').value.trim(),
+      emailPort: parseInt($('setEmailPort').value, 10) || 587,
+      emailEncryption: $('setEmailEncryption').value,
+      emailFromName: $('setEmailFromName').value.trim(),
+      emailFromAddress: $('setEmailFromAddress').value.trim(),
+      emailUsername: $('setEmailUsername').value.trim(),
+      emailPassword: $('setEmailPassword').value
+    }, 'Email gateway settings saved!').catch((err) => toast(err.message, 'err'));
+  });
+
+  $('btnSaveStripe').addEventListener('click', () => {
+    const minCents = Math.max(50, Math.round((parseFloat($('setMinCardPrice').value) || 1.0) * 100));
+    saveSettingsPatch({
+      stripeMode: $('setStripeMode').value,
+      stripePublishableKey: $('setStripePubKey').value.trim(),
+      stripeSecretKey: $('setStripeSecretKey').value,
+      stripeWebhookSecret: $('setStripeWebhookSecret').value,
+      minCardPriceCents: minCents
+    }, 'Stripe gateway settings saved!').catch((err) => toast(err.message, 'err'));
+  });
+
+  $('btnSavePlatform').addEventListener('click', () => {
+    saveSettingsPatch({
+      allowPublicSignups: $('setAllowSignups').checked,
+      defaultMaxCards: parseInt($('setDefaultMaxCards').value, 10) || 4,
+      playerNameMaxLength: parseInt($('setPlayerNameMax').value, 10) || 15,
+      sessionExpiryHours: parseInt($('setSessionExpiry').value, 10) || 24,
+      googlePlayUrl: $('setGooglePlayUrl').value.trim(),
+      appleAppStoreUrl: $('setAppleAppStoreUrl').value.trim(),
+      androidPackageName: $('setAndroidPackage').value.trim() || 'party.ultimatebingo.caller'
+    }, 'Platform defaults & app links saved!').catch((err) => toast(err.message, 'err'));
+  });
+
+  document.querySelectorAll('.btn-eye').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const inp = $(btn.dataset.target);
+      if (!inp) return;
+      inp.type = inp.type === 'password' ? 'text' : 'password';
+    });
+  });
+
+  // ==================== NAVIGATION & BOOT ====================
+  document.querySelectorAll('.tab[data-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const target = btn.dataset.tab;
+      document.querySelectorAll('.tab[data-tab]').forEach((b) => {
+        const on = b.dataset.tab === target;
+        b.classList.toggle('active', on);
+        b.setAttribute('aria-selected', on ? 'true' : 'false');
+      });
+      document.querySelectorAll('.panel').forEach((p) => p.classList.toggle('active', p.id === 'tab-' + target));
+      if (target === 'catalogs' && state.packs.length === 0) {
+        loadCatalogs().catch((err) => toast(err.message, 'err'));
+      }
+      if (target === 'settings' && !state.settings) {
+        loadSettings().catch((err) => toast(err.message, 'err'));
+      }
+    });
+  });
+
+  document.querySelectorAll('.chip[data-filter]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.userFilter = btn.dataset.filter;
+      document.querySelectorAll('.chip[data-filter]').forEach((b) => b.classList.toggle('active', b === btn));
+      renderUsersTable();
+    });
+  });
+
+  $('userSearchInput').addEventListener('input', renderUsersTable);
+  $('btnRefreshUsers').addEventListener('click', () => loadOverviewAndUsers().then(() => toast('Refreshed', 'ok')).catch((err) => toast(err.message, 'err')));
 
   async function enterDashboard() {
     $('authGate').style.display = 'none';
     $('dashboardApp').style.display = 'block';
-    $('ownerBadge').textContent = '👑 ' + state.user.username;
-    await loadDashboardData();
+    const isOwner = state.actor.role === 'owner';
+    $('actorBadge').textContent = (isOwner ? '👑 ' : '🛡️ ') + state.actor.username;
+    $('actorBadge').className = 'pill ' + (isOwner ? 'pill-owner' : 'pill-admin');
+    await Promise.all([loadOverviewAndUsers(), loadCatalogs(), loadSettings()]);
   }
 
   async function boot() {
+    if (window.BingoBranding && window.BingoBranding.ready) {
+      window.BingoBranding.ready.then(applyBrandEmblems).catch(() => {});
+    }
     try {
       const me = await api('/auth/me');
       state.csrfToken = me.csrfToken || null;
       if (me.authenticated && me.user) {
-        state.user = me.user;
-        if (me.user.role === 'owner') {
+        state.actor = me.user;
+        if (isActorAdmin(me.user)) {
           await enterDashboard();
         } else {
-          showGate('not-owner', me.user.username);
+          showGate('not-admin', me.user.username);
         }
       } else if (me.needsOwnerSetup) {
         showGate('setup');
@@ -335,42 +1094,33 @@
     }
   }
 
-  // Event bindings
   $('ownerSetupForm').addEventListener('submit', async (e) => {
     e.preventDefault();
     showAuthError('');
-    const pw = $('setupPassword').value;
-    if (pw !== $('setupPasswordConfirm').value) {
+    if ($('setupPassword').value !== $('setupPasswordConfirm').value) {
       showAuthError('Passwords do not match.');
       return;
     }
-    const btn = $('btnSetupSubmit');
-    btn.disabled = true;
     try {
       const res = await api('/auth/register', {
         method: 'POST',
         body: {
           email: $('setupEmail').value.trim(),
           username: $('setupUsername').value.trim(),
-          password: pw
+          password: $('setupPassword').value
         }
       });
-      state.user = res.user;
+      state.actor = res.user;
       state.csrfToken = res.csrfToken || null;
-      toast('Owner account created!', 'ok');
       await enterDashboard();
     } catch (err) {
       showAuthError(err.message);
-    } finally {
-      btn.disabled = false;
     }
   });
 
-  $('ownerLoginForm').addEventListener('submit', async (e) => {
+  $('adminLoginForm').addEventListener('submit', async (e) => {
     e.preventDefault();
     showAuthError('');
-    const btn = $('btnLoginSubmit');
-    btn.disabled = true;
     try {
       const res = await api('/auth/login', {
         method: 'POST',
@@ -379,118 +1129,26 @@
           password: $('loginPassword').value
         }
       });
-      state.user = res.user;
+      state.actor = res.user;
       state.csrfToken = res.csrfToken || null;
       $('loginPassword').value = '';
-      if (res.user.role !== 'owner') {
-        showGate('not-owner', res.user.username);
+      if (!isActorAdmin(res.user)) {
+        showGate('not-admin', res.user.username);
         return;
       }
       await enterDashboard();
     } catch (err) {
       showAuthError(err.message);
-    } finally {
-      btn.disabled = false;
     }
   });
 
   async function doLogout() {
     try { await api('/auth/logout', { method: 'POST' }); } catch (e) {}
-    state.user = null;
+    state.actor = null;
     await boot();
   }
   $('btnSignOut').addEventListener('click', doLogout);
-  $('btnNotOwnerLogout').addEventListener('click', doLogout);
-
-  $('btnRefreshAll').addEventListener('click', async () => {
-    try {
-      await loadDashboardData();
-      toast('Refreshed dashboard', 'ok');
-    } catch (err) {
-      toast(err.message, 'err');
-    }
-  });
-
-  $('btnSeedStarters').addEventListener('click', async () => {
-    const btn = $('btnSeedStarters');
-    btn.disabled = true;
-    try {
-      const res = await api('/catalog/seed-starters', { method: 'POST', body: {} });
-      const created = res.created || [];
-      toast(created.length > 0 ? ('Seeded ' + created.length + ' starter pack(s)!') : 'All starter packs already exist.', 'ok');
-      await loadDashboardData();
-    } catch (err) {
-      toast(err.message, 'err');
-    } finally {
-      btn.disabled = false;
-    }
-  });
-
-  $('userSearchInput').addEventListener('input', renderUsersTable);
-
-  document.querySelectorAll('.tab').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const target = btn.dataset.tab;
-      document.querySelectorAll('.tab').forEach((b) => {
-        const on = b.dataset.tab === target;
-        b.classList.toggle('active', on);
-        b.setAttribute('aria-selected', on ? 'true' : 'false');
-      });
-      document.querySelectorAll('.panel').forEach((p) => {
-        p.classList.toggle('active', p.id === 'tab-' + target);
-      });
-    });
-  });
-
-  // Reset Password Modal
-  const closeResetPw = () => { $('resetPwModal').style.display = 'none'; };
-  $('btnCloseResetPw').addEventListener('click', closeResetPw);
-  $('btnCancelResetPw').addEventListener('click', closeResetPw);
-  $('resetPwForm').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    try {
-      await api('/admin/users/update', {
-        method: 'POST',
-        body: {
-          userId: parseInt($('resetPwUserId').value, 10),
-          resetPassword: $('resetPwValue').value
-        }
-      });
-      closeResetPw();
-      toast('Password reset & API tokens revoked.', 'ok');
-      await loadDashboardData();
-    } catch (err) {
-      toast(err.message, 'err');
-    }
-  });
-
-  // Change Owner Password Modal
-  const closeChangePw = () => {
-    $('changePwModal').style.display = 'none';
-    $('curPw').value = '';
-    $('newPw').value = '';
-    $('confirmPw').value = '';
-  };
-  $('btnOpenChangePw').addEventListener('click', () => { $('changePwModal').style.display = 'flex'; $('curPw').focus(); });
-  $('btnCloseChangePw').addEventListener('click', closeChangePw);
-  $('btnCancelChangePw').addEventListener('click', closeChangePw);
-  $('changePwForm').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    if ($('newPw').value !== $('confirmPw').value) {
-      toast('New passwords do not match.', 'err');
-      return;
-    }
-    try {
-      await api('/auth/change-password', {
-        method: 'POST',
-        body: { currentPassword: $('curPw').value, newPassword: $('newPw').value }
-      });
-      closeChangePw();
-      toast('Owner password updated!', 'ok');
-    } catch (err) {
-      toast(err.message, 'err');
-    }
-  });
+  $('btnNotAdminLogout').addEventListener('click', doLogout);
 
   boot();
 })();

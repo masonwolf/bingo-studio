@@ -178,6 +178,30 @@ final class Auth
     }
 
     /**
+     * Returns true if the user has role='owner' or role='admin'.
+     *
+     * @param array<string, mixed>|null $user
+     */
+    public static function isAdmin(?array $user): bool
+    {
+        return is_array($user) && in_array((string)($user['role'] ?? ''), ['owner', 'admin'], true);
+    }
+
+    /**
+     * Requires an authenticated user with role='owner' or role='admin'.
+     *
+     * @return array<string, mixed>
+     */
+    public static function requireAdmin(PDO $pdo, bool $requireCsrf = false): array
+    {
+        $user = self::requireUser($pdo, $requireCsrf);
+        if (!self::isAdmin($user)) {
+            Http::json(403, ['ok' => false, 'error' => 'Administrator access required.']);
+        }
+        return $user;
+    }
+
+    /**
      * Requires an authenticated user with role='owner'.
      *
      * @return array<string, mixed>
@@ -226,6 +250,7 @@ final class Auth
             'email' => (string)$row['email'],
             'username' => (string)$row['username'],
             'role' => $role,
+            'isAdmin' => self::isAdmin($row),
             'plan' => $plan,
             'planPurchasedAt' => $row['plan_purchased_at'] ?? null,
             'entitlements' => [

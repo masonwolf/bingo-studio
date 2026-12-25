@@ -39,8 +39,11 @@
     const fallbackUrl = window.location.origin + basePath + '/studio/?tab=caller'
       + (cleanId ? ('&libraryId=' + cleanId) : '')
       + '&webCaller=1';
+    const androidPkg = (window.BingoBranding && window.BingoBranding.current && window.BingoBranding.current.androidPackageName)
+      ? window.BingoBranding.current.androidPackageName
+      : 'party.ultimatebingo.caller';
     const intentUrl = 'intent://' + hostPath
-      + '#Intent;scheme=https;package=party.ultimatebingo.caller;S.browser_fallback_url='
+      + '#Intent;scheme=https;package=' + encodeURIComponent(androidPkg) + ';S.browser_fallback_url='
       + encodeURIComponent(fallbackUrl) + ';end';
     window.location.href = intentUrl;
   }
@@ -94,6 +97,45 @@
 
   function isOwnerUser() {
     return Boolean(state.user && state.user.role === 'owner');
+  }
+
+  function isAdminUser() {
+    return Boolean(state.user && (state.user.isAdmin || state.user.role === 'owner' || state.user.role === 'admin'));
+  }
+
+  function renderCompanionAppLinks(branding) {
+    const card = $('companionAppLinksCard');
+    const row = $('companionAppLinksRow');
+    if (!card || !row) return;
+    const b = branding || (window.BingoBranding && window.BingoBranding.current) || {};
+    const playUrl = (b.googlePlayUrl || '').trim();
+    const appleUrl = (b.appleAppStoreUrl || '').trim();
+    row.innerHTML = '';
+    if (!playUrl && !appleUrl) {
+      card.style.display = 'none';
+      return;
+    }
+    if (playUrl) {
+      const a = document.createElement('a');
+      a.className = 'btn btn-primary btn-sm';
+      a.href = playUrl;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.textContent = 'Google Play';
+      a.style.textDecoration = 'none';
+      row.appendChild(a);
+    }
+    if (appleUrl) {
+      const a = document.createElement('a');
+      a.className = 'btn btn-sm';
+      a.href = appleUrl;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.textContent = 'App Store';
+      a.style.textDecoration = 'none';
+      row.appendChild(a);
+    }
+    card.style.display = 'block';
   }
 
   function isProUser() {
@@ -1913,15 +1955,15 @@
     const idx = state.catalogPacks.findIndex((p) => Number(p.id) === Number(pack.id));
     if (idx !== -1) state.catalogPacks[idx] = summary;
     else state.catalogPacks.unshift(summary);
-    $('tabCatalogCount').textContent = String(state.catalogPacks.length);
+    if ($('tabCatalogCount')) $('tabCatalogCount').textContent = String(state.catalogPacks.length);
   }
 
   async function loadCatalogPacksList(autoSelect) {
-    if (!isOwnerUser()) return;
+    if (!isOwnerUser() || !$('catalogSelect')) return;
     try {
       const res = await Api.request('/catalog');
       state.catalogPacks = Array.isArray(res.packs) ? res.packs : [];
-      $('tabCatalogCount').textContent = String(state.catalogPacks.length);
+      if ($('tabCatalogCount')) $('tabCatalogCount').textContent = String(state.catalogPacks.length);
       if (state.catalogPacks.length === 0) {
         state.activeCatalogPackId = null;
         state.activeCatalogPack = null;
@@ -2035,7 +2077,7 @@
       if (Number(p.id) === Number(state.activeCatalogPackId)) opt.selected = true;
       sel.appendChild(opt);
     });
-    $('tabCatalogCount').textContent = String(state.catalogPacks.length);
+    if ($('tabCatalogCount')) $('tabCatalogCount').textContent = String(state.catalogPacks.length);
   }
 
   function updateCatalogStatusBanner() {
@@ -2345,8 +2387,13 @@
     $('authGate').style.display = 'none';
     $('studioShell').style.display = 'block';
     $('userPill').textContent = state.user.username;
-    $('linkOwnerAdmin').style.display = isOwnerUser() ? 'inline-flex' : 'none';
-    $('navTabCatalog').style.display = isOwnerUser() ? 'inline-flex' : 'none';
+    const adminBtn = $('btnOpenAdminPortal');
+    if (adminBtn) adminBtn.style.display = isAdminUser() ? 'inline-flex' : 'none';
+    if (window.BingoBranding && window.BingoBranding.ready) {
+      window.BingoBranding.ready.then(renderCompanionAppLinks).catch(() => {});
+    } else {
+      renderCompanionAppLinks();
+    }
     if (state.user.displaySettings) {
       state.displayConfig = Object.assign(state.displayConfig, state.user.displaySettings);
     }
@@ -2391,9 +2438,7 @@
 
     // Load active MySQL game sessions and auto-resume if this library has a live session
     await refreshHostSessions(true);
-    const allowedTabs = isOwnerUser()
-      ? ['library', 'designer', 'caller', 'settings', 'catalog']
-      : ['library', 'designer', 'caller', 'settings'];
+    const allowedTabs = ['library', 'designer', 'caller', 'settings'];
     if (initialUrlTab === 'caller') {
       switchTab('caller', { skipAppHandoff: true });
     } else if (savedLocal.activeTab && allowedTabs.includes(savedLocal.activeTab)) {
@@ -2499,14 +2544,22 @@
     state.sessionIssuedSeeds = {};
     state.lobbyPlayers = [];
     state.lastLobbyPlayersSig = '';
-    $('navTabCatalog').style.display = 'none';
+    const adminBtn = $('btnOpenAdminPortal');
+    if (adminBtn) adminBtn.style.display = 'none';
     $('studioAdBanner').style.display = 'none';
     $('studioAdSlot').innerHTML = '';
     state.adSlotMounted = false;
     await boot();
   });
 
-  document.querySelectorAll('.nav-tab').forEach((b) => {
+  const _btnOpenAdminPortal = $('btnOpenAdminPortal');
+  if (_btnOpenAdminPortal) {
+    _btnOpenAdminPortal.addEventListener('click', () => {
+      window.location.href = '../admin/';
+    });
+  }
+
+  document.querySelectorAll('.nav-tab[data-tab]').forEach((b) => {
     b.addEventListener('click', () => switchTab(b.dataset.tab));
   });
 
@@ -2754,8 +2807,11 @@
     return allUploaded;
   }
 
-  // ==================== CATALOG BUILDER EVENT WIRING (ADMIN ONLY) ====================
-  $('catalogSelect').addEventListener('change', async (e) => {
+  // ==================== CATALOG BUILDER MOVED TO ADMIN PORTAL ====================
+  // Note: Studio keeps only the Shared Catalog import modal; pack editing lives in ../admin/.
+  const _catSel = $('catalogSelect');
+  if (_catSel) {
+  _catSel.addEventListener('change', async (e) => {
     await flushPendingCatalogSave();
     const id = parseInt(e.target.value, 10) || null;
     if (id) await loadActiveCatalogPack(id);
@@ -3103,6 +3159,7 @@
     a.download = (pack.slug || 'catalog-pack') + '.csv';
     a.click();
   });
+  } // end if (_catSel)
 
   $('addItemForm').addEventListener('submit', (e) => {
     e.preventDefault();
