@@ -1242,8 +1242,10 @@ fun LiveCallerScreen(
                                         Text("Show QR")
                                     }
                                 }
+                                val paperCardCnt = maxOf(ui.sessionSeedCounts.paper, lib.paperSeeds.size)
+                                val showPaperCards = ui.user?.isPro == true || paperCardCnt > 0
                                 Text(
-                                    "${ui.sessionSeedCounts.mobile} phone card(s) · ${maxOf(ui.sessionSeedCounts.paper, lib.paperSeeds.size)} paper card(s) · ${if (sess.started || drawnItems.isNotEmpty()) "Locked (Started)" else "Open for Joins"}",
+                                    "${ui.sessionSeedCounts.mobile} phone card(s)${if (showPaperCards) " · $paperCardCnt paper card(s)" else ""} · ${if (sess.started || drawnItems.isNotEmpty()) "Locked (Started)" else "Open for Joins"}",
                                     fontSize = 12.sp,
                                     color = BingoColors.Muted
                                 )

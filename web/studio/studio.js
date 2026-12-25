@@ -611,7 +611,14 @@
   function updatePaperSeedIndicators() {
     const lib = getActiveLib();
     const cnt = lib ? (lib.paperSeeds ? lib.paperSeeds.length : 0) : 0;
-    $('paperSeedsLibNote').textContent = cnt + ' registered paper seed' + (cnt === 1 ? '' : 's');
+    const isPro = isProUser();
+    const libNote = $('paperSeedsLibNote');
+    if (!isPro && cnt === 0) {
+      libNote.style.display = 'none';
+    } else {
+      libNote.style.display = '';
+      libNote.textContent = cnt + ' registered paper seed' + (cnt === 1 ? '' : 's');
+    }
     $('registeredSeedsBadge').textContent = cnt + ' paper seed' + (cnt === 1 ? '' : 's') + ' registered';
     $('btnClearPaperSeeds').style.display = cnt > 0 ? 'inline-flex' : 'none';
   }
@@ -2509,7 +2516,7 @@
       state.drawnKeys = [];
       renderLibraryTab();
       syncDesignerControls();
-      toast('Duplicated into "' + res.library.name + '" (0 paper seeds).', 'ok');
+      toast('Duplicated into "' + res.library.name + '"' + (isProUser() ? ' (0 paper seeds)' : '') + '.', 'ok');
     } catch (err) {
       toast(err.message, 'err');
     }

@@ -239,8 +239,9 @@ fun LibraryPickerScreen(
                     ) {
                         // Show library name cleanly without distracting fingerprint
                         Text(lib.name, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp, color = BingoColors.Text)
+                        val showPaperSeeds = ui.user?.isPro == true || lib.paperSeeds.isNotEmpty()
                         Text(
-                            "${lib.items.size} items · ${if (lib.hasFreeSpace) "FREE space ON" else "25 labels (no FREE)"} · ${lib.paperSeeds.size} paper seeds",
+                            "${lib.items.size} items · ${if (lib.hasFreeSpace) "FREE space ON" else "25 labels (no FREE)"}${if (showPaperSeeds) " · ${lib.paperSeeds.size} paper seeds" else ""}",
                             fontSize = 12.5.sp,
                             color = BingoColors.Muted
                         )
