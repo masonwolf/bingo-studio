@@ -1,3 +1,4 @@
+Options -Indexes
 DirectoryIndex play.html index.html
 
 <IfModule mod_headers.c>
