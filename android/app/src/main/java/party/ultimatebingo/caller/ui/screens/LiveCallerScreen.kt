@@ -1104,15 +1104,16 @@ fun LiveCallerScreen(
                                                         if (latest) Color.White else Color(0xFF1F2937),
                                                         RoundedCornerShape(4.dp)
                                                     )
-                                                    .padding(horizontal = 4.dp, vertical = 3.dp)
+                                                    .padding(horizontal = 3.dp, vertical = 3.dp)
                                             ) {
                                                 Text(
                                                     item.label,
                                                     color = if (called) contrastTextFor(colColors[c]) else Color(0xFF8B95A7),
-                                                    fontSize = 10.sp,
+                                                    fontSize = 9.5.sp,
+                                                    lineHeight = 11.sp,
                                                     fontWeight = if (called) FontWeight.Bold else FontWeight.Normal,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Clip
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis
                                                 )
                                             }
                                         }
