@@ -833,8 +833,9 @@
           '<span style="font-size:10.5px; color:var(--muted);">' + esc(th.badge) + '</span>' +
         '</div>';
       btn.addEventListener('click', () => {
-        if (!lib) return;
-        lib.template = Themes.applyTheme(getEffectiveTemplate(lib), th.id);
+        const activeLib = getActiveLib();
+        if (!activeLib) return;
+        activeLib.template = Themes.applyTheme(getEffectiveTemplate(activeLib), th.id);
         syncDesignerControls();
         renderDesignerPreview();
         scheduleLibrarySave(false);
