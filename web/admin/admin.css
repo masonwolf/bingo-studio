@@ -41,14 +41,14 @@ body {
 }
 
 .brand-emblem {
-  width: 54px;
-  height: 54px;
+  width: 108px;
+  height: 108px;
   margin: 0 auto 14px;
-  border-radius: 14px;
+  border-radius: 28px;
   background: var(--primary);
   display: grid;
   place-items: center;
-  font-size: 26px;
+  font-size: 52px;
   font-weight: 900;
   color: var(--primary-text);
   overflow: hidden;
