@@ -354,7 +354,7 @@ final class CatalogRepo
             for ($n = $start; $n <= $end; $n++) {
                 $classic75Items[] = [
                     'number' => $n,
-                    'label' => $letter . $n,
+                    'label' => $letter . '-' . $n,
                     'column' => $colIdx,
                     'imageRef' => "assets/curated/classic-75-ball-bingo/{$letter}{$n}.png",
                 ];
@@ -365,7 +365,7 @@ final class CatalogRepo
             [
                 'slug' => 'classic-75-ball-bingo',
                 'name' => 'Classic 75-Ball Bingo',
-                'description' => 'Traditional B1–O75 bingo with classic color-matched bingo ball graphics.',
+                'description' => 'Traditional B-1–O-75 bingo with classic color-matched bingo ball graphics.',
                 'defaultColumns' => [
                     'labels' => ['B', 'I', 'N', 'G', 'O'],
                     'fullNames' => ['', '', '', '', ''],
