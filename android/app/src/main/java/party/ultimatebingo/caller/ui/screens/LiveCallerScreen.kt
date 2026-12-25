@@ -2246,7 +2246,6 @@ private fun PlayAlongPlayerView(
                 !allHostCardsWon &&
                 !alreadyClaimedThisDraw &&
                 ui.hostPlayerToken != null &&
-                ui.activeClaimBanner == null &&
                 ui.postBingoWinner == null
 
             Box(

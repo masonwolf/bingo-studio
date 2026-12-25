@@ -1285,7 +1285,7 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                                 winningSeed = firstResult.seed,
                                 winningDetail = linesText,
                                 winningCards = winningCards,
-                                supersedeRemaining = true
+                                supersedeRemaining = false
                             )
                         }
                         val newlyWonSeeds = winningCards.map { it.seed }.toSet()
@@ -1370,6 +1370,10 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
     fun keepPlayingAfterBingo() {
         castManager.sendVerifyOverlay(null)
         _ui.update { it.copy(postBingoWinner = null, activeClaimBanner = null) }
+        val activeCode = _ui.value.activeSession?.code
+        if (activeCode != null) {
+            viewModelScope.launch { pollSessionOnce(activeCode) }
+        }
         if ((autoDrawWasRunningBeforeClaim || _ui.value.isPlayAlongPlaying || _ui.value.timedDrawsEnabled) &&
             (_ui.value.timedDrawsEnabled || _ui.value.playAlongEnabled) &&
             !_ui.value.gamePaused &&

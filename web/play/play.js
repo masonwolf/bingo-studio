@@ -353,6 +353,7 @@
         } else if (st === 'no_bingo') {
           setClaimStatusBanner('No Bingo — unlocks on next draw', 'no-bingo');
         } else if (st === 'superseded') {
+          lastClaimedDraw = -1;
           setClaimStatusBanner('Claim superseded — waiting for next draw', '');
         }
         updateBingoButtonState();
