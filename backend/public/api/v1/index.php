@@ -513,6 +513,13 @@ try {
         Http::json(200, $res);
     }
 
+    if ($route === '/admin/settings/favicon' && $method === 'POST') {
+        $admin = Auth::requireAdmin($pdo, true);
+        $res = SettingsRepo::uploadBrandingFavicon($pdo, $_FILES['favicon'] ?? []);
+        AdminRepo::logAction($pdo, (int)$admin['id'], 'settings_favicon_upload', null, ['faviconUrl' => $res['faviconUrl']]);
+        Http::json(200, $res);
+    }
+
     if ($route === '/admin/settings/generate-encryption-key' && $method === 'POST') {
         Auth::requireAdmin($pdo, true);
         $key = Crypto::generateKeyHex();

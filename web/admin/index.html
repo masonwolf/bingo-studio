@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Ultimate Bingo — Admin Portal</title>
   <link rel="stylesheet" href="admin.css?v=4" />
-  <script src="../shared/branding.js?v=1"></script>
+  <script src="../shared/branding.js?v=2"></script>
 </head>
 <body>
   <!-- Auth Gate (First-Time Owner Setup OR Admin/Owner Sign In) -->
@@ -382,14 +382,26 @@
               </div>
             </div>
 
-            <div class="field" style="margin-bottom:16px;">
-              <label>Site Logo (PNG, JPG, or WEBP, max 2 MB)</label>
-              <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
-                <img id="setLogoPreview" class="logo-preview" alt="Site logo preview" style="display:none;" />
-                <input id="setLogoFileInput" type="file" accept="image/png,image/jpeg,image/webp" style="display:none;" />
-                <button id="btnUploadLogo" class="btn btn-sm" type="button">📤 Upload Logo</button>
-                <button id="btnClearLogo" class="btn btn-sm btn-ghost" type="button" style="display:none;">Remove</button>
-                <span id="setLogoStatus" class="muted" style="font-size:12px;">No custom logo uploaded</span>
+            <div class="form-grid-2" style="margin-bottom:16px;">
+              <div class="field">
+                <label>Site Logo (PNG, JPG, or WEBP, max 2 MB)</label>
+                <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+                  <img id="setLogoPreview" class="logo-preview" alt="Site logo preview" style="display:none;" />
+                  <input id="setLogoFileInput" type="file" accept="image/png,image/jpeg,image/webp" style="display:none;" />
+                  <button id="btnUploadLogo" class="btn btn-sm" type="button">📤 Upload Logo</button>
+                  <button id="btnClearLogo" class="btn btn-sm btn-ghost" type="button" style="display:none;">Remove</button>
+                  <span id="setLogoStatus" class="muted" style="font-size:12px;">No custom logo uploaded</span>
+                </div>
+              </div>
+              <div class="field">
+                <label>Site Favicon (ICO, PNG, WEBP, or SVG, max 512 KB)</label>
+                <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+                  <img id="setFaviconPreview" alt="Site favicon preview" style="display:none; width:24px; height:24px; object-fit:contain; border-radius:4px;" />
+                  <input id="setFaviconFile" type="file" accept=".ico,.png,.webp,.svg,image/x-icon,image/vnd.microsoft.icon,image/png,image/webp,image/svg+xml" style="display:none;" />
+                  <button id="btnUploadFavicon" class="btn btn-sm" type="button">📤 Upload Favicon</button>
+                  <button id="btnClearFavicon" class="btn btn-sm btn-ghost" type="button" style="display:none;">Remove</button>
+                  <span id="setFaviconStatus" class="muted" style="font-size:12px;">No custom favicon uploaded</span>
+                </div>
               </div>
             </div>
 
@@ -653,6 +665,6 @@
 
   <div id="toastStack" class="toast-stack" aria-live="polite"></div>
 
-  <script src="admin.js?v=5"></script>
+  <script src="admin.js?v=6"></script>
 </body>
 </html>

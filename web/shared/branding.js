@@ -12,6 +12,7 @@
     tagline: 'Custom Bingo Studio',
     primaryDomain: 'ultimatebingo.party',
     logoUrl: '',
+    faviconUrl: '',
     themePreset: 'midnight',
     colors: {
       primary: '#3b82f6',
@@ -94,6 +95,26 @@
     document.querySelectorAll('[data-brand-tagline]').forEach((el) => {
       el.textContent = b.tagline;
     });
+
+    // Apply custom favicon if configured
+    if (b.faviconUrl && document.head) {
+      const p = window.location.pathname || '';
+      const prefix = /\/(studio|admin|display|cast-receiver|play)(\/|$)/i.test(p) ? '../' : './';
+      const href = /^https?:\/\//i.test(b.faviconUrl)
+        ? b.faviconUrl
+        : prefix + b.faviconUrl.replace(/^\/+/, '');
+      let iconLink = document.querySelector('link[rel="icon"]');
+      if (!iconLink) {
+        iconLink = document.createElement('link');
+        iconLink.setAttribute('rel', 'icon');
+        document.head.appendChild(iconLink);
+      }
+      iconLink.setAttribute('href', href);
+      const shortcutLink = document.querySelector('link[rel="shortcut icon"]');
+      if (shortcutLink) {
+        shortcutLink.setAttribute('href', href);
+      }
+    }
 
     return b;
   }

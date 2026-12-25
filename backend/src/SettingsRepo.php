@@ -92,6 +92,15 @@ final class SettingsRepo
         'image/webp' => 'webp',
     ];
 
+    private const MAX_FAVICON_BYTES = 512 * 1024; // 512 KB
+    private const ALLOWED_FAVICON_MIME = [
+        'image/x-icon' => 'ico',
+        'image/vnd.microsoft.icon' => 'ico',
+        'image/png' => 'png',
+        'image/webp' => 'webp',
+        'image/svg+xml' => 'svg',
+    ];
+
     /**
      * @return array<string, mixed>
      */
@@ -103,6 +112,7 @@ final class SettingsRepo
             'tagline' => 'Custom Bingo Studio',
             'primaryDomain' => 'ultimatebingo.party',
             'logoUrl' => '',
+            'faviconUrl' => '',
             'themePreset' => 'midnight',
             'colors' => self::DEFAULT_COLORS,
 
@@ -234,6 +244,7 @@ final class SettingsRepo
             'tagline' => $str('tagline', $d['tagline']),
             'primaryDomain' => $str('primaryDomain', $d['primaryDomain']),
             'logoUrl' => $str('logoUrl', $d['logoUrl']),
+            'faviconUrl' => $str('faviconUrl', $d['faviconUrl']),
             'themePreset' => $themePreset,
             'colors' => $colors,
 
@@ -271,6 +282,7 @@ final class SettingsRepo
             'tagline' => $h['tagline'],
             'primaryDomain' => $h['primaryDomain'],
             'logoUrl' => $h['logoUrl'],
+            'faviconUrl' => $h['faviconUrl'],
             'themePreset' => $h['themePreset'],
             'colors' => $h['colors'],
             'googlePlayUrl' => $h['googlePlayUrl'],
@@ -348,6 +360,14 @@ final class SettingsRepo
                 $lu = trim((string)$body['logoUrl']);
                 if ($lu === '' || preg_match('/^(assets\/branding\/[A-Za-z0-9._-]+\??[A-Za-z0-9=&_-]*|https?:\/\/)/i', $lu)) {
                     self::upsert($pdo, 'logoUrl', mb_substr($lu, 0, 300), false);
+                }
+            }
+            if (!empty($body['clearFavicon'])) {
+                self::upsert($pdo, 'faviconUrl', '', false);
+            } elseif (array_key_exists('faviconUrl', $body)) {
+                $fu = trim((string)$body['faviconUrl']);
+                if ($fu === '' || preg_match('/^(assets\/branding\/[A-Za-z0-9._-]+\??[A-Za-z0-9=&_-]*|https?:\/\/)/i', $fu)) {
+                    self::upsert($pdo, 'faviconUrl', mb_substr($fu, 0, 300), false);
                 }
             }
             if (array_key_exists('themePreset', $body)) {
@@ -531,5 +551,62 @@ final class SettingsRepo
         self::upsert($pdo, 'logoUrl', $logoUrl, false);
 
         return ['ok' => true, 'logoUrl' => $logoUrl];
+    }
+
+    /**
+     * Uploads and validates a site favicon (ICO/PNG/WEBP/SVG <= 512 KB).
+     *
+     * @param array<string, mixed> $file
+     * @return array{ok: true, faviconUrl: string}
+     */
+    public static function uploadBrandingFavicon(PDO $pdo, array $file): array
+    {
+        if (empty($file) || !isset($file['tmp_name']) || (int)($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+            Http::json(400, ['ok' => false, 'error' => 'Please select a valid favicon file to upload.']);
+        }
+        $size = (int)($file['size'] ?? 0);
+        if ($size <= 0 || $size > self::MAX_FAVICON_BYTES) {
+            Http::json(400, ['ok' => false, 'error' => 'Favicon file must be 512 KB or smaller.']);
+        }
+        $tmp = (string)$file['tmp_name'];
+        $finfo = new \finfo(FILEINFO_MIME_TYPE);
+        $mime = (string)$finfo->file($tmp);
+        $origExt = strtolower((string)pathinfo((string)($file['name'] ?? ''), PATHINFO_EXTENSION));
+        $ext = self::ALLOWED_FAVICON_MIME[$mime] ?? '';
+        if ($ext === '' && $origExt === 'ico' && $mime === 'application/octet-stream') {
+            $ext = 'ico';
+        }
+        if ($ext === '' && $origExt === 'svg' && ($mime === 'text/plain' || $mime === 'text/xml')) {
+            $ext = 'svg';
+        }
+        if ($ext === '') {
+            Http::json(400, ['ok' => false, 'error' => 'Only ICO, PNG, WEBP, and SVG favicons are supported.']);
+        }
+
+        $dir = CuratedMedia::webRoot() . DIRECTORY_SEPARATOR . 'assets' . DIRECTORY_SEPARATOR . 'branding';
+        if (!is_dir($dir) && !@mkdir($dir, 0755, true) && !is_dir($dir)) {
+            Http::json(500, ['ok' => false, 'error' => 'Could not create assets/branding directory.']);
+        }
+
+        // Remove older favicon.* variants so only one favicon file exists
+        foreach (['ico', 'png', 'webp', 'svg'] as $oldExt) {
+            $oldPath = $dir . DIRECTORY_SEPARATOR . 'favicon.' . $oldExt;
+            if (is_file($oldPath)) {
+                @unlink($oldPath);
+            }
+        }
+
+        $target = $dir . DIRECTORY_SEPARATOR . 'favicon.' . $ext;
+        if (!@move_uploaded_file($tmp, $target)) {
+            if (!@copy($tmp, $target)) {
+                Http::json(500, ['ok' => false, 'error' => 'Failed to store uploaded favicon file.']);
+            }
+        }
+        @chmod($target, 0644);
+
+        $faviconUrl = 'assets/branding/favicon.' . $ext . '?t=' . time();
+        self::upsert($pdo, 'faviconUrl', $faviconUrl, false);
+
+        return ['ok' => true, 'faviconUrl' => $faviconUrl];
     }
 }

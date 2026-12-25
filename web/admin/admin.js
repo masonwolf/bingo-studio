@@ -885,6 +885,18 @@
       $('setLogoStatus').textContent = 'No custom logo uploaded';
     }
 
+    if (s.faviconUrl) {
+      const fsrc = /^https?:/i.test(s.faviconUrl) ? s.faviconUrl : ('../' + s.faviconUrl.replace(/^\/+/, ''));
+      $('setFaviconPreview').src = fsrc;
+      $('setFaviconPreview').style.display = 'block';
+      $('btnClearFavicon').style.display = 'inline-flex';
+      $('setFaviconStatus').textContent = s.faviconUrl;
+    } else {
+      $('setFaviconPreview').style.display = 'none';
+      $('btnClearFavicon').style.display = 'none';
+      $('setFaviconStatus').textContent = 'No custom favicon uploaded';
+    }
+
     renderPresetButtons();
     renderColorPickers();
 
@@ -965,6 +977,28 @@
 
   $('btnClearLogo').addEventListener('click', () => {
     saveSettingsPatch({ logoUrl: '' }, 'Logo removed.').catch((err) => toast(err.message, 'err'));
+  });
+
+  $('btnUploadFavicon').addEventListener('click', () => $('setFaviconFile').click());
+  $('setFaviconFile').addEventListener('change', async (e) => {
+    const f = e.target.files && e.target.files[0];
+    if (!f) return;
+    try {
+      const fd = new FormData();
+      fd.append('favicon', f);
+      await api('/admin/settings/favicon', { method: 'POST', body: fd });
+      await loadSettings();
+      if (window.BingoBranding && window.BingoBranding.refresh) await window.BingoBranding.refresh();
+      toast('Site favicon uploaded!', 'ok');
+    } catch (err) {
+      toast(err.message, 'err');
+    } finally {
+      e.target.value = '';
+    }
+  });
+
+  $('btnClearFavicon').addEventListener('click', () => {
+    saveSettingsPatch({ clearFavicon: true }, 'Favicon removed.').catch((err) => toast(err.message, 'err'));
   });
 
   $('btnGenerateEncKey').addEventListener('click', () => {
