@@ -115,6 +115,8 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
     private var wasCastConnected: Boolean = false
     private var autoDrawWasRunningBeforeClaim: Boolean = false
     private var hostExitedSessionCode: String? = null
+    private var pendingDeepLinkLibraryId: Int? = null
+    private var hasPendingDeepLink: Boolean = false
     private val displaySyncChannel = Channel<Pair<String, JsonObject>>(Channel.UNLIMITED)
 
     init {
@@ -227,6 +229,35 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
         refreshLibrariesAndSessions()
     }
 
+    fun handleCallerDeepLink(libraryId: Int?) {
+        val state = _ui.value
+        if (state.user != null && state.libraries.isNotEmpty()) {
+            if (libraryId != null) {
+                val match = state.libraries.firstOrNull { it.id == libraryId }
+                if (match != null) {
+                    pendingDeepLinkLibraryId = null
+                    hasPendingDeepLink = false
+                    if (state.screen != AppScreen.CALLER || state.selectedLibrary?.id != match.id) {
+                        openLibrary(match)
+                    }
+                } else {
+                    pendingDeepLinkLibraryId = libraryId
+                    hasPendingDeepLink = true
+                    refreshLibrariesAndSessions()
+                }
+            } else {
+                pendingDeepLinkLibraryId = null
+                hasPendingDeepLink = false
+                if (state.screen != AppScreen.CALLER && state.screen != AppScreen.LIBRARIES) {
+                    _ui.update { it.copy(screen = AppScreen.LIBRARIES) }
+                }
+            }
+        } else {
+            pendingDeepLinkLibraryId = libraryId
+            hasPendingDeepLink = true
+        }
+    }
+
     fun refreshLibrariesAndSessions() {
         viewModelScope.launch {
             _ui.update { it.copy(busy = true, errorMessage = null) }
@@ -239,6 +270,19 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                         libraries = libs,
                         activeSessions = sessions
                     )
+                }
+                if (hasPendingDeepLink) {
+                    val targetId = pendingDeepLinkLibraryId
+                    pendingDeepLinkLibraryId = null
+                    hasPendingDeepLink = false
+                    if (targetId != null) {
+                        val match = libs.firstOrNull { it.id == targetId }
+                        if (match != null) {
+                            openLibrary(match)
+                        } else {
+                            showToast("Selected library not found.")
+                        }
+                    }
                 }
             } catch (e: ApiException) {
                 if (e.statusCode == 401) {

@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "party.ultimatebingo.caller",
+      "sha256_cert_fingerprints": [
+        "5F:86:38:9E:45:50:EC:81:6F:F4:AB:21:33:8F:F9:53:12:C8:5D:74:06:4C:24:19:13:E1:09:B2:2D:DB:EB:71"
+      ]
+    }
+  }
+]

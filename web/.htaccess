@@ -9,6 +9,9 @@ DirectoryIndex play.html index.html
 <IfModule mod_rewrite.c>
   RewriteEngine On
 
+  # Never rewrite Digital Asset Links / well-known verification files
+  RewriteRule ^\.well-known/ - [L]
+
   # Block direct web access to private PHP classes & legacy flat data
   RewriteRule ^src(/|$) - [F,L]
   RewriteRule ^data(/|$) - [F,L]
@@ -22,6 +25,13 @@ DirectoryIndex play.html index.html
   # Ensure trailing slash on real app subdirectories so relative asset/API paths resolve cleanly
   RewriteCond %{REQUEST_URI} ^(.*)/(studio|admin|display|cast-receiver)$
   RewriteRule ^(studio|admin|display|cast-receiver)$ %1/$1/ [R=301,L]
+
+  # Dedicated Live Caller deep-link path (Android App Link -> browser fallback to Studio Live Caller)
+  RewriteCond %{REQUEST_URI} ^(.*)/caller/([0-9]+)/?$
+  RewriteRule ^caller/([0-9]+)/?$ %1/studio/?tab=caller&libraryId=$1&webCaller=1 [R=302,QSA,L]
+
+  RewriteCond %{REQUEST_URI} ^(.*)/caller/?$
+  RewriteRule ^caller/?$ %1/studio/?tab=caller&webCaller=1 [R=302,QSA,L]
 
   # Short player join links: /bingo/play/ABC or /bingo/ABC -> /bingo/?code=ABC
   RewriteCond %{REQUEST_URI} ^(.*)/play/([A-Za-z]{3})/?$

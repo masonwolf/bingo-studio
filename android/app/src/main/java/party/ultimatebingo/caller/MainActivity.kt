@@ -3,6 +3,7 @@ package party.ultimatebingo.caller
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.os.Bundle
 import android.view.WindowManager
 import android.widget.Toast
@@ -50,6 +51,13 @@ class MainActivity : AppCompatActivity() {
             prevHandler?.uncaughtException(thread, throwable)
         }
         val initialCrash = store.consumeLastCrash()
+
+        if (savedInstanceState == null) {
+            val (matched, libId) = extractCallerDeepLinkLibraryId(intent)
+            if (matched) {
+                vm.handleCallerDeepLink(libId)
+            }
+        }
 
         setContent {
             BingoStudioTheme {
@@ -168,5 +176,29 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val (matched, libId) = extractCallerDeepLinkLibraryId(intent)
+        if (matched) {
+            vm.handleCallerDeepLink(libId)
+        }
+    }
+
+    private fun extractCallerDeepLinkLibraryId(intent: Intent?): Pair<Boolean, Int?> {
+        if (intent?.action != Intent.ACTION_VIEW) return false to null
+        val uri = intent.data ?: return false to null
+        if (!uri.host.equals("ultimatebingo.party", ignoreCase = true)) return false to null
+        val path = uri.path ?: return false to null
+        val isCallerPath = path == "/caller" || path.startsWith("/caller/")
+        if (!isCallerPath) return false to null
+        val segmentId = path.removePrefix("/caller")
+            .trim('/')
+            .substringBefore('/')
+            .toIntOrNull()
+        val queryId = uri.getQueryParameter("libraryId")?.toIntOrNull()
+        return true to (segmentId ?: queryId)
     }
 }

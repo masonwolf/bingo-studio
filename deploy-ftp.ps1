@@ -32,6 +32,7 @@ $mappings = @(
 )
 $singleFiles = @(
     @{ Local = 'web\.htaccess'; Remote = '.htaccess' },
+    @{ Local = 'web\.well-known\assetlinks.json'; Remote = '.well-known/assetlinks.json' },
     @{ Local = 'web\play\play.html'; Remote = 'play.html' },
     @{ Local = 'web\play\play.css'; Remote = 'play/play.css' },
     @{ Local = 'web\play\play.js'; Remote = 'play/play.js' }

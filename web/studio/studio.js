@@ -17,6 +17,34 @@
   const Cast = window.BingoCastSender;
   const $ = (id) => document.getElementById(id);
 
+  // URL deep-link / Android companion hand-off parameters
+  const urlParams = new URLSearchParams(window.location.search || '');
+  const initialUrlTab = (urlParams.get('tab') || '').toLowerCase();
+  const initialUrlLibraryId = parseInt(urlParams.get('libraryId'), 10) || 0;
+  const stayInWebCaller = urlParams.get('webCaller') === '1';
+
+  function isAndroidMobileBrowser() {
+    return /Android/i.test(navigator.userAgent || '');
+  }
+
+  function getStudioBasePath() {
+    const p = window.location.pathname || '';
+    return p.replace(/\/studio(?:\/.*)?$/i, '').replace(/\/+$/, '');
+  }
+
+  function launchAndroidCallerApp(libId) {
+    const cleanId = (Number.isInteger(libId) && libId > 0) ? libId : 0;
+    const basePath = getStudioBasePath();
+    const hostPath = window.location.host + basePath + '/caller/' + (cleanId ? String(cleanId) : '');
+    const fallbackUrl = window.location.origin + basePath + '/studio/?tab=caller'
+      + (cleanId ? ('&libraryId=' + cleanId) : '')
+      + '&webCaller=1';
+    const intentUrl = 'intent://' + hostPath
+      + '#Intent;scheme=https;package=party.ultimatebingo.caller;S.browser_fallback_url='
+      + encodeURIComponent(fallbackUrl) + ';end';
+    window.location.href = intentUrl;
+  }
+
   const state = {
     user: null,
     defaultCastAppId: '',
@@ -531,7 +559,13 @@
   }
 
   // ==================== TOPBAR & TABS ====================
-  function switchTab(tab) {
+  function switchTab(tab, opts) {
+    const skipAppHandoff = Boolean(opts && opts.skipAppHandoff);
+    if (tab === 'caller' && !skipAppHandoff && isAndroidMobileBrowser() && !stayInWebCaller) {
+      const libId = state.activeLibId ? parseInt(state.activeLibId, 10) : 0;
+      launchAndroidCallerApp(libId);
+      return;
+    }
     if (tab === 'catalog' && !isOwnerUser()) {
       tab = 'library';
     }
@@ -2257,12 +2291,15 @@
     const res = await Api.request('/libraries');
     state.libraries = res.libraries || [];
 
-    // Restore last active library, local draws, and active tab across page refreshes
+    // Restore last active library (or deep-link ?libraryId=), local draws, and active tab across page refreshes
     const savedLocal = readLocalStudioState();
+    const urlLibExists = initialUrlLibraryId > 0 && state.libraries.some((l) => l.id === initialUrlLibraryId);
     const savedLibExists = savedLocal.activeLibId && state.libraries.some((l) => l.id === Number(savedLocal.activeLibId));
-    state.activeLibId = savedLibExists
-      ? Number(savedLocal.activeLibId)
-      : (state.libraries.length > 0 ? state.libraries[0].id : null);
+    state.activeLibId = urlLibExists
+      ? initialUrlLibraryId
+      : (savedLibExists
+        ? Number(savedLocal.activeLibId)
+        : (state.libraries.length > 0 ? state.libraries[0].id : null));
 
     const savedDraws = (state.activeLibId && savedLocal.drawsByLib && Array.isArray(savedLocal.drawsByLib[String(state.activeLibId)]))
       ? savedLocal.drawsByLib[String(state.activeLibId)].slice()
@@ -2291,10 +2328,12 @@
     const allowedTabs = isOwnerUser()
       ? ['library', 'designer', 'caller', 'settings', 'catalog']
       : ['library', 'designer', 'caller', 'settings'];
-    if (savedLocal.activeTab && allowedTabs.includes(savedLocal.activeTab)) {
-      switchTab(savedLocal.activeTab);
+    if (initialUrlTab === 'caller') {
+      switchTab('caller', { skipAppHandoff: true });
+    } else if (savedLocal.activeTab && allowedTabs.includes(savedLocal.activeTab)) {
+      switchTab(savedLocal.activeTab, { skipAppHandoff: true });
     } else {
-      switchTab('library');
+      switchTab('library', { skipAppHandoff: true });
     }
   }
 
