@@ -394,7 +394,13 @@ body {
   align-items: center;
   justify-content: center;
   padding: 18px;
-  z-index: 100;
+  z-index: 1000;
+}
+#libraryInspectorModal {
+  z-index: 1000;
+}
+#confirmModal {
+  z-index: 1200;
 }
 .modal-card {
   width: min(460px, 100%);
@@ -408,7 +414,7 @@ body {
 .modal-head h3 { margin: 0; font-size: 16px; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 
-.toast-stack { position: fixed; right: 18px; bottom: 18px; display: flex; flex-direction: column; gap: 8px; z-index: 200; }
+.toast-stack { position: fixed; right: 18px; bottom: 18px; display: flex; flex-direction: column; gap: 8px; z-index: 1400; }
 .toast {
   padding: 10px 14px;
   border-radius: 10px;
