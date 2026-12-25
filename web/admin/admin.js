@@ -590,9 +590,22 @@
     renderCatalogEditor();
   }
 
+  function setCatalogDirty(dirty) {
+    const pill = $('catSaveStatus');
+    if (!pill) return;
+    if (dirty) {
+      pill.textContent = 'Unsaved';
+      pill.className = 'pill pill-pro';
+    } else {
+      pill.textContent = 'Saved';
+      pill.className = 'pill pill-active';
+    }
+  }
+
   function renderCatalogEditor() {
     const p = state.activePack;
     if (!p) return;
+    setCatalogDirty(false);
     $('catPackMetaWrap').style.display = 'block';
     $('catEditorGrid').style.display = 'grid';
     $('catPackName').value = p.name || '';
@@ -644,8 +657,7 @@
         '<td><button class="btn btn-sm btn-danger btn-del-item" type="button">✕</button></td>';
       tr.querySelector('.btn-del-item').addEventListener('click', () => {
         p.items.splice(idx, 1);
-        $('catSaveStatus').textContent = 'Unsaved';
-        $('catSaveStatus').className = 'pill pill-pro';
+        setCatalogDirty(true);
         renderCatalogItems();
       });
       tbody.appendChild(tr);
@@ -672,8 +684,7 @@
       }
     });
     state.activePack = res.pack;
-    $('catSaveStatus').textContent = 'Saved';
-    $('catSaveStatus').className = 'pill pill-active';
+    setCatalogDirty(false);
     toast('Saved catalog pack "' + res.pack.name + '"', 'ok');
     await loadCatalogs(res.pack.id);
   }
@@ -683,6 +694,10 @@
     if (id) loadCatalogPackDetail(id).catch((err) => toast(err.message, 'err'));
   });
   $('catItemSearch').addEventListener('input', renderCatalogItems);
+  $('catPackName').addEventListener('input', () => setCatalogDirty(true));
+  $('catPackDesc').addEventListener('input', () => setCatalogDirty(true));
+  $('catPackPublished').addEventListener('change', () => setCatalogDirty(true));
+  $('catColumnsGrid').addEventListener('input', () => setCatalogDirty(true));
   $('btnCatSavePack').addEventListener('click', () => saveActivePack().catch((err) => toast(err.message, 'err')));
 
   $('btnCatNewPack').addEventListener('click', async () => {
@@ -743,8 +758,7 @@
     $('catItemNum').value = String(num + 1);
     $('catItemLabel').value = '';
     $('catItemImg').value = '';
-    $('catSaveStatus').textContent = 'Unsaved';
-    $('catSaveStatus').className = 'pill pill-pro';
+    setCatalogDirty(true);
     renderCatalogItems();
   });
 
