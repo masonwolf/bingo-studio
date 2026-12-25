@@ -44,6 +44,13 @@
     selectedUserDetail: null,
     packs: [],
     activePack: null,
+    catFilter: 'all',
+    catSearch: '',
+    catPage: 1,
+    catPageSize: 10,
+    selectedPackIds: new Set(),
+    uploadLimits: null,
+    pendingZipFile: null,
     settings: null,
     draftPreset: 'midnight',
     draftColors: Object.assign({}, THEME_PRESETS.midnight.colors),
@@ -555,39 +562,179 @@
     }
   });
 
-  // ==================== TAB 2: CATALOGS ====================
-  async function loadCatalogs(selectId) {
-    const res = await api('/catalog');
-    state.packs = res.packs || [];
-    const sel = $('catPackSelect');
-    sel.innerHTML = '';
+  // ==================== TAB 2: CATALOGS (OS-2 OVERHAUL) ====================
+  function getFilteredPacks() {
+    const q = (state.catSearch || '').trim().toLowerCase();
+    return (state.packs || []).filter((p) => {
+      const tier = p.accessTier || (p.isPublished ? 'published' : 'draft');
+      if (state.catFilter === 'published' && tier !== 'published') return false;
+      if (state.catFilter === 'pro' && tier !== 'pro') return false;
+      if (state.catFilter === 'draft' && tier !== 'draft') return false;
+      if (q && !String(p.name || '').toLowerCase().includes(q) && !String(p.slug || '').toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }
+
+  function updateCatBulkToolbar() {
+    const count = state.selectedPackIds.size;
+    ['btnCatExportZip', 'btnCatBulkPublish', 'btnCatBulkUnpublish', 'btnCatBulkDelete'].forEach((id) => {
+      const el = $(id);
+      if (el) el.disabled = count === 0;
+    });
+  }
+
+  function renderCatalogList() {
+    const filtered = getFilteredPacks();
+    const total = filtered.length;
+    const pageSize = state.catPageSize || 10;
+    const totalPages = Math.max(1, Math.ceil(total / pageSize));
+    if (state.catPage > totalPages) state.catPage = totalPages;
+    if (state.catPage < 1) state.catPage = 1;
+
+    const start = (state.catPage - 1) * pageSize;
+    const pageItems = filtered.slice(start, start + pageSize);
+
+    const tbody = $('catPacksTableBody');
+    const emptyEl = $('catEmptyState');
+    const tableWrap = $('catPacksTableWrap');
+    const pagBar = $('catPaginationBar');
 
     if (state.packs.length === 0) {
-      state.activePack = null;
-      $('catPackMetaWrap').style.display = 'none';
-      $('catEditorGrid').style.display = 'none';
-      $('catEmptyState').style.display = 'block';
+      tableWrap.style.display = 'none';
+      pagBar.style.display = 'none';
+      $('catEditorShell').style.display = 'none';
+      emptyEl.style.display = 'block';
+      $('catSelectBanner').style.display = 'none';
+      updateCatBulkToolbar();
       return;
     }
 
-    $('catEmptyState').style.display = 'none';
-    state.packs.forEach((p) => {
-      const opt = document.createElement('option');
-      opt.value = String(p.id);
-      opt.textContent = (p.isPublished ? '🌐 ' : '📝 ') + p.name + ' (' + p.itemCount + ')';
-      sel.appendChild(opt);
+    emptyEl.style.display = 'none';
+    tableWrap.style.display = 'block';
+    pagBar.style.display = 'flex';
+    $('catPageInfo').textContent = 'Page ' + state.catPage + ' of ' + totalPages + ' (' + total + ' pack' + (total === 1 ? '' : 's') + ')';
+    $('btnCatPrevPage').disabled = state.catPage <= 1;
+    $('btnCatNextPage').disabled = state.catPage >= totalPages;
+
+    tbody.innerHTML = '';
+    if (pageItems.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="4" class="empty-cell">No packs match your search or filter.</td></tr>';
+    } else {
+      pageItems.forEach((p) => {
+        const tier = p.accessTier || (p.isPublished ? 'published' : 'draft');
+        const tierClass = tier === 'pro' ? 'pill-pro' : (tier === 'published' ? 'pill-active' : 'pill-free');
+        const tierLabel = tier === 'pro' ? '🔒 Pro' : (tier === 'published' ? 'Published' : (tier === 'licensed' ? 'Licensed' : 'Draft'));
+        const users = Number(p.uniqueUserCount || 0);
+        const adoption = tier === 'draft'
+          ? (p.itemCount + ' items')
+          : (p.itemCount + ' items · ' + users + ' user' + (users === 1 ? '' : 's'));
+        const isChecked = state.selectedPackIds.has(Number(p.id));
+        const isActive = state.activePack && Number(state.activePack.id) === Number(p.id);
+
+        const tr = document.createElement('tr');
+        if (isActive) tr.classList.add('is-active');
+        tr.innerHTML =
+          '<td><input type="checkbox" class="cat-row-chk" data-id="' + p.id + '"' + (isChecked ? ' checked' : '') + ' /></td>' +
+          '<td><strong>' + esc(p.name) + '</strong><div class="muted" style="font-size:11.5px;">' + esc(p.slug) + '</div></td>' +
+          '<td><span class="pill ' + tierClass + '">' + tierLabel + '</span></td>' +
+          '<td style="font-size:12.5px; color:var(--muted);">' + esc(adoption) + '</td>';
+
+        const chk = tr.querySelector('.cat-row-chk');
+        chk.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const id = Number(p.id);
+          if (chk.checked) state.selectedPackIds.add(id);
+          else state.selectedPackIds.delete(id);
+          updateCatBulkToolbar();
+          syncSelectAllHeaderAndBanner(pageItems, filtered);
+        });
+        tr.addEventListener('click', () => {
+          loadCatalogPackDetail(p.id).catch((err) => toast(err.message, 'err'));
+        });
+        tbody.appendChild(tr);
+      });
+    }
+
+    updateCatBulkToolbar();
+    syncSelectAllHeaderAndBanner(pageItems, filtered);
+  }
+
+  function syncSelectAllHeaderAndBanner(pageItems, filtered) {
+    const selAll = $('catSelectAll');
+    const banner = $('catSelectBanner');
+    const pageChecked = pageItems.filter((p) => state.selectedPackIds.has(Number(p.id))).length;
+    const allFilteredChecked = filtered.length > 0 && filtered.every((p) => state.selectedPackIds.has(Number(p.id)));
+
+    if (pageItems.length === 0) {
+      selAll.checked = false;
+      selAll.indeterminate = false;
+      banner.style.display = 'none';
+      return;
+    }
+
+    selAll.checked = pageChecked === pageItems.length;
+    selAll.indeterminate = pageChecked > 0 && pageChecked < pageItems.length;
+
+    if (allFilteredChecked && filtered.length > pageItems.length) {
+      banner.style.display = 'block';
+      banner.innerHTML = 'All <strong>' + filtered.length + '</strong> packs matching this filter are selected. <button id="btnCatClearAllSel" type="button">Clear selection</button>';
+      const btn = $('btnCatClearAllSel');
+      if (btn) btn.addEventListener('click', () => {
+        state.selectedPackIds.clear();
+        renderCatalogList();
+      });
+    } else if (pageChecked === pageItems.length && filtered.length > pageItems.length) {
+      banner.style.display = 'block';
+      banner.innerHTML = 'All <strong>' + pageItems.length + '</strong> packs on this page are selected. <button id="btnCatSelectAllFilter" type="button">Select all ' + filtered.length + ' packs matching this filter</button>';
+      const btn = $('btnCatSelectAllFilter');
+      if (btn) btn.addEventListener('click', () => {
+        filtered.forEach((p) => state.selectedPackIds.add(Number(p.id)));
+        renderCatalogList();
+      });
+    } else {
+      banner.style.display = 'none';
+    }
+  }
+
+  async function loadUploadLimits() {
+    try {
+      const res = await api('/admin/catalog/limits');
+      state.uploadLimits = res;
+    } catch (e) {
+      state.uploadLimits = null;
+    }
+  }
+
+  async function loadCatalogs(selectId) {
+    const res = await api('/catalog');
+    state.packs = res.packs || [];
+    // Prune deleted IDs from selection
+    const validIds = new Set(state.packs.map((p) => Number(p.id)));
+    Array.from(state.selectedPackIds).forEach((id) => {
+      if (!validIds.has(id)) state.selectedPackIds.delete(id);
     });
+
+    if (state.packs.length === 0) {
+      state.activePack = null;
+      renderCatalogList();
+      return;
+    }
 
     const targetId = selectId || (state.activePack ? state.activePack.id : state.packs[0].id);
     const exists = state.packs.some((p) => Number(p.id) === Number(targetId));
-    sel.value = String(exists ? targetId : state.packs[0].id);
-    await loadCatalogPackDetail(parseInt(sel.value, 10));
+    renderCatalogList();
+    if (targetId && exists) {
+      await loadCatalogPackDetail(Number(targetId));
+    } else if (!state.activePack && state.packs.length > 0) {
+      await loadCatalogPackDetail(Number(state.packs[0].id));
+    }
   }
 
   async function loadCatalogPackDetail(packId) {
     const res = await api('/catalog/' + packId);
     state.activePack = res.pack;
     renderCatalogEditor();
+    renderCatalogList();
   }
 
   function setCatalogDirty(dirty) {
@@ -604,14 +751,19 @@
 
   function renderCatalogEditor() {
     const p = state.activePack;
-    if (!p) return;
+    if (!p) {
+      $('catEditorShell').style.display = 'none';
+      return;
+    }
     setCatalogDirty(false);
-    $('catPackMetaWrap').style.display = 'block';
-    $('catEditorGrid').style.display = 'grid';
+    $('catEditorShell').style.display = 'block';
+    $('catEditorHeading').textContent = p.name || 'Pack Editor';
     $('catPackName').value = p.name || '';
     $('catPackDesc').value = p.description || '';
-    $('catPackPublished').checked = Boolean(p.isPublished);
-    $('catSlugHint').textContent = 'Slug: ' + (p.slug || '') + ' · Imports: ' + (p.importCount || 0);
+    const tier = p.accessTier || (p.isPublished ? 'published' : 'draft');
+    $('catPackTier').value = (tier === 'published' || tier === 'pro' || tier === 'draft') ? tier : 'draft';
+    const users = Number(p.uniqueUserCount || 0);
+    $('catSlugHint').textContent = 'Slug: ' + (p.slug || '') + ' · ' + users + ' user' + (users === 1 ? '' : 's') + ' (' + (p.libraryCount || p.importCount || 0) + ' libraries)';
 
     const colsGrid = $('catColumnsGrid');
     colsGrid.innerHTML = '';
@@ -672,13 +824,15 @@
     document.querySelectorAll('.cat-col-lbl').forEach((el) => labels.push(el.value.trim()));
     document.querySelectorAll('.cat-col-color').forEach((el) => colors.push(el.value));
 
+    const tier = $('catPackTier').value || 'draft';
     const res = await api('/catalog/save', {
       method: 'POST',
       body: {
         id: p.id,
         name: $('catPackName').value.trim(),
         description: $('catPackDesc').value.trim(),
-        isPublished: $('catPackPublished').checked,
+        accessTier: tier,
+        isPublished: tier !== 'draft',
         defaultColumns: { labels, colors, fullNames: (p.defaultColumns && p.defaultColumns.fullNames) || ['', '', '', '', ''] },
         items: p.items || []
       }
@@ -689,14 +843,44 @@
     await loadCatalogs(res.pack.id);
   }
 
-  $('catPackSelect').addEventListener('change', (e) => {
-    const id = parseInt(e.target.value, 10);
-    if (id) loadCatalogPackDetail(id).catch((err) => toast(err.message, 'err'));
+  $('catSelectAll').addEventListener('change', (e) => {
+    const filtered = getFilteredPacks();
+    const start = (state.catPage - 1) * state.catPageSize;
+    const pageItems = filtered.slice(start, start + state.catPageSize);
+    if (e.target.checked) {
+      pageItems.forEach((p) => state.selectedPackIds.add(Number(p.id)));
+    } else {
+      pageItems.forEach((p) => state.selectedPackIds.delete(Number(p.id)));
+    }
+    renderCatalogList();
   });
+
+  document.querySelectorAll('.cat-filter-chip').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.catFilter = btn.dataset.catFilter;
+      state.catPage = 1;
+      document.querySelectorAll('.cat-filter-chip').forEach((b) => b.classList.toggle('active', b === btn));
+      renderCatalogList();
+    });
+  });
+
+  $('catSearchInput').addEventListener('input', (e) => {
+    state.catSearch = e.target.value || '';
+    state.catPage = 1;
+    renderCatalogList();
+  });
+  $('catPageSize').addEventListener('change', (e) => {
+    state.catPageSize = parseInt(e.target.value, 10) || 10;
+    state.catPage = 1;
+    renderCatalogList();
+  });
+  $('btnCatPrevPage').addEventListener('click', () => { state.catPage = Math.max(1, state.catPage - 1); renderCatalogList(); });
+  $('btnCatNextPage').addEventListener('click', () => { state.catPage = state.catPage + 1; renderCatalogList(); });
+
   $('catItemSearch').addEventListener('input', renderCatalogItems);
   $('catPackName').addEventListener('input', () => setCatalogDirty(true));
   $('catPackDesc').addEventListener('input', () => setCatalogDirty(true));
-  $('catPackPublished').addEventListener('change', () => setCatalogDirty(true));
+  $('catPackTier').addEventListener('change', () => setCatalogDirty(true));
   $('catColumnsGrid').addEventListener('input', () => setCatalogDirty(true));
   $('btnCatSavePack').addEventListener('click', () => saveActivePack().catch((err) => toast(err.message, 'err')));
 
@@ -706,7 +890,7 @@
     try {
       const res = await api('/catalog/save', {
         method: 'POST',
-        body: { name: name.trim(), description: '', isPublished: false, items: [] }
+        body: { name: name.trim(), description: '', accessTier: 'draft', isPublished: false, items: [] }
       });
       toast('Created "' + res.pack.name + '"', 'ok');
       await loadCatalogs(res.pack.id);
@@ -715,34 +899,190 @@
     }
   });
 
-  async function seedStarterPacks() {
-    try {
-      const res = await api('/catalog/seed-starters', { method: 'POST', body: {} });
-      toast((res.created || []).length > 0 ? ('Seeded ' + res.created.length + ' starter pack(s)!') : 'All starter packs already exist.', 'ok');
-      await loadCatalogs();
-    } catch (err) {
-      toast(err.message, 'err');
-    }
-  }
-  $('btnCatSeedStarters').addEventListener('click', seedStarterPacks);
-  $('btnCatEmptySeed').addEventListener('click', seedStarterPacks);
-
-  $('btnCatDeletePack').addEventListener('click', () => {
-    const p = state.activePack;
-    if (!p) return;
+  async function runBulkDelete(ids) {
+    const preview = await api('/admin/catalog/delete-preview', { method: 'POST', body: { packIds: ids } });
+    const lines = [
+      'Permanently delete ' + preview.packCount + ' pack(s)?',
+      'This will delete ' + preview.affectedLibraryCount + ' imported user librar' + (preview.affectedLibraryCount === 1 ? 'y' : 'ies') +
+      ' and immediately end ' + preview.affectedActiveSessionCount + ' active live game' + (preview.affectedActiveSessionCount === 1 ? '' : 's') + '.',
+      'Curated image folders will also be removed.'
+    ];
     openConfirm(
-      'Delete Catalog Pack?',
-      'Delete "' + p.name + '"? Existing user libraries imported from this pack will NOT be affected.',
-      'Delete Pack',
+      'Delete ' + preview.packCount + ' Pack(s)?',
+      lines.join(' '),
+      'Permanently Delete',
       async () => {
-        await api('/catalog/delete', { method: 'POST', body: { packId: p.id } });
-        toast('Deleted "' + p.name + '"', 'ok');
-        state.activePack = null;
+        const res = await api('/admin/catalog/bulk-delete', { method: 'POST', body: { packIds: ids } });
+        ids.forEach((id) => state.selectedPackIds.delete(Number(id)));
+        if (state.activePack && ids.includes(Number(state.activePack.id))) state.activePack = null;
+        toast('Deleted ' + res.deletedPacks + ' pack(s), ' + res.deletedLibraries + ' libraries, ended ' + res.endedSessions + ' session(s).', 'ok');
         await loadCatalogs();
       },
       true
     );
+  }
+
+  $('btnCatDeletePack').addEventListener('click', () => {
+    const p = state.activePack;
+    if (!p) return;
+    runBulkDelete([Number(p.id)]).catch((err) => toast(err.message, 'err'));
   });
+
+  $('btnCatBulkDelete').addEventListener('click', () => {
+    const ids = Array.from(state.selectedPackIds);
+    if (!ids.length) return;
+    runBulkDelete(ids).catch((err) => toast(err.message, 'err'));
+  });
+
+  $('btnCatBulkPublish').addEventListener('click', async () => {
+    const ids = Array.from(state.selectedPackIds);
+    if (!ids.length) return;
+    try {
+      const res = await api('/admin/catalog/bulk-tier', { method: 'POST', body: { packIds: ids, accessTier: 'published' } });
+      toast('Published ' + res.updatedCount + ' pack(s).', 'ok');
+      await loadCatalogs(state.activePack ? state.activePack.id : undefined);
+    } catch (err) {
+      toast(err.message, 'err');
+    }
+  });
+
+  $('btnCatBulkUnpublish').addEventListener('click', async () => {
+    const ids = Array.from(state.selectedPackIds);
+    if (!ids.length) return;
+    try {
+      const res = await api('/admin/catalog/bulk-tier', { method: 'POST', body: { packIds: ids, accessTier: 'draft' } });
+      toast('Moved ' + res.updatedCount + ' pack(s) to Draft.', 'ok');
+      await loadCatalogs(state.activePack ? state.activePack.id : undefined);
+    } catch (err) {
+      toast(err.message, 'err');
+    }
+  });
+
+  async function downloadExportZip(ids) {
+    const headers = { 'Content-Type': 'application/json' };
+    if (state.csrfToken) headers['X-CSRF-Token'] = state.csrfToken;
+    const resp = await fetch(API_BASE + '/admin/catalog/export', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers,
+      body: JSON.stringify({ packIds: ids })
+    });
+    if (!resp.ok) {
+      const data = await resp.json().catch(() => ({}));
+      throw new Error(data.error || ('Export failed (' + resp.status + ')'));
+    }
+    const blob = await resp.blob();
+    const disp = resp.headers.get('Content-Disposition') || '';
+    const m = disp.match(/filename="?([^"]+)"?/i);
+    const filename = m ? m[1] : 'bingo-packs-export.zip';
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast('Exported ' + filename, 'ok');
+  }
+
+  $('btnCatExportZip').addEventListener('click', async () => {
+    const ids = Array.from(state.selectedPackIds);
+    if (!ids.length) return;
+    try {
+      const dry = await api('/admin/catalog/export', { method: 'POST', body: { packIds: ids, dryRun: true } });
+      const mb = (dry.totalBytes || 0) / (1024 * 1024);
+      if (mb > 100) {
+        openConfirm(
+          'Large Export (' + mb.toFixed(0) + ' MB)',
+          'This export contains ' + dry.packCount + ' pack(s) totaling approximately ' + mb.toFixed(1) + ' MB. Continue downloading?',
+          'Download .zip',
+          () => downloadExportZip(ids),
+          false
+        );
+      } else {
+        await downloadExportZip(ids);
+      }
+    } catch (err) {
+      toast(err.message, 'err');
+    }
+  });
+
+  async function uploadPackZip(file, conflictMode) {
+    const fd = new FormData();
+    fd.append('archive', file);
+    fd.append('conflictMode', conflictMode || 'ask');
+    const headers = {};
+    if (state.csrfToken) headers['X-CSRF-Token'] = state.csrfToken;
+    const resp = await fetch(API_BASE + '/admin/catalog/import-zip', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers,
+      body: fd
+    });
+    const data = await resp.json().catch(() => ({ ok: false, error: 'Invalid server response.' }));
+    if (resp.status === 409 && data.needsConflictResolution) {
+      state.pendingZipFile = file;
+      const ul = $('zipConflictList');
+      ul.innerHTML = '';
+      (data.conflicts || []).forEach((c) => {
+        const li = document.createElement('li');
+        li.innerHTML = '<strong>' + esc(c.name) + '</strong> (<code>' + esc(c.slug) + '</code>) — exists as "' + esc(c.existingName) + '" (' + (c.uniqueUserCount || 0) + ' user' + (c.uniqueUserCount === 1 ? '' : 's') + ')';
+        ul.appendChild(li);
+      });
+      $('zipConflictModal').style.display = 'flex';
+      return;
+    }
+    if (!resp.ok || !data.ok) {
+      throw new Error((data && data.error) || ('Import failed (' + resp.status + ')'));
+    }
+    state.pendingZipFile = null;
+    const impCnt = (data.imported || []).length;
+    const skpCnt = (data.skipped || []).length;
+    toast('Imported ' + impCnt + ' pack(s)' + (skpCnt ? (' · skipped ' + skpCnt) : '') + '.', 'ok');
+    const firstId = impCnt > 0 ? data.imported[0].id : undefined;
+    await loadCatalogs(firstId);
+  }
+
+  $('btnCatImportZip').addEventListener('click', () => $('catZipImportInput').click());
+  $('catZipImportInput').addEventListener('change', async (e) => {
+    const f = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!f) return;
+    if (state.uploadLimits && state.uploadLimits.effectiveMaxUploadBytes > 0 && f.size > state.uploadLimits.effectiveMaxUploadBytes) {
+      const fileMb = (f.size / (1024 * 1024)).toFixed(1);
+      const maxMb = (state.uploadLimits.effectiveMaxUploadBytes / (1024 * 1024)).toFixed(1);
+      toast('Archive (' + fileMb + ' MB) exceeds host PHP upload limit (' + maxMb + ' MB).', 'err');
+      return;
+    }
+    try {
+      await uploadPackZip(f, 'ask');
+    } catch (err) {
+      toast(err.message, 'err');
+    }
+  });
+
+  function closeConflictModal() {
+    $('zipConflictModal').style.display = 'none';
+    state.pendingZipFile = null;
+  }
+  $('btnConflictClose').addEventListener('click', closeConflictModal);
+  ['Skip', 'Copy', 'Overwrite'].forEach((label) => {
+    $('btnConflict' + label).addEventListener('click', async () => {
+      const file = state.pendingZipFile;
+      $('zipConflictModal').style.display = 'none';
+      if (!file) return;
+      try {
+        await uploadPackZip(file, label.toLowerCase());
+      } catch (err) {
+        toast(err.message, 'err');
+      }
+    });
+  });
+
+  $('btnBulkDataHelp').addEventListener('click', () => { $('bulkDataHelpModal').style.display = 'flex'; });
+  $('btnBulkHelpClose').addEventListener('click', () => { $('bulkDataHelpModal').style.display = 'none'; });
+  $('btnBulkHelpOk').addEventListener('click', () => { $('bulkDataHelpModal').style.display = 'none'; });
 
   $('catAddItemForm').addEventListener('submit', (e) => {
     e.preventDefault();
@@ -1112,7 +1452,7 @@
     const isOwner = state.actor.role === 'owner';
     $('actorBadge').textContent = (isOwner ? '👑 ' : '🛡️ ') + state.actor.username;
     $('actorBadge').className = 'pill ' + (isOwner ? 'pill-owner' : 'pill-admin');
-    await Promise.all([loadOverviewAndUsers(), loadCatalogs(), loadSettings()]);
+    await Promise.all([loadOverviewAndUsers(), loadCatalogs(), loadSettings(), loadUploadLimits()]);
   }
 
   async function boot() {

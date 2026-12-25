@@ -28,6 +28,7 @@ $mappings = @(
     @{ Local = 'web\display'; Remote = 'display' },
     @{ Local = 'web\cast-receiver'; Remote = 'cast-receiver' },
     @{ Local = 'web\admin'; Remote = 'admin' },
+    @{ Local = 'web\assets\badges'; Remote = 'assets/badges' },
     @{ Local = 'web\assets\curated'; Remote = 'assets/curated' }
 )
 $singleFiles = @(

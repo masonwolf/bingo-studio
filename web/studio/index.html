@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Bingo Studio</title>
   <link rel="icon" type="image/svg+xml" href="../favicon.svg?v=1" />
-  <link rel="stylesheet" href="studio.css?v=5" />
+  <link rel="stylesheet" href="studio.css?v=6" />
   <script src="../shared/branding.js?v=3"></script>
 </head>
 <body class="auth-locked">
@@ -122,6 +122,7 @@
               <input id="libFreeSpaceToggle" type="checkbox" checked />
               <span><strong>FREE Center Space</strong> (24 labels + FREE; uncheck for all 25 labels)</span>
             </label>
+            <span id="libReadOnlyBadge" class="lib-readonly-pill" style="display:none;">🔒 Official Catalog Pack (Read-Only Items)</span>
           </div>
 
           <div id="libraryResumeBanner" class="active-session-banner" style="display:none; margin-top:10px;">
@@ -443,7 +444,8 @@
               <p class="card-desc" style="margin:0;">Install the mobile caller app on your phone or tablet.</p>
             </div>
           </div>
-          <div id="companionAppLinksRow" class="toolbar-group" style="gap:10px; flex-wrap:wrap;"></div>
+          <div id="companionAppLinksRow" class="toolbar-group" style="gap:12px; flex-wrap:wrap; align-items:center;"></div>
+          <div id="companionPlayAttribution" class="play-attribution" style="display:none;">Google Play and the Google Play logo are trademarks of Google LLC.</div>
         </div>
 
         <!-- Active MySQL Session Resume / Switch Banner -->
@@ -911,6 +913,6 @@
   <script src="../shared/qr.js?v=1"></script>
   <script src="../shared/sync.js?v=2"></script>
   <script src="../shared/cast-sender.js?v=2"></script>
-  <script src="studio.js?v=25"></script>
+  <script src="studio.js?v=26"></script>
 </body>
 </html>

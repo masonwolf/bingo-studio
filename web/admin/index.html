@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Ultimate Bingo — Admin Portal</title>
   <link rel="icon" type="image/svg+xml" href="../favicon.svg?v=1" />
-  <link rel="stylesheet" href="admin.css?v=5" />
+  <link rel="stylesheet" href="admin.css?v=6" />
   <script src="../shared/branding.js?v=3"></script>
 </head>
 <body>
@@ -250,16 +250,71 @@
         <div class="card" style="margin-bottom:16px;">
           <div class="card-head" style="margin-bottom:12px;">
             <div class="toolbar-inline">
-              <label for="catPackSelect" class="inline-lbl">Catalog Pack:</label>
-              <select id="catPackSelect" class="input" style="min-width:230px; width:auto;"></select>
               <button id="btnCatNewPack" class="btn btn-sm btn-primary" type="button">+ New Pack</button>
-              <button id="btnCatSeedStarters" class="btn btn-sm" type="button">🌱 Seed Starters</button>
-              <button id="btnCatDeletePack" class="btn btn-sm btn-danger" type="button">Delete Pack</button>
+              <input id="catZipImportInput" type="file" accept=".zip,application/zip" style="display:none;" />
+              <button id="btnCatImportZip" class="btn btn-sm" type="button">📥 Import Packs</button>
+              <button id="btnCatExportZip" class="btn btn-sm" type="button" disabled>📤 Export Packs</button>
+              <button id="btnCatBulkPublish" class="btn btn-sm btn-success" type="button" disabled>✅ Publish</button>
+              <button id="btnCatBulkUnpublish" class="btn btn-sm btn-warn" type="button" disabled>⏸ Unpublish</button>
+              <button id="btnCatBulkDelete" class="btn btn-sm btn-danger" type="button" disabled>🗑️ Delete Packs</button>
             </div>
-            <span id="catSaveStatus" class="pill pill-active">Saved</span>
+            <div class="toolbar-inline">
+              <div class="chip-group" role="group" aria-label="Filter catalog packs">
+                <button class="chip cat-filter-chip active" data-cat-filter="all" type="button">All</button>
+                <button class="chip cat-filter-chip" data-cat-filter="published" type="button">Published</button>
+                <button class="chip cat-filter-chip" data-cat-filter="pro" type="button">Pro</button>
+                <button class="chip cat-filter-chip" data-cat-filter="draft" type="button">Drafts</button>
+              </div>
+              <input id="catSearchInput" class="input search-input" type="search" placeholder="Search packs…" />
+              <select id="catPageSize" class="input" style="width:auto; padding:6px 10px; font-size:12.5px;" title="Packs per page">
+                <option value="10" selected>10 / page</option>
+                <option value="25">25 / page</option>
+                <option value="50">50 / page</option>
+                <option value="100">100 / page</option>
+              </select>
+            </div>
           </div>
 
-          <div id="catPackMetaWrap" style="display:none;">
+          <div id="catSelectBanner" class="select-all-banner" style="display:none;"></div>
+
+          <div class="table-wrap" id="catPacksTableWrap">
+            <table class="data-table cat-packs-table">
+              <thead>
+                <tr>
+                  <th style="width:40px;"><input id="catSelectAll" type="checkbox" aria-label="Select all packs on page" /></th>
+                  <th>Official Pack</th>
+                  <th style="width:130px;">Tier</th>
+                  <th style="width:190px;">Items &amp; Adoption</th>
+                </tr>
+              </thead>
+              <tbody id="catPacksTableBody">
+                <tr><td colspan="4" class="empty-cell">Loading packs…</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div id="catPaginationBar" class="pagination-bar">
+            <span id="catPageInfo" class="muted" style="font-size:12.5px;">Page 1 of 1</span>
+            <div style="display:flex; gap:6px;">
+              <button id="btnCatPrevPage" class="btn btn-sm" type="button" disabled>◀ Prev</button>
+              <button id="btnCatNextPage" class="btn btn-sm" type="button" disabled>Next ▶</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="catEditorShell" style="display:none;">
+          <div class="card" style="margin-bottom:16px;">
+            <div class="card-head" style="margin-bottom:12px;">
+              <div class="toolbar-inline">
+                <h2 id="catEditorHeading" style="margin:0; font-size:17px;">Pack Editor</h2>
+                <span id="catSaveStatus" class="pill pill-active">Saved</span>
+              </div>
+              <div class="toolbar-inline">
+                <button id="btnCatSavePack" class="btn btn-sm btn-primary" type="button">💾 Save Pack</button>
+                <button id="btnCatDeletePack" class="btn btn-sm btn-danger" type="button">Delete Pack</button>
+              </div>
+            </div>
+
             <div class="form-grid-3">
               <div class="field">
                 <label for="catPackName">Pack Name</label>
@@ -269,89 +324,92 @@
                 <label for="catPackDesc">Description</label>
                 <input id="catPackDesc" class="input" type="text" maxlength="1000" />
               </div>
-              <div class="field" style="justify-content:flex-end;">
-                <label class="checkbox-row">
-                  <input id="catPackPublished" type="checkbox" />
-                  <span><strong>Published</strong> (visible to all users)</span>
-                </label>
+              <div class="field">
+                <label for="catPackTier">Access Tier</label>
+                <select id="catPackTier" class="input">
+                  <option value="draft">Draft (Hidden)</option>
+                  <option value="published">Published — Free for All</option>
+                  <option value="pro">Pro — Pro Members Only</option>
+                </select>
               </div>
             </div>
             <div id="catSlugHint" class="muted" style="margin-top:8px; font-size:12px;"></div>
             <div id="catColumnsGrid" class="cat-cols-grid" style="margin-top:12px;"></div>
           </div>
-        </div>
 
-        <div id="catEditorGrid" class="cat-editor-grid" style="display:none;">
-          <div class="card">
-            <h3 style="margin:0 0 10px; font-size:15px;">Add Catalog Item</h3>
-            <form id="catAddItemForm" class="stack-form">
-              <div class="form-grid-2">
-                <div class="field">
-                  <label for="catItemNum">Number</label>
-                  <input id="catItemNum" class="input" type="number" required placeholder="1" />
+          <div class="cat-editor-grid">
+            <div class="card">
+              <h3 style="margin:0 0 10px; font-size:15px;">Add Catalog Item</h3>
+              <form id="catAddItemForm" class="stack-form">
+                <div class="form-grid-2">
+                  <div class="field">
+                    <label for="catItemNum">Number</label>
+                    <input id="catItemNum" class="input" type="number" required placeholder="1" />
+                  </div>
+                  <div class="field">
+                    <label for="catItemCol">Column</label>
+                    <select id="catItemCol" class="input">
+                      <option value="">Auto</option>
+                      <option value="1">Col 1</option>
+                      <option value="2">Col 2</option>
+                      <option value="3">Col 3</option>
+                      <option value="4">Col 4</option>
+                      <option value="5">Col 5</option>
+                    </select>
+                  </div>
                 </div>
                 <div class="field">
-                  <label for="catItemCol">Column</label>
-                  <select id="catItemCol" class="input">
-                    <option value="">Auto</option>
-                    <option value="1">Col 1</option>
-                    <option value="2">Col 2</option>
-                    <option value="3">Col 3</option>
-                    <option value="4">Col 4</option>
-                    <option value="5">Col 5</option>
-                  </select>
+                  <label for="catItemLabel">Label</label>
+                  <input id="catItemLabel" class="input" type="text" maxlength="200" required placeholder="Item label" />
                 </div>
-              </div>
-              <div class="field">
-                <label for="catItemLabel">Label</label>
-                <input id="catItemLabel" class="input" type="text" maxlength="200" required placeholder="Item label" />
-              </div>
-              <div class="field">
-                <label for="catItemImg">Image URL or Curated Path</label>
-                <input id="catItemImg" class="input" type="text" maxlength="512" placeholder="assets/curated/... or https://..." />
-              </div>
-              <button class="btn btn-primary btn-sm" type="submit">+ Add Item</button>
-            </form>
+                <div class="field">
+                  <label for="catItemImg">Image URL or Curated Path</label>
+                  <input id="catItemImg" class="input" type="text" maxlength="512" placeholder="assets/curated/... or https://..." />
+                </div>
+                <button class="btn btn-primary btn-sm" type="submit">+ Add Item</button>
+              </form>
 
-            <div class="divider"></div>
-            <h3 style="margin:0 0 8px; font-size:14px;">Bulk Import &amp; Curated Media</h3>
-            <div style="display:flex; gap:8px; flex-wrap:wrap;">
-              <input id="catCsvInput" type="file" accept=".csv,text/csv" style="display:none;" />
-              <input id="catBatchImgInput" type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple style="display:none;" />
-              <button id="btnCatImportCsv" class="btn btn-sm" type="button">📄 Import CSV</button>
-              <button id="btnCatBatchImg" class="btn btn-sm btn-warn" type="button">📤 Batch Upload Images</button>
-              <button id="btnCatSavePack" class="btn btn-sm btn-primary" type="button">💾 Save Pack</button>
+              <div class="divider"></div>
+              <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:8px;">
+                <h3 style="margin:0; font-size:14px;">Bulk Data</h3>
+                <button id="btnBulkDataHelp" class="btn btn-sm btn-ghost help-dot-btn" type="button" title="CSV &amp; Image Upload Help">?</button>
+              </div>
+              <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <input id="catCsvInput" type="file" accept=".csv,text/csv" style="display:none;" />
+                <input id="catBatchImgInput" type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple style="display:none;" />
+                <button id="btnCatImportCsv" class="btn btn-sm" type="button">📄 Import CSV</button>
+                <button id="btnCatBatchImg" class="btn btn-sm btn-warn" type="button">📤 Batch Image Upload</button>
+              </div>
             </div>
-          </div>
 
-          <div class="card">
-            <div class="card-head">
-              <h3 style="margin:0; font-size:15px;">Items (<span id="catItemsCount">0</span>)</h3>
-              <input id="catItemSearch" class="input" type="search" placeholder="Filter items…" style="width:200px;" />
-            </div>
-            <div class="table-wrap">
-              <table class="data-table">
-                <thead>
-                  <tr>
-                    <th style="width:68px;">#</th>
-                    <th>Label</th>
-                    <th style="width:92px;">Col</th>
-                    <th>Image</th>
-                    <th style="width:52px;"></th>
-                  </tr>
-                </thead>
-                <tbody id="catItemsBody">
-                  <tr><td colspan="5" class="empty-cell">Select or create a catalog pack.</td></tr>
-                </tbody>
-              </table>
+            <div class="card">
+              <div class="card-head">
+                <h3 style="margin:0; font-size:15px;">Items (<span id="catItemsCount">0</span>)</h3>
+                <input id="catItemSearch" class="input" type="search" placeholder="Filter items…" style="width:200px;" />
+              </div>
+              <div class="table-wrap">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th style="width:68px;">#</th>
+                      <th>Label</th>
+                      <th style="width:92px;">Col</th>
+                      <th>Image</th>
+                      <th style="width:52px;"></th>
+                    </tr>
+                  </thead>
+                  <tbody id="catItemsBody">
+                    <tr><td colspan="5" class="empty-cell">Select a catalog pack above.</td></tr>
+                  </tbody>
+                </table>
+              </div>
             </div>
           </div>
         </div>
 
         <div id="catEmptyState" class="card" style="text-align:center; padding:36px 20px; display:none;">
-          <h3 style="margin:0 0 6px;">No Shared Catalog Packs Yet</h3>
-          <p class="muted" style="margin-bottom:14px;">Click "+ New Pack" or "Seed Starters" to populate curated themes for Studio users.</p>
-          <button id="btnCatEmptySeed" class="btn btn-primary btn-sm" type="button">🌱 Seed Starter Packs</button>
+          <h3 style="margin:0 0 6px;">No Official Catalog Packs Found</h3>
+          <p class="muted" style="margin-bottom:0;">Click <strong>+ New Pack</strong> or <strong>Import Packs</strong> to add curated packs.</p>
         </div>
       </section>
 
@@ -664,8 +722,52 @@
     </div>
   </div>
 
+  <!-- Bulk Data Help Popup Modal -->
+  <div id="bulkDataHelpModal" class="modal-backdrop" style="display:none;" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>Bulk Data Help</h3>
+        <button id="btnBulkHelpClose" class="btn btn-sm btn-ghost" type="button">✕</button>
+      </div>
+      <div style="font-size:13px; line-height:1.55; display:flex; flex-direction:column; gap:10px;">
+        <div>
+          <strong>CSV Format</strong>
+          <p class="muted" style="margin-top:4px;">Include columns <code>number,label,column</code> (or optional <code>image</code> filename/URL). Header row is optional.</p>
+          <pre class="code-block" style="margin-top:6px; white-space:pre;">number,label,column
+1,B-1,1
+2,B-2,1
+16,I-16,2</pre>
+        </div>
+        <div>
+          <strong>Batch Image Upload</strong>
+          <p class="muted" style="margin-top:4px;">Upload PNG, JPG, WebP, or GIF files. Images are matched strictly by filename to items whose image path ends with the exact same filename (case-insensitive).</p>
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button id="btnBulkHelpOk" class="btn btn-sm btn-primary" type="button">Got it</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Zip Import Conflict Resolution Modal -->
+  <div id="zipConflictModal" class="modal-backdrop" style="display:none;" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>Pack Slug Conflict</h3>
+        <button id="btnConflictClose" class="btn btn-sm btn-ghost" type="button">✕</button>
+      </div>
+      <p class="muted" style="margin-bottom:10px;">One or more packs in this archive already exist:</p>
+      <ul id="zipConflictList" style="margin:0 0 14px 18px; padding:0; font-size:13px; line-height:1.55;"></ul>
+      <div style="display:flex; gap:8px; flex-wrap:wrap; justify-content:flex-end;">
+        <button id="btnConflictSkip" class="btn btn-sm" type="button">Skip conflicts</button>
+        <button id="btnConflictCopy" class="btn btn-sm btn-warn" type="button">Import as copy</button>
+        <button id="btnConflictOverwrite" class="btn btn-sm btn-danger" type="button">Overwrite existing</button>
+      </div>
+    </div>
+  </div>
+
   <div id="toastStack" class="toast-stack" aria-live="polite"></div>
 
-  <script src="admin.js?v=6"></script>
+  <script src="admin.js?v=7"></script>
 </body>
 </html>

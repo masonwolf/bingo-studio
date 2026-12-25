@@ -105,6 +105,7 @@ final class LibraryRepo
             'id' => (int)$row['id'],
             'ownerUserId' => (int)$row['owner_user_id'],
             'sourcePackId' => $row['source_pack_id'] !== null ? (int)$row['source_pack_id'] : null,
+            'sourceCatalogPackId' => $row['source_pack_id'] !== null ? (int)$row['source_pack_id'] : null,
             'slug' => (string)$row['slug'],
             'name' => (string)$row['name'],
             'imageMode' => (string)$row['image_mode'],
@@ -193,7 +194,31 @@ final class LibraryRepo
             self::assertQuota($pdo, $user);
         }
 
-        $allowCurated = $isOwner || ($existing !== null && $existing['source_pack_id'] !== null);
+        $isAdmin = Auth::isAdmin($user);
+        $isImported = ($existing !== null && $existing['source_pack_id'] !== null);
+
+        // Read-only imported catalog libraries: non-admins may only update Card Designer styling (template).
+        if ($isImported && !$isAdmin) {
+            $existingColsRaw = !empty($existing['columns_json']) && is_string($existing['columns_json'])
+                ? json_decode($existing['columns_json'], true)
+                : null;
+            $existingCols = LibraryValidation::normalizeColumns(is_array($existingColsRaw) ? $existingColsRaw : null);
+            $upd = $pdo->prepare(
+                'UPDATE libraries SET template_json = :tpl WHERE id = :id AND owner_user_id = :uid'
+            );
+            $upd->execute([
+                ':tpl' => json_encode($template, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+                ':id' => $libraryId,
+                ':uid' => $userId,
+            ]);
+            $saved = self::getForUser($pdo, $userId, $libraryId);
+            if ($saved === null) {
+                throw new \RuntimeException('Failed to reload saved library.');
+            }
+            return $saved;
+        }
+
+        $allowCurated = $isAdmin || $isImported;
         $rawItems = is_array($body['items'] ?? null) ? $body['items'] : [];
         $items = LibraryValidation::normalizeItems($rawItems, $allowCurated);
 
@@ -313,6 +338,9 @@ final class LibraryRepo
         $src = self::getForUser($pdo, $userId, $sourceLibraryId);
         if ($src === null) {
             Http::json(404, ['ok' => false, 'error' => 'Source library not found.']);
+        }
+        if ($src['sourcePackId'] !== null && !Auth::isAdmin($user)) {
+            Http::json(403, ['ok' => false, 'error' => 'Imported catalog libraries cannot be duplicated.']);
         }
 
         $copyName = trim((string)($newName ?? ''));

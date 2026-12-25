@@ -221,6 +221,42 @@ final class Database
     }
 
     /**
+     * Idempotently applies Migration 005 (catalog_packs.access_tier, price_cents, pro_price_cents)
+     * and ensures schema_version = '5'.
+     */
+    public static function ensureCatalogTiersSchema(PDO $pdo): bool
+    {
+        $cols = [];
+        foreach ($pdo->query('SHOW COLUMNS FROM catalog_packs')->fetchAll() as $c) {
+            if (isset($c['Field'])) {
+                $cols[(string)$c['Field']] = true;
+            }
+        }
+        if (!isset($cols['access_tier'])) {
+            $pdo->exec("ALTER TABLE catalog_packs ADD COLUMN access_tier ENUM('draft', 'published', 'pro', 'licensed') NOT NULL DEFAULT 'draft' AFTER is_published");
+            $pdo->exec("UPDATE catalog_packs SET access_tier = CASE WHEN is_published = 1 THEN 'published' ELSE 'draft' END WHERE access_tier = 'draft' AND is_published = 1");
+        }
+        if (!isset($cols['price_cents'])) {
+            $pdo->exec('ALTER TABLE catalog_packs ADD COLUMN price_cents INT UNSIGNED NULL AFTER access_tier');
+        }
+        if (!isset($cols['pro_price_cents'])) {
+            $pdo->exec('ALTER TABLE catalog_packs ADD COLUMN pro_price_cents INT UNSIGNED NULL AFTER price_cents');
+        }
+
+        $stmt = $pdo->prepare(
+            "INSERT INTO site_settings (setting_key, setting_value, is_secret)
+             VALUES ('schema_version', '5', 0)
+             ON DUPLICATE KEY UPDATE setting_value = '5'"
+        );
+        $stmt->execute();
+
+        // Auto-seed Classic 75-Ball Bingo once when catalog is empty and an owner exists
+        CatalogRepo::ensureClassicBingoSeeded($pdo);
+
+        return true;
+    }
+
+    /**
      * Fast-path idempotent schema bootstrapper.
      * Normal requests do at most 1 tiny PK lookup on site_settings('schema_version').
      */
@@ -232,7 +268,7 @@ final class Database
 
         try {
             $ver = $pdo->query("SELECT setting_value FROM site_settings WHERE setting_key = 'schema_version' LIMIT 1")->fetchColumn();
-            if ($ver === '4') {
+            if ($ver === '5') {
                 self::$schemaEnsured = true;
                 return true;
             }
@@ -243,6 +279,7 @@ final class Database
         self::ensurePlanSchema($pdo);
         self::ensureMilestone8Schema($pdo);
         self::ensureAdminAndSettingsSchema($pdo);
+        self::ensureCatalogTiersSchema($pdo);
         self::$schemaEnsured = true;
         return true;
     }

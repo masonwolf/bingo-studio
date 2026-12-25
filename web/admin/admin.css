@@ -426,3 +426,50 @@ body {
 }
 .toast.ok { border-color: var(--success); }
 .toast.err { border-color: var(--danger); background: #3b1219; }
+
+/* OS-2 Catalogs Overhaul */
+.select-all-banner {
+  margin-bottom: 10px;
+  padding: 9px 12px;
+  border-radius: 9px;
+  background: rgba(59, 130, 246, 0.14);
+  border: 1px solid rgba(59, 130, 246, 0.45);
+  font-size: 13px;
+  text-align: center;
+}
+.select-all-banner button {
+  background: none;
+  border: none;
+  color: #93c5fd;
+  font-weight: 800;
+  cursor: pointer;
+  text-decoration: underline;
+  font-size: 13px;
+  padding: 0 4px;
+}
+.pagination-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(148, 163, 184, 0.14);
+}
+.cat-packs-table tr.is-active {
+  background: rgba(59, 130, 246, 0.14);
+}
+.cat-packs-table tbody tr {
+  cursor: pointer;
+}
+.cat-packs-table tbody tr:hover {
+  background: rgba(148, 163, 184, 0.08);
+}
+.help-dot-btn {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 50%;
+  font-weight: 900;
+}
+#bulkDataHelpModal, #zipConflictModal { z-index: 1250; }

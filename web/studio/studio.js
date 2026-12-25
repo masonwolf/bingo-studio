@@ -106,6 +106,7 @@
   function renderCompanionAppLinks(branding) {
     const card = $('companionAppLinksCard');
     const row = $('companionAppLinksRow');
+    const attr = $('companionPlayAttribution');
     if (!card || !row) return;
     const b = branding || (window.BingoBranding && window.BingoBranding.current) || {};
     const playUrl = (b.googlePlayUrl || '').trim();
@@ -113,18 +114,23 @@
     row.innerHTML = '';
     if (!playUrl && !appleUrl) {
       card.style.display = 'none';
+      if (attr) attr.style.display = 'none';
       return;
     }
     if (playUrl) {
       const a = document.createElement('a');
-      a.className = 'btn btn-primary btn-sm';
+      a.className = 'play-badge-link';
       a.href = playUrl;
       a.target = '_blank';
       a.rel = 'noopener noreferrer';
-      a.textContent = 'Google Play';
-      a.style.textDecoration = 'none';
+      a.title = 'Get it on Google Play';
+      const img = document.createElement('img');
+      img.src = '../assets/badges/google-play-badge.svg';
+      img.alt = 'Get it on Google Play';
+      a.appendChild(img);
       row.appendChild(a);
     }
+    if (attr) attr.style.display = playUrl ? 'block' : 'none';
     if (appleUrl) {
       const a = document.createElement('a');
       a.className = 'btn btn-sm';
@@ -704,13 +710,23 @@
 
     const lib = getActiveLib();
     const hasLib = Boolean(lib);
+    const isReadOnly = Boolean(lib && (lib.sourceCatalogPackId != null || lib.sourcePackId != null));
     $('noLibsEmptyState').style.display = hasLib ? 'none' : 'block';
     $('libFreeSpaceWrap').style.display = hasLib ? 'flex' : 'none';
     $('columnsBarCard').style.display = hasLib ? 'block' : 'none';
     $('libraryEditorWrap').style.display = hasLib ? 'grid' : 'none';
-    $('btnDupLib').disabled = !hasLib;
-    $('btnRenameLib').disabled = !hasLib;
+    $('btnDupLib').disabled = !hasLib || isReadOnly;
+    $('btnDupLib').style.display = isReadOnly ? 'none' : '';
+    $('btnRenameLib').disabled = !hasLib || isReadOnly;
     $('btnDeleteLib').disabled = !hasLib;
+    if ($('libReadOnlyBadge')) $('libReadOnlyBadge').style.display = isReadOnly ? 'inline-flex' : 'none';
+    if ($('btnResetAutoCols')) $('btnResetAutoCols').disabled = isReadOnly;
+    if ($('btnImportCsv')) $('btnImportCsv').disabled = isReadOnly;
+    if ($('btnClearItems')) $('btnClearItems').disabled = isReadOnly;
+    const addForm = $('addItemForm');
+    if (addForm) {
+      addForm.querySelectorAll('input, select, button').forEach((el) => { el.disabled = isReadOnly; });
+    }
 
     if (!lib) {
       $('libraryStatusBanner').className = 'status-banner info';
@@ -719,6 +735,7 @@
       return;
     }
     $('libFreeSpaceToggle').checked = Boolean(lib.hasFreeSpace);
+    $('libFreeSpaceToggle').disabled = isReadOnly;
     renderSessionBanners();
 
     const items = lib.items || [];
@@ -771,6 +788,9 @@
         '<input class="input col-short-in" type="text" maxlength="20" placeholder="' + Core.DEFAULT_COLUMN_CODES[idx] + '" value="' + esc(rawLbl) + '" title="Short code on cards" />' +
         '<input class="input col-full-in" type="text" maxlength="32" placeholder="Optional full name" value="' + esc(rawFull) + '" title="Full name shown when drawn" />';
 
+      pill.querySelector('.quintile-color').disabled = isReadOnly;
+      pill.querySelector('.col-short-in').disabled = isReadOnly;
+      pill.querySelector('.col-full-in').disabled = isReadOnly;
       pill.querySelector('.quintile-color').addEventListener('input', (e) => {
         lib.columns.colors[idx] = e.target.value;
         applyColumnColorsCss(lib);
@@ -818,6 +838,7 @@
       inNum.className = 'input';
       inNum.type = 'number';
       inNum.value = String(it.number);
+      inNum.disabled = isReadOnly;
       inNum.addEventListener('change', () => {
         const nv = parseInt(inNum.value, 10);
         if (!Number.isFinite(nv)) { inNum.value = String(it.number); return; }
@@ -834,6 +855,7 @@
       inLbl.type = 'text';
       inLbl.maxLength = 200;
       inLbl.value = it.label;
+      inLbl.disabled = isReadOnly;
       inLbl.addEventListener('change', () => {
         const nv = inLbl.value.trim();
         if (!nv) { inLbl.value = it.label; return; }
@@ -847,6 +869,7 @@
       const tdCol = document.createElement('td');
       const selCol = document.createElement('select');
       selCol.className = 'input';
+      selCol.disabled = isReadOnly;
       const optAuto = document.createElement('option');
       optAuto.value = '';
       optAuto.textContent = 'Auto (' + colLabels[assignedCol - 1] + ')';
@@ -886,6 +909,7 @@
       inUrl.type = 'text';
       inUrl.placeholder = 'https://… (optional)';
       inUrl.value = it.imageRef || '';
+      inUrl.disabled = isReadOnly;
       inUrl.addEventListener('change', () => {
         const valUrl = inUrl.value.trim();
         if (valUrl && !isAllowedImageRef(valUrl)) {
@@ -906,6 +930,8 @@
       btnDel.className = 'btn btn-sm btn-danger';
       btnDel.textContent = '×';
       btnDel.title = 'Remove item';
+      btnDel.disabled = isReadOnly;
+      btnDel.style.visibility = isReadOnly ? 'hidden' : 'visible';
       btnDel.addEventListener('click', () => {
         if (!confirmSeedInvalidationIfNeeded('Removing an item')) return;
         lib.items.splice(origIdx, 1);
@@ -1884,20 +1910,31 @@
         const cols = (p.defaultColumns && p.defaultColumns.labels) || Core.DEFAULT_COLUMN_CODES;
         const colors = (p.defaultColumns && p.defaultColumns.colors) || Core.DEFAULT_COLUMN_COLORS;
         const pills = colors.map((c, i) => '<span class="col-badge" style="background:' + c + '; color:' + Core.getContrastTextColor(c) + ';">' + esc(cols[i] || Core.DEFAULT_COLUMN_CODES[i]) + '</span>').join(' ');
-        const draftBadge = !p.isPublished ? ' <span class="catalog-badge-draft">Unpublished (Admin)</span>' : '';
+        const tier = p.accessTier || (p.isPublished ? 'published' : 'draft');
+        const isLockedPro = tier === 'pro' && p.canImport === false;
+        let tierBadge = '';
+        if (tier === 'draft' || !p.isPublished) {
+          tierBadge = ' <span class="catalog-badge-draft">Unpublished (Admin)</span>';
+        } else if (tier === 'pro') {
+          tierBadge = isLockedPro
+            ? ' <span class="catalog-badge-pro">🔒 Pro</span>'
+            : ' <span class="catalog-badge-pro-unlocked">🔓 Pro</span>';
+        }
         card.innerHTML =
           '<div>' +
             '<div style="display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap;">' +
-              '<strong style="font-size:15px;">' + esc(p.name) + '</strong>' + draftBadge +
+              '<strong style="font-size:15px;">' + esc(p.name) + '</strong>' + tierBadge +
             '</div>' +
             '<div class="card-desc" style="margin-top:4px;">' + esc(p.description || '') + '</div>' +
             '<div style="display:flex; gap:4px; flex-wrap:wrap; margin-top:8px;">' + pills + '</div>' +
           '</div>' +
           '<div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:6px;">' +
             '<span class="card-desc" style="margin:0;">' + p.itemCount + ' items</span>' +
-            '<button class="btn btn-sm btn-primary btn-open-import" type="button">Import…</button>' +
+            '<button class="btn btn-sm ' + (isLockedPro ? '' : 'btn-primary ') + 'btn-open-import" type="button"' + (isLockedPro ? ' disabled title="Upgrade to Pro to import this pack"' : '') + '>' + (isLockedPro ? '🔒 Pro Only' : 'Import…') + '</button>' +
           '</div>';
-        card.querySelector('.btn-open-import').addEventListener('click', () => openImportPackModal(p));
+        if (!isLockedPro) {
+          card.querySelector('.btn-open-import').addEventListener('click', () => openImportPackModal(p));
+        }
         grid.appendChild(card);
       });
     } catch (err) {
@@ -2167,6 +2204,9 @@
         '<input class="input col-short-in" type="text" maxlength="20" placeholder="' + Core.DEFAULT_COLUMN_CODES[idx] + '" value="' + esc(rawLbl) + '" title="Short code on cards" />' +
         '<input class="input col-full-in" type="text" maxlength="32" placeholder="Optional full name" value="' + esc(rawFull) + '" title="Full name shown when drawn" />';
 
+      pill.querySelector('.quintile-color').disabled = isReadOnly;
+      pill.querySelector('.col-short-in').disabled = isReadOnly;
+      pill.querySelector('.col-full-in').disabled = isReadOnly;
       pill.querySelector('.quintile-color').addEventListener('input', (e) => {
         pack.defaultColumns.colors[idx] = e.target.value;
         const b = pill.querySelector('.col-badge');
@@ -2212,6 +2252,7 @@
       inNum.className = 'input';
       inNum.type = 'number';
       inNum.value = String(it.number);
+      inNum.disabled = isReadOnly;
       inNum.addEventListener('change', () => {
         const nv = parseInt(inNum.value, 10);
         if (!Number.isFinite(nv)) { inNum.value = String(it.number); return; }
@@ -2227,6 +2268,7 @@
       inLbl.type = 'text';
       inLbl.maxLength = 200;
       inLbl.value = it.label;
+      inLbl.disabled = isReadOnly;
       inLbl.addEventListener('change', () => {
         const nv = inLbl.value.trim();
         if (!nv) { inLbl.value = it.label; return; }
@@ -2239,6 +2281,7 @@
       const tdCol = document.createElement('td');
       const selCol = document.createElement('select');
       selCol.className = 'input';
+      selCol.disabled = isReadOnly;
       const optAuto = document.createElement('option');
       optAuto.value = '';
       optAuto.textContent = 'Auto (' + colLabels[assignedCol - 1] + ')';

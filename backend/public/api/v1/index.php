@@ -213,14 +213,13 @@ try {
     // ==================== SHARED CATALOG PACKS ====================
     if ($route === '/catalog' && $method === 'GET') {
         $user = Auth::requireUser($pdo, false);
-        $isAdmin = Auth::isAdmin($user);
-        Http::json(200, ['ok' => true, 'packs' => CatalogRepo::listPacks($pdo, $isAdmin)]);
+        Http::json(200, ['ok' => true, 'packs' => CatalogRepo::listPacks($pdo, $user)]);
     }
 
     if (preg_match('#^/catalog/(\d+)$#', $route, $m) && $method === 'GET') {
         $user = Auth::requireUser($pdo, false);
         $isAdmin = Auth::isAdmin($user);
-        $pack = CatalogRepo::getPack($pdo, (int)$m[1], $isAdmin);
+        $pack = CatalogRepo::getPack($pdo, (int)$m[1], $isAdmin, $user);
         if ($pack === null) {
             Http::json(404, ['ok' => false, 'error' => 'Catalog pack not found.']);
         }
@@ -259,10 +258,60 @@ try {
         Http::json(200, ['ok' => true]);
     }
 
-    if ($route === '/catalog/seed-starters' && $method === 'POST') {
+    // ==================== ADMIN CATALOG BULK & ARCHIVE ENDPOINTS ====================
+    if ($route === '/admin/catalog/limits' && $method === 'GET') {
+        Auth::requireAdmin($pdo, false);
+        Http::json(200, CatalogRepo::getUploadLimits());
+    }
+
+    if ($route === '/admin/catalog/bulk-tier' && $method === 'POST') {
         $admin = Auth::requireAdmin($pdo, true);
-        $created = CatalogRepo::seedStarterPacks($pdo, (int)$admin['id']);
-        Http::json(200, ['ok' => true, 'created' => $created, 'packs' => CatalogRepo::listPacks($pdo, true)]);
+        $body = Http::readJsonBody();
+        $res = CatalogRepo::bulkUpdateTier($pdo, (int)$admin['id'], is_array($body['packIds'] ?? null) ? $body['packIds'] : [], (string)($body['accessTier'] ?? ''));
+        Http::json(200, array_merge(['ok' => true], $res));
+    }
+
+    if ($route === '/admin/catalog/delete-preview' && $method === 'POST') {
+        Auth::requireAdmin($pdo, true);
+        $body = Http::readJsonBody();
+        $preview = CatalogRepo::bulkDeletePreview($pdo, is_array($body['packIds'] ?? null) ? $body['packIds'] : []);
+        Http::json(200, array_merge(['ok' => true], $preview));
+    }
+
+    if ($route === '/admin/catalog/bulk-delete' && $method === 'POST') {
+        $admin = Auth::requireAdmin($pdo, true);
+        $body = Http::readJsonBody();
+        $res = CatalogRepo::bulkDeletePacks($pdo, (int)$admin['id'], is_array($body['packIds'] ?? null) ? $body['packIds'] : []);
+        Http::json(200, array_merge(['ok' => true], $res));
+    }
+
+    if ($route === '/admin/catalog/export' && $method === 'POST') {
+        Auth::requireAdmin($pdo, true);
+        $body = Http::readJsonBody();
+        $packIds = is_array($body['packIds'] ?? null) ? $body['packIds'] : [];
+        $dryRun = !empty($body['dryRun']);
+        $res = CatalogRepo::exportPacksZip($pdo, $packIds, $dryRun);
+        if ($dryRun) {
+            Http::json(200, array_merge(['ok' => true], $res));
+        }
+        $zipPath = (string)($res['zipPath'] ?? '');
+        $filename = (string)($res['filename'] ?? 'bingo-packs-export.zip');
+        header('Content-Type: application/zip');
+        header('Content-Disposition: attachment; filename="' . preg_replace('/[^a-zA-Z0-9._-]+/', '-', $filename) . '"');
+        header('Content-Length: ' . (string)@filesize($zipPath));
+        header('Cache-Control: no-store');
+        readfile($zipPath);
+        @unlink($zipPath);
+        exit;
+    }
+
+    if ($route === '/admin/catalog/import-zip' && $method === 'POST') {
+        $admin = Auth::requireAdmin($pdo, true);
+        $conflictMode = (string)($_POST['conflictMode'] ?? 'ask');
+        $res = CatalogRepo::importPacksZip($pdo, (int)$admin['id'], $_FILES['archive'] ?? [], $conflictMode);
+        $status = (int)($res['httpStatus'] ?? 200);
+        unset($res['httpStatus']);
+        Http::json($status, $res);
     }
 
     // ==================== ADMIN-ONLY CURATED IMAGE UPLOADS ====================

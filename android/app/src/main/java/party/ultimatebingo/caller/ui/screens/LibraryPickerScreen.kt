@@ -1,6 +1,8 @@
 package party.ultimatebingo.caller.ui.screens
 
 import android.view.ContextThemeWrapper
+import android.widget.Toast
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -299,11 +301,14 @@ fun LibraryPickerScreen(
                     color = BingoColors.Muted,
                     fontSize = 13.sp
                 )
+                val context = LocalContext.current
                 LazyColumn(
                     modifier = Modifier.height(380.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     items(ui.catalogPacks, key = { it.id }) { pack ->
+                        val isProPack = pack.accessTier == "pro"
+                        val isLockedPro = isProPack && !pack.canImport
                         Card(
                             colors = CardDefaults.cardColors(containerColor = BingoColors.Bg),
                             shape = RoundedCornerShape(12.dp)
@@ -330,6 +335,20 @@ fun LibraryPickerScreen(
                                             ) {
                                                 Text("Unpublished", color = Color(0xFFFDE68A), fontSize = 10.sp, fontWeight = FontWeight.Bold)
                                             }
+                                        } else if (isProPack) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(999.dp))
+                                                    .background(if (isLockedPro) Color(0x33F59E0B) else Color(0x3310B981))
+                                                    .padding(horizontal = 7.dp, vertical = 2.dp)
+                                            ) {
+                                                Text(
+                                                    if (isLockedPro) "\uD83D\uDD12 Pro Pack" else "\uD83D\uDD13 Pro Pack",
+                                                    color = if (isLockedPro) Color(0xFFFDE68A) else Color(0xFF6EE7B7),
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
                                         }
                                     }
                                     if (pack.description.isNotBlank()) {
@@ -338,8 +357,23 @@ fun LibraryPickerScreen(
                                     Text("${pack.itemCount} items", color = BingoColors.Primary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 }
                                 Spacer(Modifier.width(8.dp))
-                                Button(onClick = { pendingImportPack = pack }, shape = RoundedCornerShape(9.dp)) {
-                                    Text("Import")
+                                if (isLockedPro) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            Toast.makeText(
+                                                context,
+                                                "This pack requires a Pro account.",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        },
+                                        shape = RoundedCornerShape(9.dp)
+                                    ) {
+                                        Text("\uD83D\uDD12 Pro", color = Color(0xFFFDE68A))
+                                    }
+                                } else {
+                                    Button(onClick = { pendingImportPack = pack }, shape = RoundedCornerShape(9.dp)) {
+                                        Text("Import")
+                                    }
                                 }
                             }
                         }
