@@ -417,6 +417,15 @@ try {
         Http::json(200, ['ok' => true, 'session' => $session]);
     }
 
+    if (preg_match('#^/sessions/([A-Za-z0-9]{3,10})/display-sync$#', $route, $m) && $method === 'POST') {
+        $user = Auth::requireUser($pdo, true);
+        $body = Http::readJsonBody();
+        $type = (string)($body['type'] ?? '');
+        $payload = is_array($body['payload'] ?? null) ? $body['payload'] : [];
+        $res = SessionRepo::pushDisplaySync($pdo, (int)$user['id'], $m[1], $type, $payload);
+        Http::json(200, $res);
+    }
+
     if ($route === '/sessions/end' && $method === 'POST') {
         $user = Auth::requireUser($pdo, true);
         $body = Http::readJsonBody();

@@ -525,13 +525,6 @@ fun LiveCallerScreen(
                                     fontWeight = FontWeight.Black
                                 )
                             }
-                            if (!cast.connected) {
-                                Text(
-                                    "Reconnect Chromecast to resume Play-Along.",
-                                    fontSize = 12.sp,
-                                    color = BingoColors.Muted
-                                )
-                            }
                             Button(
                                 onClick = { confirmEndRoundPanel = true },
                                 modifier = Modifier
@@ -1397,7 +1390,7 @@ fun LiveCallerScreen(
         }
         val gameAlreadyStarted = ui.drawnKeys.isNotEmpty() || (ui.activeSession?.started == true)
         val alreadySeatedAsHost = ui.lobbyPlayers.any { it.isHost }
-        val playAlongEligible = ds.cardPriceCents == 0 && cast.connected && (!gameAlreadyStarted || alreadySeatedAsHost)
+        val playAlongEligible = ds.cardPriceCents == 0 && (!gameAlreadyStarted || alreadySeatedAsHost)
 
         ModalBottomSheet(
             onDismissRequest = { onShowCastSettings(false) },
@@ -1641,10 +1634,6 @@ fun LiveCallerScreen(
                             val reason = when {
                                 gameAlreadyStarted ->
                                     "Cannot join after the game has started."
-                                !cast.connected && ds.cardPriceCents > 0 ->
-                                    "Cast to a screen and set price to Free to enable."
-                                !cast.connected ->
-                                    "Cast to an audience screen to enable."
                                 else ->
                                     "Only available for free games (\$0.00)."
                             }
@@ -1884,21 +1873,23 @@ private fun PlayAlongPlayerView(
                 )
             }
 
-            // Right action: Intercepted Cast Button
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(if (cast.connected) Color(0x283B82F6) else Color.Transparent)
-                    .border(
-                        width = if (cast.connected) 1.dp else 0.dp,
-                        color = if (cast.connected) Color(0x7060A5FA) else Color.Transparent,
-                        shape = CircleShape
-                    )
-                    .clickable { showCastDisconnectConfirm = true },
-                contentAlignment = Alignment.Center
-            ) {
-                CastConnectedIcon(connected = cast.connected)
+            // Right action: Intercepted Cast Button (only shown when casting to Chromecast)
+            if (cast.connected) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(Color(0x283B82F6))
+                        .border(
+                            width = 1.dp,
+                            color = Color(0x7060A5FA),
+                            shape = CircleShape
+                        )
+                        .clickable { showCastDisconnectConfirm = true },
+                    contentAlignment = Alignment.Center
+                ) {
+                    CastConnectedIcon(connected = true)
+                }
             }
         }
         HorizontalDivider(color = pBorder, thickness = 1.dp)

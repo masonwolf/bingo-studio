@@ -175,6 +175,254 @@ final class SessionRepo
         }
     }
 
+    private const ALLOWED_DISPLAY_TYPES = [
+        'STATE_SYNC',
+        'DRAW_UPDATE',
+        'PAUSE_STATE',
+        'AUTO_DRAW_TIMER',
+        'CLAIM_VERIFYING',
+        'CLAIM_FALSE_X',
+        'VERIFY_OVERLAY',
+        'CLEAR_OVERLAY',
+        'ROUND_SUMMARY',
+        'DISPLAY_SETTINGS',
+        'STANDBY',
+    ];
+
+    /**
+     * Host-only: Zero-DB static display relay (assets/live/display_{CODE}.json).
+     * Mirrors every Cast display message so multiple independent Web Audience Displays
+     * can follow the same 3-letter Game Code simultaneously.
+     *
+     * @param array<string, mixed> $payload
+     * @return array<string, mixed>
+     */
+    public static function pushDisplaySync(
+        PDO $pdo,
+        int $hostUserId,
+        string $rawCode,
+        string $type,
+        array $payload
+    ): array {
+        $code = self::sanitizeCode($rawCode);
+        if ($code === null) {
+            Http::json(400, ['ok' => false, 'error' => 'Invalid game code.']);
+        }
+        $cleanType = strtoupper(trim($type));
+        if (!in_array($cleanType, self::ALLOWED_DISPLAY_TYPES, true)) {
+            Http::json(400, ['ok' => false, 'error' => 'Unsupported display sync type.']);
+        }
+
+        $chk = $pdo->prepare(
+            "SELECT id, code FROM game_sessions WHERE code = :c AND host_user_id = :uid AND status = 'active' LIMIT 1"
+        );
+        $chk->execute([':c' => $code, ':uid' => $hostUserId]);
+        $row = $chk->fetch();
+        if (!is_array($row)) {
+            Http::json(404, ['ok' => false, 'error' => 'Active game session not found.']);
+        }
+
+        $dir = self::ensureLiveHeartbeatDir();
+        if (!is_dir($dir)) {
+            Http::json(500, ['ok' => false, 'error' => 'Live relay directory unavailable.']);
+        }
+
+        $target = $dir . DIRECTORY_SEPARATOR . 'display_' . $code . '.json';
+        $doc = [
+            'code' => $code,
+            'eventSeq' => 0,
+            'ended' => false,
+            'state' => [],
+            'lastEvent' => null,
+        ];
+        if (is_file($target)) {
+            $rawExisting = @file_get_contents($target);
+            if (is_string($rawExisting) && $rawExisting !== '') {
+                $decoded = json_decode($rawExisting, true);
+                if (is_array($decoded)) {
+                    $doc = array_merge($doc, $decoded);
+                    if (!is_array($doc['state'] ?? null)) {
+                        $doc['state'] = [];
+                    }
+                }
+            }
+        }
+
+        $seq = ((int)($doc['eventSeq'] ?? 0)) + 1;
+        $state = $doc['state'];
+
+        switch ($cleanType) {
+            case 'STATE_SYNC':
+                $state = $payload;
+                $state['inStandby'] = false;
+                break;
+
+            case 'DRAW_UPDATE':
+                foreach (['drawnKeys', 'currentKey', 'currentImageUrl', 'gameCode', 'joinUrl', 'joinUrlShort', 'showQrLobby', 'players'] as $field) {
+                    if (array_key_exists($field, $payload)) {
+                        $state[$field] = $payload[$field];
+                    }
+                }
+                if (array_key_exists('autoDrawTimer', $payload)) {
+                    $state['autoDrawTimer'] = $payload['autoDrawTimer'];
+                }
+                $state['roundSummary'] = null;
+                $state['pauseState'] = ['paused' => false, 'showOverlay' => false];
+                if (!array_key_exists('clearOverlay', $payload) || $payload['clearOverlay'] !== false) {
+                    $state['overlayState'] = null;
+                }
+                $state['inStandby'] = false;
+                break;
+
+            case 'PAUSE_STATE':
+                $state['pauseState'] = [
+                    'paused' => !empty($payload['paused']),
+                    'showOverlay' => !empty($payload['showOverlay']),
+                ];
+                if (array_key_exists('autoDrawTimer', $payload)) {
+                    $state['autoDrawTimer'] = $payload['autoDrawTimer'];
+                }
+                break;
+
+            case 'AUTO_DRAW_TIMER':
+                $state['autoDrawTimer'] = $payload;
+                break;
+
+            case 'CLAIM_VERIFYING':
+                $state['overlayState'] = [
+                    'status' => 'verifying',
+                    'playerName' => (string)($payload['playerName'] ?? 'Player'),
+                ];
+                $state['roundSummary'] = null;
+                $state['inStandby'] = false;
+                break;
+
+            case 'CLAIM_FALSE_X':
+                // Transient animation handled by lastEvent; clear persisted overlay
+                $state['overlayState'] = null;
+                break;
+
+            case 'VERIFY_OVERLAY':
+            case 'CLEAR_OVERLAY':
+                $st = strtolower(trim((string)($payload['status'] ?? $payload['type'] ?? '')));
+                if ($cleanType === 'CLEAR_OVERLAY' || in_array($st, ['', 'clear', 'none', 'dismiss'], true)) {
+                    $state['overlayState'] = null;
+                    if (!array_key_exists('clearRoundSummary', $payload) || $payload['clearRoundSummary'] !== false) {
+                        $state['roundSummary'] = null;
+                    }
+                } else {
+                    $state['overlayState'] = $payload;
+                    $state['roundSummary'] = null;
+                    $state['inStandby'] = false;
+                }
+                break;
+
+            case 'ROUND_SUMMARY':
+                $state['roundSummary'] = $payload;
+                $state['overlayState'] = null;
+                $state['autoDrawTimer'] = null;
+                $state['pauseState'] = ['paused' => false, 'showOverlay' => false];
+                $state['inStandby'] = false;
+                break;
+
+            case 'DISPLAY_SETTINGS':
+                $existingSettings = is_array($state['displaySettings'] ?? null) ? $state['displaySettings'] : [];
+                $state['displaySettings'] = array_merge($existingSettings, $payload);
+                break;
+
+            case 'STANDBY':
+                $state['inStandby'] = true;
+                $state['overlayState'] = null;
+                $state['roundSummary'] = null;
+                $state['autoDrawTimer'] = null;
+                $state['pauseState'] = ['paused' => false, 'showOverlay' => false];
+                $state['standby'] = $payload;
+                break;
+        }
+
+        $doc['code'] = $code;
+        $doc['eventSeq'] = $seq;
+        $doc['ended'] = false;
+        $doc['updatedAt'] = gmdate('c');
+        $doc['state'] = $state;
+        $doc['lastEvent'] = [
+            'seq' => $seq,
+            'type' => $cleanType,
+            'payload' => $payload,
+            'ts' => (int)round(microtime(true) * 1000),
+        ];
+
+        $encoded = json_encode($doc, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        if (is_string($encoded)) {
+            $tmp = $target . '.tmp.' . bin2hex(random_bytes(4));
+            if (@file_put_contents($tmp, $encoded, LOCK_EX) !== false) {
+                @chmod($tmp, 0644);
+                if (!@rename($tmp, $target)) {
+                    @unlink($tmp);
+                    @file_put_contents($target, $encoded, LOCK_EX);
+                    @chmod($target, 0644);
+                }
+            }
+        }
+
+        // Opportunistically prune stale display_*.json files older than 24 hours (~1 in 50 calls)
+        if (random_int(1, 50) === 1) {
+            $cutoff = time() - 86400;
+            $files = @glob($dir . DIRECTORY_SEPARATOR . 'display_*.json');
+            if (is_array($files)) {
+                foreach ($files as $f) {
+                    $mt = @filemtime($f);
+                    if ($mt !== false && $mt < $cutoff) {
+                        @unlink($f);
+                    }
+                }
+            }
+        }
+
+        return ['ok' => true, 'eventSeq' => $seq];
+    }
+
+    public static function markDisplayEnded(string $code): void
+    {
+        $clean = self::sanitizeCode($code);
+        if ($clean === null) {
+            return;
+        }
+        $dir = self::ensureLiveHeartbeatDir();
+        if (!is_dir($dir)) {
+            return;
+        }
+        $target = $dir . DIRECTORY_SEPARATOR . 'display_' . $clean . '.json';
+        $seq = 0;
+        if (is_file($target)) {
+            $raw = @file_get_contents($target);
+            if (is_string($raw) && $raw !== '') {
+                $decoded = json_decode($raw, true);
+                if (is_array($decoded)) {
+                    $seq = (int)($decoded['eventSeq'] ?? 0);
+                }
+            }
+        }
+        $payload = json_encode([
+            'code' => $clean,
+            'ended' => true,
+            'eventSeq' => $seq + 1,
+            'updatedAt' => gmdate('c'),
+        ], JSON_UNESCAPED_SLASHES);
+        if (!is_string($payload)) {
+            return;
+        }
+        $tmp = $target . '.tmp.' . bin2hex(random_bytes(4));
+        if (@file_put_contents($tmp, $payload, LOCK_EX) !== false) {
+            @chmod($tmp, 0644);
+            if (!@rename($tmp, $target)) {
+                @unlink($tmp);
+                @file_put_contents($target, $payload, LOCK_EX);
+                @chmod($target, 0644);
+            }
+        }
+    }
+
     public static function pruneExpired(PDO $pdo): void
     {
         $pdo->exec("DELETE FROM game_sessions WHERE expires_at < UTC_TIMESTAMP() OR status = 'ended'");
@@ -549,6 +797,7 @@ final class SessionRepo
         $del = $pdo->prepare('DELETE FROM game_sessions WHERE code = :c AND host_user_id = :uid');
         $del->execute([':c' => $code, ':uid' => $hostUserId]);
         self::deleteLiveHeartbeat($code);
+        self::markDisplayEnded($code);
     }
 
     /**

@@ -66,6 +66,12 @@ class BingoCastManager(
     private var activeSession: CastSession? = null
     private var pingJob: Job? = null
 
+    /**
+     * Optional mirror hook invoked for every non-PING display message so the Caller App
+     * can relay live display state to remote Web Audience Displays even without Chromecast.
+     */
+    var onDisplayEnvelope: ((type: String, payload: JsonObject) -> Unit)? = null
+
     private val messageCallback = Cast.MessageReceivedCallback { _, _, message ->
         val type = runCatching {
             val obj = json.parseToJsonElement(message) as? JsonObject
@@ -148,6 +154,9 @@ class BingoCastManager(
     }
 
     private fun sendEnvelope(type: String, payload: JsonObject) {
+        if (type != "PING") {
+            onDisplayEnvelope?.invoke(type, payload)
+        }
         val session = activeSession ?: castContext?.sessionManager?.currentCastSession ?: return
         if (!session.isConnected) return
         if (activeSession == null) activeSession = session

@@ -60,7 +60,12 @@
     modalVerifyBtn: document.getElementById('modalVerifyBtn'),
     modalInlineFeedback: document.getElementById('modalInlineFeedback'),
     autoDrawTimerWrap: document.getElementById('autoDrawTimerWrap'),
-    autoDrawTimerFill: document.getElementById('autoDrawTimerFill')
+    autoDrawTimerFill: document.getElementById('autoDrawTimerFill'),
+    displayJoinOverlay: document.getElementById('displayJoinOverlay'),
+    displayJoinForm: document.getElementById('displayJoinForm'),
+    displayCodeInput: document.getElementById('displayCodeInput'),
+    displayJoinBtn: document.getElementById('displayJoinBtn'),
+    displayJoinError: document.getElementById('displayJoinError')
   };
 
   let lastRenderedDrawKey = null;
@@ -1026,6 +1031,8 @@
     if (msg.type === 'STATE_UPDATE' || msg.type === 'STATE_SYNC') {
       lastCallerContactTs = Date.now();
       receivedCallerState = true;
+      stopRemotePolling();
+      hideDisplayJoinOverlay();
       renderState(p);
       sync.send('PONG', { ts: Date.now() });
     } else if (msg.type === 'PING') {
@@ -1240,13 +1247,391 @@
   window.__bingoRenderDisplayState = renderState;
   window.__bingoOpenVerifyModal = openVerifyModal;
 
+  let activeRemoteCode = urlGameCode || null;
+  let lastRemoteEventSeq = 0;
+  let remoteHydrated = false;
+  let remotePollTimer = null;
+  let remoteInfoChecked = false;
+  const remoteState = {
+    inStandby: false,
+    libraryName: 'Bingo Studio',
+    hasFreeSpace: true,
+    columnLabels: ['B', 'I', 'N', 'G', 'O'],
+    columnFullNames: ['', '', '', '', ''],
+    columnColors: ['#fca5a5', '#fdba74', '#fef08a', '#86efac', '#93c5fd'],
+    items: [],
+    itemByKey: new Map(),
+    drawnKeys: [],
+    currentImageUrlOverride: '',
+    gameCode: null,
+    joinUrl: null,
+    joinUrlShort: null,
+    showQrLobby: true,
+    players: [],
+    roundSummary: null,
+    overlayState: null,
+    pauseState: { paused: false, showOverlay: false },
+    autoDrawTimer: null,
+    displaySettings: {
+      theme: 'dark',
+      imageFit: 'cover',
+      boardFontScale: 1.0,
+      showNumberOnOverlay: true,
+      includeCurrentInHistory: true,
+      enableBingoFlash: true,
+      bingoMessage: 'BINGO',
+      bingoColor: '#fbbf24',
+      bingoFlashSpeed: 0.65,
+      noBingoMessage: 'No Bingo',
+      noBingoColor: '#f87171'
+    }
+  };
+
+  function resolveRemoteImageUrl(ref) {
+    const s = String(ref || '').trim();
+    if (!s) return '';
+    if (/^https?:\/\//i.test(s) || /^data:/i.test(s) || s.startsWith('/')) return s;
+    try {
+      return new URL('../' + s.replace(/^\.?\//, ''), window.location.href).href;
+    } catch (e) {
+      return s;
+    }
+  }
+
+  function showDisplayJoinOverlay(errorMsg) {
+    if (!dom.displayJoinOverlay) return;
+    dom.displayJoinOverlay.style.display = 'flex';
+    if (dom.displayJoinError) {
+      if (errorMsg) {
+        dom.displayJoinError.textContent = errorMsg;
+        dom.displayJoinError.style.display = 'block';
+      } else {
+        dom.displayJoinError.textContent = '';
+        dom.displayJoinError.style.display = 'none';
+      }
+    }
+    if (dom.displayCodeInput) {
+      setTimeout(function () {
+        try { dom.displayCodeInput.focus(); } catch (e) {}
+      }, 40);
+    }
+  }
+
+  function hideDisplayJoinOverlay() {
+    if (!dom.displayJoinOverlay) return;
+    dom.displayJoinOverlay.style.display = 'none';
+    if (dom.displayJoinError) {
+      dom.displayJoinError.textContent = '';
+      dom.displayJoinError.style.display = 'none';
+    }
+  }
+
+  function stopRemotePolling() {
+    if (remotePollTimer !== null) {
+      clearInterval(remotePollTimer);
+      remotePollTimer = null;
+    }
+  }
+
+  function buildRenderStateFromRemote() {
+    const drawnItems = [];
+    for (let i = 0; i < remoteState.drawnKeys.length; i++) {
+      const k = String(remoteState.drawnKeys[i]);
+      const found = remoteState.itemByKey.get(k);
+      if (found) drawnItems.push(found);
+    }
+    let currentItem = drawnItems.length > 0 ? drawnItems[drawnItems.length - 1] : null;
+    if (currentItem) {
+      const imgUrl = remoteState.currentImageUrlOverride
+        ? resolveRemoteImageUrl(remoteState.currentImageUrlOverride)
+        : (currentItem.imageDataUrl ? resolveRemoteImageUrl(currentItem.imageDataUrl) : '');
+      currentItem = Object.assign({}, currentItem, { imageDataUrl: imgUrl });
+    }
+    const ds = remoteState.displaySettings || {};
+    return {
+      displayConfig: Object.assign({}, ds, {
+        title: remoteState.libraryName || ds.title || 'BINGO STUDIO',
+        showGameCode: true
+      }),
+      freeSpace: remoteState.hasFreeSpace,
+      columnLabels: remoteState.columnLabels,
+      columnFullNames: remoteState.columnFullNames,
+      columnColors: remoteState.columnColors,
+      gameCode: remoteState.gameCode || activeRemoteCode,
+      joinUrlFull: remoteState.joinUrl || buildFallbackJoinUrl(remoteState.gameCode || activeRemoteCode),
+      joinUrlShort: remoteState.joinUrlShort || 'ultimatebingo.party',
+      showQrLobby: remoteState.showQrLobby !== false,
+      players: Array.isArray(remoteState.players) ? remoteState.players : [],
+      currentItem: currentItem,
+      allItems: remoteState.items,
+      drawnItems: drawnItems,
+      totalLibraryCount: remoteState.items.length,
+      roundSummary: remoteState.roundSummary,
+      overlayState: remoteState.overlayState,
+      pauseState: remoteState.pauseState,
+      autoDrawTimer: remoteState.autoDrawTimer
+    };
+  }
+
+  function hydrateRemoteState(p) {
+    if (!p || typeof p !== 'object') return;
+    remoteState.inStandby = Boolean(p.inStandby);
+    if (p.libraryName !== undefined) remoteState.libraryName = String(p.libraryName || 'Bingo Studio');
+    if (typeof p.hasFreeSpace === 'boolean') remoteState.hasFreeSpace = p.hasFreeSpace;
+    if (Array.isArray(p.columnLabels)) remoteState.columnLabels = p.columnLabels;
+    if (Array.isArray(p.columnFullNames)) remoteState.columnFullNames = p.columnFullNames;
+    if (Array.isArray(p.columnColors)) remoteState.columnColors = p.columnColors;
+    if (Array.isArray(p.items)) {
+      remoteState.items = p.items.map(function (it) {
+        return Object.assign({}, it, {
+          imageDataUrl: it && it.imageDataUrl ? resolveRemoteImageUrl(it.imageDataUrl) : ''
+        });
+      });
+      remoteState.itemByKey = new Map();
+      remoteState.items.forEach(function (it) {
+        remoteState.itemByKey.set(itemKey(it), it);
+      });
+    }
+    if (Array.isArray(p.drawnKeys)) remoteState.drawnKeys = p.drawnKeys.map(String);
+    if (p.currentImageUrl !== undefined) remoteState.currentImageUrlOverride = String(p.currentImageUrl || '');
+    if (p.gameCode !== undefined) remoteState.gameCode = p.gameCode ? String(p.gameCode) : activeRemoteCode;
+    if (p.joinUrl !== undefined) remoteState.joinUrl = p.joinUrl ? String(p.joinUrl) : null;
+    if (p.joinUrlShort !== undefined) remoteState.joinUrlShort = p.joinUrlShort ? String(p.joinUrlShort) : null;
+    if (typeof p.showQrLobby === 'boolean') remoteState.showQrLobby = p.showQrLobby;
+    if (Array.isArray(p.players)) remoteState.players = p.players;
+    if (p.displaySettings && typeof p.displaySettings === 'object') {
+      remoteState.displaySettings = Object.assign({}, remoteState.displaySettings, p.displaySettings);
+    }
+    if (p.roundSummary !== undefined) {
+      remoteState.roundSummary = p.roundSummary || null;
+      currentRoundSummary = remoteState.roundSummary;
+    }
+    if (p.pauseState && typeof p.pauseState === 'object') {
+      remoteState.pauseState = {
+        paused: Boolean(p.pauseState.paused),
+        showOverlay: Boolean(p.pauseState.showOverlay)
+      };
+      currentPauseState = remoteState.pauseState;
+    } else if (p.pauseState === null) {
+      remoteState.pauseState = { paused: false, showOverlay: false };
+      currentPauseState = remoteState.pauseState;
+    }
+    if (p.overlayState !== undefined) {
+      remoteState.overlayState = p.overlayState || null;
+      if (remoteState.overlayState) {
+        const st = String(remoteState.overlayState.status || remoteState.overlayState.type || '').toLowerCase();
+        if (st && st !== 'clear' && st !== 'none' && st !== 'dismiss') {
+          currentCustomOverlay = Object.assign({}, remoteState.overlayState, { type: st });
+        } else {
+          currentCustomOverlay = null;
+        }
+      } else {
+        currentCustomOverlay = null;
+      }
+    }
+    if (p.autoDrawTimer !== undefined) {
+      remoteState.autoDrawTimer = p.autoDrawTimer || null;
+    }
+    renderState(buildRenderStateFromRemote());
+    renderPauseOverlay();
+    renderRoundSummaryOverlay(currentRoundSummary);
+    renderResultOverlay(currentCustomOverlay, remoteState.displaySettings);
+    applyAutoDrawTimer(remoteState.autoDrawTimer);
+  }
+
+  function applyRemoteEvent(type, payload) {
+    const p = payload && typeof payload === 'object' ? payload : {};
+    switch (type) {
+      case 'STATE_SYNC':
+        clearOverlayTimers();
+        hydrateRemoteState(p);
+        break;
+      case 'DRAW_UPDATE':
+        clearOverlayTimers();
+        if (Array.isArray(p.drawnKeys)) remoteState.drawnKeys = p.drawnKeys.map(String);
+        if (p.currentImageUrl !== undefined) remoteState.currentImageUrlOverride = String(p.currentImageUrl || '');
+        if (p.gameCode !== undefined) remoteState.gameCode = p.gameCode ? String(p.gameCode) : activeRemoteCode;
+        if (p.joinUrl !== undefined) remoteState.joinUrl = p.joinUrl ? String(p.joinUrl) : null;
+        if (p.joinUrlShort !== undefined) remoteState.joinUrlShort = p.joinUrlShort ? String(p.joinUrlShort) : null;
+        if (typeof p.showQrLobby === 'boolean') remoteState.showQrLobby = p.showQrLobby;
+        if (Array.isArray(p.players)) remoteState.players = p.players;
+        if (p.autoDrawTimer !== undefined) remoteState.autoDrawTimer = p.autoDrawTimer || null;
+        remoteState.roundSummary = null;
+        currentRoundSummary = null;
+        remoteState.pauseState = { paused: false, showOverlay: false };
+        currentPauseState = remoteState.pauseState;
+        if (p.clearOverlay !== false) {
+          remoteState.overlayState = null;
+          currentCustomOverlay = null;
+        }
+        remoteState.inStandby = false;
+        renderState(buildRenderStateFromRemote());
+        break;
+      case 'PAUSE_STATE':
+        currentPauseState = {
+          paused: Boolean(p.paused),
+          showOverlay: Boolean(p.showOverlay)
+        };
+        remoteState.pauseState = currentPauseState;
+        renderPauseOverlay();
+        if (p.autoDrawTimer !== undefined) {
+          remoteState.autoDrawTimer = p.autoDrawTimer || null;
+          applyAutoDrawTimer(remoteState.autoDrawTimer);
+        }
+        break;
+      case 'AUTO_DRAW_TIMER':
+        remoteState.autoDrawTimer = p;
+        applyAutoDrawTimer(p);
+        break;
+      case 'CLAIM_VERIFYING':
+      case 'CLAIM_FALSE_X':
+      case 'ROUND_SUMMARY':
+      case 'VERIFY_OVERLAY':
+      case 'CLEAR_OVERLAY':
+        handleDisplayMessage({ type: type, payload: p });
+        break;
+      case 'DISPLAY_SETTINGS':
+        remoteState.displaySettings = Object.assign({}, remoteState.displaySettings, p);
+        renderState(buildRenderStateFromRemote());
+        break;
+      case 'STANDBY':
+        clearOverlayTimers();
+        applyAutoDrawTimer(null);
+        remoteState.inStandby = true;
+        remoteState.overlayState = null;
+        remoteState.roundSummary = null;
+        remoteState.autoDrawTimer = null;
+        remoteState.pauseState = { paused: false, showOverlay: false };
+        remoteState.drawnKeys = [];
+        currentCustomOverlay = null;
+        currentRoundSummary = null;
+        currentPauseState = remoteState.pauseState;
+        renderState(buildRenderStateFromRemote());
+        break;
+    }
+  }
+
+  async function pollRemoteDisplayOnce() {
+    if (!activeRemoteCode || receivedCallerState) return;
+    const code = activeRemoteCode;
+    try {
+      const resp = await fetch('../assets/live/display_' + encodeURIComponent(code) + '.json?_t=' + Date.now(), {
+        cache: 'no-store'
+      });
+      if (resp.status === 404) {
+        if (!remoteHydrated && !remoteInfoChecked) {
+          remoteInfoChecked = true;
+          try {
+            const infoResp = await fetch('../api/v1/play/info?code=' + encodeURIComponent(code), { cache: 'no-store' });
+            if (infoResp.status === 404) {
+              stopRemotePolling();
+              activeRemoteCode = null;
+              showDisplayJoinOverlay('Game code ' + code + ' not found or has ended.');
+              return;
+            }
+            const infoData = await infoResp.json().catch(function () { return null; });
+            if (infoData && infoData.ok && infoData.info) {
+              hydrateRemoteState({
+                libraryName: infoData.info.libraryName || infoData.info.gameTitle || 'Bingo Studio',
+                gameCode: code,
+                joinUrl: buildFallbackJoinUrl(code),
+                joinUrlShort: 'ultimatebingo.party',
+                showQrLobby: true,
+                drawnKeys: [],
+                items: []
+              });
+            }
+          } catch (e) {}
+        }
+        return;
+      }
+      if (!resp.ok) return;
+      const data = await resp.json();
+      if (!data || typeof data !== 'object') return;
+      if (activeRemoteCode !== code) return;
+
+      if (data.ended === true) {
+        stopRemotePolling();
+        clearOverlayTimers();
+        applyAutoDrawTimer(null);
+        currentCustomOverlay = null;
+        currentRoundSummary = null;
+        renderResultOverlay(null, remoteState.displaySettings);
+        renderRoundSummaryOverlay(null);
+        activeRemoteCode = null;
+        remoteHydrated = false;
+        lastRemoteEventSeq = 0;
+        showDisplayJoinOverlay('Game ' + code + ' has ended. Enter a new Game Code to connect.');
+        return;
+      }
+
+      hideDisplayJoinOverlay();
+      const seq = Number(data.eventSeq) || 0;
+      if (!remoteHydrated || seq > lastRemoteEventSeq + 1) {
+        hydrateRemoteState(data.state || {});
+        remoteHydrated = true;
+        lastRemoteEventSeq = seq;
+      } else if (seq > lastRemoteEventSeq && data.lastEvent && data.lastEvent.type) {
+        lastRemoteEventSeq = seq;
+        applyRemoteEvent(String(data.lastEvent.type), data.lastEvent.payload || {});
+      }
+    } catch (e) {
+      // Transient network hiccup — next 700ms poll retries silently
+    }
+  }
+
+  function startRemoteDisplaySync(code) {
+    const clean = String(code || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 3);
+    if (clean.length < 3) {
+      showDisplayJoinOverlay('Please enter a valid 3-letter Game Code.');
+      return;
+    }
+    stopRemotePolling();
+    activeRemoteCode = clean;
+    lastRemoteEventSeq = 0;
+    remoteHydrated = false;
+    remoteInfoChecked = false;
+    hideDisplayJoinOverlay();
+    try {
+      const u = new URL(window.location.href);
+      u.searchParams.set('code', clean);
+      window.history.replaceState({}, '', u.toString());
+    } catch (e) {}
+    pollRemoteDisplayOnce();
+    remotePollTimer = setInterval(pollRemoteDisplayOnce, 700);
+  }
+
+  if (dom.displayCodeInput) {
+    dom.displayCodeInput.addEventListener('input', function () {
+      dom.displayCodeInput.value = dom.displayCodeInput.value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3);
+    });
+  }
+
+  if (dom.displayJoinForm) {
+    dom.displayJoinForm.addEventListener('submit', function (e) {
+      e.preventDefault();
+      startRemoteDisplaySync(dom.displayCodeInput ? dom.displayCodeInput.value : '');
+    });
+  }
+
   // Request live state immediately from Studio Caller (never load legacy prototype IndexedDB)
   sync.send('REQUEST_STATE', { ts: Date.now() });
   sync.send('PONG', { ts: Date.now() });
 
+  if (activeRemoteCode) {
+    startRemoteDisplaySync(activeRemoteCode);
+  } else {
+    // Brief grace period for local Web Studio BroadcastChannel caller before showing join overlay
+    setTimeout(function () {
+      if (!receivedCallerState && !activeRemoteCode) {
+        showDisplayJoinOverlay('');
+      }
+    }, 300);
+  }
+
   setInterval(function () {
     sync.send('PONG', { ts: Date.now() });
-    if (!receivedCallerState) {
+    if (!receivedCallerState && !activeRemoteCode) {
       sync.send('REQUEST_STATE', { ts: Date.now() });
     }
   }, 3000);

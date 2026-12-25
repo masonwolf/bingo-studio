@@ -330,6 +330,14 @@ class BingoApiClient(private val tokenStore: TokenStore) {
         rawRequest("POST", "/sessions/end", body)
     }
 
+    suspend fun pushDisplaySync(code: String, type: String, payload: JsonObject) {
+        val body = buildJsonObject {
+            put("type", type)
+            put("payload", payload)
+        }.toString()
+        rawRequest("POST", "/sessions/$code/display-sync", body)
+    }
+
     suspend fun saveDisplaySettings(settings: DisplaySettings): DisplaySettings {
         val text = rawRequest("PUT", "/settings/display", json.encodeToString(settings))
         return json.decodeFromString<DisplaySettingsEnvelope>(text).displaySettings ?: settings

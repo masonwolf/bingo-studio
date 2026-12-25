@@ -27,6 +27,7 @@
     playerNameInput: document.getElementById('playerNameInput'),
     joinCodeInput: document.getElementById('joinCodeInput'),
     btnJoinGame: document.getElementById('btnJoinGame'),
+    btnJoinAsDisplay: document.getElementById('btnJoinAsDisplay'),
     joinError: document.getElementById('joinError'),
     joinStartedBox: document.getElementById('joinStartedBox'),
     joinStartedText: document.getElementById('joinStartedText'),
@@ -1430,6 +1431,15 @@
     }
     joinByCode(dom.joinCodeInput.value);
   });
+
+  if (dom.btnJoinAsDisplay) {
+    dom.btnJoinAsDisplay.addEventListener('click', function () {
+      const code = sanitizeCode(dom.joinCodeInput.value);
+      window.location.href = code.length >= 3
+        ? ('display/?code=' + encodeURIComponent(code))
+        : 'display/';
+    });
+  }
 
   dom.joinCodeInput.addEventListener('input', function () {
     dom.joinCodeInput.value = sanitizeCode(dom.joinCodeInput.value);

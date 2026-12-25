@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -11,6 +12,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
 import party.ultimatebingo.caller.BuildConfig
 import party.ultimatebingo.caller.cast.AutoDrawTimerPayload
 import party.ultimatebingo.caller.cast.BingoCastManager
@@ -113,8 +115,18 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
     private var wasCastConnected: Boolean = false
     private var autoDrawWasRunningBeforeClaim: Boolean = false
     private var hostExitedSessionCode: String? = null
+    private val displaySyncChannel = Channel<Pair<String, JsonObject>>(Channel.UNLIMITED)
 
     init {
+        castManager.onDisplayEnvelope = { type, payload ->
+            enqueueWebDisplaySync(type, payload)
+        }
+        viewModelScope.launch {
+            for ((type, payload) in displaySyncChannel) {
+                val code = _ui.value.activeSession?.code ?: continue
+                runCatching { api.pushDisplaySync(code, type, payload) }
+            }
+        }
         bootstrap()
         // Auto-collapse flashboard on Cast connect + guard auto-draw on Cast disconnect
         viewModelScope.launch {
@@ -541,10 +553,6 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                 showToast("Play-Along Mode is only available on free games (\$0.00/card).")
                 return
             }
-            if (!castState.value.connected) {
-                showToast("Connect to a Chromecast TV to enable Play-Along Mode.")
-                return
-            }
             if (!alreadySeatedAsHost && (_ui.value.drawnKeys.isNotEmpty() || _ui.value.activeSession?.started == true)) {
                 showToast("Cannot join Play-Along after the game has already started.")
                 return
@@ -651,8 +659,7 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                 now.drawnKeys.isNotEmpty() &&
                 !now.roundSummaryMode &&
                 now.activeClaimBanner == null &&
-                now.postBingoWinner == null &&
-                (!now.playAlongEnabled || castState.value.connected)
+                now.postBingoWinner == null
             if (canResumeTimer) {
                 startAutoDrawLoop(clearPauseOverlay = true)
             } else {
@@ -820,10 +827,6 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
         }
         if (s.displaySettings.cardPriceCents > 0) {
             showToast("Auto-Draw Play-Along is only for free games.")
-            return
-        }
-        if (!castState.value.connected) {
-            showToast("Connect to a Chromecast TV first.")
             return
         }
         if (s.drawnKeys.size >= lib.items.size) {
@@ -1067,13 +1070,6 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                 val st = _ui.value
                 if (!st.autoDrawRunning || st.gamePaused || st.activeClaimBanner != null || st.postBingoWinner != null || st.roundSummaryMode) {
                     continue
-                }
-                if (st.playAlongEnabled && !castState.value.connected) {
-                    pauseAutoDrawInternal()
-                    _ui.update {
-                        it.copy(castDisconnectBanner = "Cast disconnected — Auto-Draw paused. Reconnect to resume.")
-                    }
-                    break
                 }
                 val nextRem = st.autoDrawRemainingSec - 1
                 if (nextRem <= 0) {
@@ -1354,7 +1350,6 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                     _ui.update { it.copy(activeClaimBanner = null) }
                     if ((autoDrawWasRunningBeforeClaim || _ui.value.isPlayAlongPlaying || _ui.value.timedDrawsEnabled) &&
                         (_ui.value.timedDrawsEnabled || _ui.value.playAlongEnabled) &&
-                        (!_ui.value.playAlongEnabled || castState.value.connected) &&
                         !_ui.value.gamePaused &&
                         _ui.value.postBingoWinner == null &&
                         !_ui.value.roundSummaryMode
@@ -1377,7 +1372,6 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
         _ui.update { it.copy(postBingoWinner = null, activeClaimBanner = null) }
         if ((autoDrawWasRunningBeforeClaim || _ui.value.isPlayAlongPlaying || _ui.value.timedDrawsEnabled) &&
             (_ui.value.timedDrawsEnabled || _ui.value.playAlongEnabled) &&
-            (!_ui.value.playAlongEnabled || castState.value.connected) &&
             !_ui.value.gamePaused &&
             !_ui.value.roundSummaryMode
         ) {
@@ -1411,7 +1405,7 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
         val sess = _ui.value.activeSession ?: return
         val lib = _ui.value.selectedLibrary ?: return
         val showQr = _ui.value.showQrLobby
-        val playAlong = _ui.value.playAlongEnabled && _ui.value.displaySettings.cardPriceCents == 0 && castState.value.connected
+        val playAlong = _ui.value.playAlongEnabled && _ui.value.displaySettings.cardPriceCents == 0
         val autoSec = _ui.value.autoDrawSeconds
 
         viewModelScope.launch {
@@ -1662,9 +1656,15 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private fun enqueueWebDisplaySync(type: String, payload: JsonObject) {
+        if (_ui.value.activeSession?.code == null) return
+        displaySyncChannel.trySend(type to payload)
+    }
+
     override fun onCleared() {
         super.onCleared()
         stopAllSessionLoops()
+        displaySyncChannel.close()
         castManager.destroy()
     }
 }

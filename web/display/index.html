@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Bingo Studio — Audience Display</title>
-  <link rel="stylesheet" href="display.css?v=8" />
+  <link rel="stylesheet" href="display.css?v=9" />
 </head>
 <body class="theme-dark">
   <!-- Shrinking Right-to-Left Auto-Draw Timer Bar -->
@@ -143,9 +143,33 @@
     </div>
   </div>
 
+  <div id="displayJoinOverlay" class="display-join-overlay" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="displayJoinTitle">
+    <div class="display-join-card">
+      <div class="display-join-emblem">B</div>
+      <h2 id="displayJoinTitle" class="display-join-title">Audience Display</h2>
+      <p class="display-join-sub">Enter the 3-letter Game Code to connect this screen.</p>
+      <form id="displayJoinForm" class="display-join-form" autocomplete="off" novalidate>
+        <input
+          id="displayCodeInput"
+          class="display-code-input"
+          type="text"
+          maxlength="3"
+          placeholder="ABC"
+          autocapitalize="characters"
+          autocomplete="off"
+          autocorrect="off"
+          spellcheck="false"
+          required
+        />
+        <button id="displayJoinBtn" class="display-join-btn" type="submit">Connect Display</button>
+      </form>
+      <div id="displayJoinError" class="display-join-error" style="display:none;" role="alert"></div>
+    </div>
+  </div>
+
   <script src="../shared/prng.js?v=1"></script>
   <script src="../shared/sync.js?v=2"></script>
   <script src="../shared/qr.js?v=1"></script>
-  <script src="display.js?v=12"></script>
+  <script src="display.js?v=13"></script>
 </body>
 </html>
