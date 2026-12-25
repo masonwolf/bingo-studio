@@ -56,6 +56,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -93,6 +95,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
@@ -1810,13 +1813,37 @@ private fun PlayAlongPlayerView(
     val pBg = Color(0xFF0B1020)
     val pSurface = Color(0xFF131C33)
     val pBorder = Color(0xFF253456)
-    val dauberFill = Color(0x6BE11D48) // rgba(225, 29, 72, 0.42)
-    val dauberRing = Color(0xFFE11D48)
 
-    var selectedCardIdx by remember(ui.hostSeeds) { mutableStateOf(0) }
     var showCastDisconnectConfirm by remember { mutableStateOf(false) }
     var showEndRoundConfirm by remember { mutableStateOf(false) }
     var showExitSeatConfirm by remember { mutableStateOf(false) }
+    var webViewRef by remember { mutableStateOf<android.webkit.WebView?>(null) }
+    var loadedUrl by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(ui.gamePaused, webViewRef) {
+        webViewRef?.evaluateJavascript(
+            "window.__setHostPaused && window.__setHostPaused(${ui.gamePaused});",
+            null
+        )
+    }
+
+    LaunchedEffect(ui.hostWonSeeds, webViewRef) {
+        if (ui.hostWonSeeds.isNotEmpty()) {
+            val csv = ui.hostWonSeeds.joinToString(",")
+            webViewRef?.evaluateJavascript(
+                "window.__syncHostWonSeeds && window.__syncHostWonSeeds([$csv]);",
+                null
+            )
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            webViewRef?.stopLoading()
+            webViewRef?.destroy()
+            webViewRef = null
+        }
+    }
 
     // Intercept system Back button so host cannot accidentally leave mid-round
     BackHandler(enabled = true) {
@@ -2003,17 +2030,17 @@ private fun PlayAlongPlayerView(
         }
         HorizontalDivider(color = pBorder, thickness = 1.dp)
 
-        // ==================== CENTER PLAYER CARD STAGE ====================
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp, vertical = 14.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            if (ui.hostSeeds.isEmpty()) {
+        // ==================== CENTER EMBEDDED PLAYER WEBVIEW STAGE ====================
+        val activeCode = ui.activeSession?.code
+        val activeToken = ui.hostPlayerToken
+        if (activeCode == null || activeToken == null || ui.hostSeeds.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .background(pBg),
+                contentAlignment = Alignment.Center
+            ) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -2027,288 +2054,53 @@ private fun PlayAlongPlayerView(
                         fontWeight = FontWeight.SemiBold
                     )
                 }
-            } else {
-                // Multi-card switcher tabs (Card 1, Card 2, ...) — NO card IDs or dauber pickers
-                if (ui.hostSeeds.size > 1) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
-                    ) {
-                        ui.hostSeeds.forEachIndexed { idx, seed ->
-                            val isSelected = selectedCardIdx == idx
-                            val isWon = seed in ui.hostWonSeeds
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(if (isSelected) Color(0xFF2563EB) else Color(0xFF1A2642))
-                                    .border(
-                                        1.dp,
-                                        if (isWon) Color(0xFFFBBF24) else if (isSelected) Color(0xFF93C5FD) else pBorder,
-                                        RoundedCornerShape(999.dp)
-                                    )
-                                    .clickable { selectedCardIdx = idx }
-                                    .padding(horizontal = 14.dp, vertical = 6.dp)
-                            ) {
-                                Text(
-                                    text = if (isWon) "🏆 Card ${idx + 1}" else "Card ${idx + 1}",
-                                    color = if (isWon) Color(0xFFFDE68A) else if (isSelected) Color.White else Color(0xFFCBD5E1),
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                    }
-                }
-
-                val safeIdx = selectedCardIdx.coerceIn(0, ui.hostSeeds.lastIndex)
-                val activeSeed = ui.hostSeeds[safeIdx]
-                val card = remember(libItems, activeSeed, hasFreeSpace) {
-                    runCatching {
-                        BingoPrng.generateCardFromSeed(libItems, activeSeed, freeSpace = hasFreeSpace)
-                    }.getOrNull()
-                }
-                val daubedSet = ui.hostDaubedKeysBySeed[activeSeed].orEmpty()
-
-                if (card != null) {
-                    // White Bingo Card Sheet matching play.css + card-renderer.js
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .shadow(18.dp, RoundedCornerShape(6.dp))
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(Color.White)
-                            .border(2.dp, Color(0xFF1E293B), RoundedCornerShape(6.dp))
-                            .padding(horizontal = 10.dp, vertical = 12.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        // Bold Uppercase Library Title Banner
-                        Text(
-                            text = libName.uppercase(),
-                            color = Color(0xFF0F172A),
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.Black,
-                            letterSpacing = 1.sp,
-                            textAlign = TextAlign.Center,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = 10.dp)
-                        )
-
-                        // 5-Column Header Strip (exact library colors + high-contrast text)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .border(1.dp, Color(0xFF334155))
-                        ) {
-                            for (c in 0 until 5) {
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .background(colColors[c])
-                                        .border(0.5.dp, Color(0xFF334155))
-                                        .padding(vertical = 8.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = colShort[c].uppercase(),
-                                        color = contrastTextFor(colColors[c]),
-                                        fontWeight = FontWeight.Black,
-                                        fontSize = 15.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Clip
-                                    )
-                                }
-                            }
-                        }
-
-                        // Crisp 5×5 Square Cell Grid with Crimson Circular Dauber Stamp + WINNER Overlay
-                        val activeCardWon = activeSeed in ui.hostWonSeeds
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .aspectRatio(1f)
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .border(1.dp, Color(0xFF334155))
-                            ) {
-                                for (r in 0 until 5) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .weight(1f)
-                                    ) {
-                                        for (c in 0 until 5) {
-                                            val cell = card.cells[r * 5 + c]
-                                            val isDaubed = cell.isFree || daubedSet.contains(cell.key)
-                                            val cellLabel = if (cell.isFree) "FREE" else cell.label
-                                            val dynamicFontSize = when {
-                                                cell.isFree -> 12.sp
-                                                cellLabel.length <= 7 -> 11.5.sp
-                                                cellLabel.length <= 14 -> 10.sp
-                                                cellLabel.length <= 24 -> 9.sp
-                                                else -> 8.sp
-                                            }
-                                            Box(
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .fillMaxSize()
-                                                    .background(if (cell.isFree) Color(0xFFDBEAFE) else Color.White)
-                                                    .border(0.75.dp, Color(0xFF334155))
-                                                    .clickable(enabled = !cell.isFree && !activeCardWon) {
-                                                        onToggleHostCardDaub(activeSeed, cell.key)
-                                                    }
-                                                    .padding(3.dp),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Text(
-                                                    text = cellLabel,
-                                                    color = if (cell.isFree) Color(0xFF1E3A8A) else Color(0xFF0F172A),
-                                                    fontSize = dynamicFontSize,
-                                                    fontWeight = if (cell.isFree) FontWeight.Black else FontWeight.SemiBold,
-                                                    textAlign = TextAlign.Center,
-                                                    lineHeight = (dynamicFontSize.value + 1.5f).sp,
-                                                    maxLines = 4,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-
-                                                // Translucent crimson circular dauber stamp overlay matching play.css
-                                                if (isDaubed) {
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .fillMaxSize(0.74f)
-                                                            .aspectRatio(1f)
-                                                            .clip(CircleShape)
-                                                            .background(dauberFill)
-                                                            .border(2.5.dp, dauberRing, CircleShape)
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            if (activeCardWon) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .zIndex(2f)
-                                        .background(Color(0x52064E3B))
-                                        .border(4.dp, Color(0xFFFBBF24)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .rotate(-16f)
-                                            .shadow(12.dp, RoundedCornerShape(14.dp))
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .background(
-                                                Brush.linearGradient(
-                                                    listOf(Color(0xF5F59E0B), Color(0xF5059669))
-                                                )
-                                            )
-                                            .border(3.5.dp, Color(0xFFFEF3C7), RoundedCornerShape(14.dp))
-                                            .padding(horizontal = 26.dp, vertical = 12.dp)
-                                    ) {
-                                        Text(
-                                            text = "🏆 WINNER",
-                                            color = Color.White,
-                                            fontSize = 28.sp,
-                                            fontWeight = FontWeight.Black,
-                                            letterSpacing = 2.5.sp
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
             }
-        }
+        } else {
+            val playBase = party.ultimatebingo.caller.BuildConfig.PLAY_BASE_URL.trimEnd('/')
+            val encodedCode = android.net.Uri.encode(activeCode)
+            val encodedToken = android.net.Uri.encode(activeToken)
+            val encodedName = android.net.Uri.encode(ui.hostPlayerName.trim().ifBlank { "Host" })
+            val embeddedUrl = "$playBase/?code=$encodedCode&embedded=1&hostToken=$encodedToken&hostName=$encodedName"
 
-        // ==================== FOOTER: BIG BINGO! BUTTON + STATUS BANNER ====================
-        HorizontalDivider(color = pBorder, thickness = 1.dp)
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(pSurface)
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            val allHostCardsWon = ui.hostSeeds.isNotEmpty() && ui.hostSeeds.all { it in ui.hostWonSeeds }
-            val alreadyClaimedThisDraw = drawnCount <= ui.hostLastClaimedDraw
-            val canClaimBingo = drawnCount >= minDrawsForBingo &&
-                !ui.gamePaused &&
-                !allHostCardsWon &&
-                !alreadyClaimedThisDraw &&
-                ui.hostPlayerToken != null &&
-                ui.postBingoWinner == null
-
-            Box(
+            AndroidView(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(54.dp)
-                    .alpha(if (canClaimBingo) 1f else 0.42f)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(
-                        if (canClaimBingo) {
-                            Brush.linearGradient(listOf(Color(0xFFF59E0B), Color(0xFFEA580C)))
-                        } else {
-                            Brush.linearGradient(listOf(Color(0xFF334155), Color(0xFF1E293B)))
+                    .weight(1f)
+                    .fillMaxWidth(),
+                factory = { ctx ->
+                    android.webkit.WebView(ctx).apply {
+                        setBackgroundColor(0xFF0B1020.toInt())
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        settings.useWideViewPort = true
+                        settings.loadWithOverviewMode = true
+                        settings.cacheMode = android.webkit.WebSettings.LOAD_DEFAULT
+                        webViewClient = object : android.webkit.WebViewClient() {
+                            override fun onPageFinished(view: android.webkit.WebView?, url: String?) {
+                                super.onPageFinished(view, url)
+                                view?.evaluateJavascript(
+                                    "window.__setHostPaused && window.__setHostPaused(${ui.gamePaused});",
+                                    null
+                                )
+                                if (ui.hostWonSeeds.isNotEmpty()) {
+                                    val csv = ui.hostWonSeeds.joinToString(",")
+                                    view?.evaluateJavascript(
+                                        "window.__syncHostWonSeeds && window.__syncHostWonSeeds([$csv]);",
+                                        null
+                                    )
+                                }
+                            }
                         }
-                    )
-                    .border(
-                        width = 2.dp,
-                        color = if (canClaimBingo) Color(0xD9FBBF24) else Color(0xFF475569),
-                        shape = RoundedCornerShape(14.dp)
-                    )
-                    .clickable(enabled = canClaimBingo, onClick = onSubmitHostBingo),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = when {
-                        ui.gamePaused -> "Game Paused"
-                        allHostCardsWon -> "🏆 ALL CARDS WON"
-                        drawnCount < minDrawsForBingo -> "BINGO! (Unlocks at draw #$minDrawsForBingo)"
-                        alreadyClaimedThisDraw -> "Claimed on draw #$drawnCount"
-                        else -> "BINGO!"
-                    },
-                    color = if (canClaimBingo) Color.White else Color(0xFF94A3B8),
-                    fontSize = if (canClaimBingo) 21.sp else 14.5.sp,
-                    fontWeight = FontWeight.Black,
-                    letterSpacing = if (canClaimBingo) 1.sp else 0.4.sp
-                )
-            }
-
-            ui.activeClaimBanner?.let { banner ->
-                val isFalseAlarm = banner.contains("No Bingo", ignoreCase = true)
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(if (isFalseAlarm) Color(0x33EF4444) else Color(0x2EF59E0B))
-                        .border(
-                            1.dp,
-                            if (isFalseAlarm) Color(0xB3F87171) else Color(0xA6FBBF24),
-                            RoundedCornerShape(10.dp)
-                        )
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = banner,
-                        color = if (isFalseAlarm) Color(0xFFFCA5A5) else Color(0xFFFDE68A),
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        textAlign = TextAlign.Center
-                    )
+                        webChromeClient = android.webkit.WebChromeClient()
+                        webViewRef = this
+                    }
+                },
+                update = { wv ->
+                    if (loadedUrl != embeddedUrl) {
+                        loadedUrl = embeddedUrl
+                        wv.loadUrl(embeddedUrl)
+                    }
                 }
-            }
+            )
         }
     }
 

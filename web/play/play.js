@@ -100,6 +100,10 @@
   let toastTimer = null;
   let isRefreshingRound = false;
   let resumePromptCheckId = 0;
+  let isEmbeddedHost = false;
+  let hostTokenParam = '';
+  let hostNameParam = '';
+  let isHostPaused = false;
 
   function sanitizeCode(raw) {
     return String(raw || '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3);
@@ -260,6 +264,11 @@
       btn.textContent = '🏆 WINNER — All Cards Won!';
       return;
     }
+    if (isHostPaused) {
+      btn.disabled = true;
+      btn.textContent = 'Game Paused';
+      return;
+    }
     if (claimSubmitting || activeClaimId !== null) {
       btn.disabled = true;
       btn.textContent = 'Verifying…';
@@ -294,6 +303,7 @@
   }
 
   function sendLeaveBeacon(mode) {
+    if (isEmbeddedHost) return;
     if (!activeGame || !activeGame.code || !currentPlayerToken) return;
     // Per policy: only send away/back grace beacons on FREE games (cardPriceCents === 0)
     const isPaid = (Number(activeGame.cardPriceCents) || 0) > 0;
@@ -460,6 +470,7 @@
   }
 
   async function submitBingoClaim() {
+    if (isHostPaused) return;
     if (!activeGame || !activeGame.code || claimSubmitting || activeClaimId !== null) return;
     if (allPlayerCardsWon()) return;
     if (liveDrawnCount < liveMinDraws || liveDrawnCount <= lastClaimedDraw) return;
@@ -521,6 +532,10 @@
   function updateLandscapeLockButton() {
     const btn = dom.btnLockLandscape;
     if (!btn) return;
+    if (isEmbeddedHost) {
+      btn.style.display = 'none';
+      return;
+    }
     const isMulti = activeCards.length >= 2;
     const isStacked = isMulti && multiCardViewMode === 'stacked';
     if (isStacked) {
@@ -1052,6 +1067,7 @@
     const count = activeCards.length;
     const hasMulti = count >= 2;
     const isStacked = hasMulti && multiCardViewMode === 'stacked';
+    document.body.classList.toggle('single-card-mode', count < 2);
 
     dom.cardPagerGroup.style.display = (hasMulti && !isStacked) ? '' : 'none';
     if (hasMulti) {
@@ -1207,9 +1223,15 @@
   }
 
   async function issueCardsAndOpen(code, savedSeeds, preferredViewMode) {
-    currentPlayerToken = getOrCreatePlayerToken();
+    if (isEmbeddedHost && hostTokenParam) {
+      currentPlayerToken = hostTokenParam;
+    } else {
+      currentPlayerToken = getOrCreatePlayerToken();
+    }
     const typedName = dom.playerNameInput ? dom.playerNameInput.value : '';
-    const savedName = saveStoredPlayerName(typedName || loadStoredPlayerName());
+    const savedName = (isEmbeddedHost && hostNameParam)
+      ? hostNameParam
+      : saveStoredPlayerName(typedName || loadStoredPlayerName());
 
     const resp = await fetch(apiUrl('/play/issue-card'), {
       method: 'POST',
@@ -1243,7 +1265,9 @@
 
     if (data.playerToken) {
       currentPlayerToken = String(data.playerToken);
-      try { localStorage.setItem(PLAYER_TOKEN_KEY, currentPlayerToken); } catch (e) {}
+      if (!isEmbeddedHost) {
+        try { localStorage.setItem(PLAYER_TOKEN_KEY, currentPlayerToken); } catch (e) {}
+      }
     }
     if (data.displayName) {
       currentPlayerName = String(data.displayName);
@@ -1513,14 +1537,18 @@
     if (multiCardViewMode === 'stacked') {
       multiCardViewMode = 'single';
       savePlayerSession();
-      enterLandscapeFullscreen(false).then(function () {
-        scheduleResizeRender();
-      });
+      if (!isEmbeddedHost) {
+        enterLandscapeFullscreen(false).then(function () {
+          scheduleResizeRender();
+        });
+      }
       renderPlayerCards();
     } else {
       multiCardViewMode = 'stacked';
       savePlayerSession();
-      exitLandscapeFullscreen();
+      if (!isEmbeddedHost) {
+        exitLandscapeFullscreen();
+      }
       renderPlayerCards();
     }
   });
@@ -1599,14 +1627,51 @@
     orientSettleTimer = setTimeout(renderPlayerCards, 320);
   });
 
+  // Native-to-WebView bridge functions for embedded host mode
+  window.__setHostPaused = function (paused) {
+    isHostPaused = Boolean(paused);
+    updateBingoButtonState();
+  };
+  window.__syncHostWonSeeds = function (seeds) {
+    if (Array.isArray(seeds) && seeds.length > 0) {
+      applyWonSeedsFromServer(seeds, null);
+    }
+  };
+
   // Bootstrap
-  currentPlayerToken = getOrCreatePlayerToken();
+  const params = new URLSearchParams(window.location.search);
+  isEmbeddedHost = params.get('embedded') === '1';
+  hostTokenParam = (params.get('hostToken') || '').trim();
+  hostNameParam = (params.get('hostName') || '').trim();
+
+  if (isEmbeddedHost) {
+    document.body.classList.add('embedded-host');
+    if (hostTokenParam) {
+      currentPlayerToken = hostTokenParam;
+    } else {
+      currentPlayerToken = getOrCreatePlayerToken();
+    }
+    if (hostNameParam) {
+      currentPlayerName = hostNameParam;
+      if (dom.playerNameInput) dom.playerNameInput.value = hostNameParam;
+    }
+  } else {
+    currentPlayerToken = getOrCreatePlayerToken();
+  }
   updateLandscapeLockButton();
 
-  const params = new URLSearchParams(window.location.search);
   const urlCode = sanitizeCode(params.get('code') || '');
   if (urlCode.length >= 3) {
     dom.joinCodeInput.value = urlCode;
   }
-  showJoinView();
+
+  if (isEmbeddedHost && urlCode.length >= 3 && hostTokenParam) {
+    const saved = loadSavedPlayerSession(urlCode);
+    issueCardsAndOpen(urlCode, [], saved ? saved.viewMode : null).catch(function (err) {
+      showJoinError((err && err.message) || 'Could not load your bingo card.');
+      showJoinView();
+    });
+  } else {
+    showJoinView();
+  }
 })();

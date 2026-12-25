@@ -1025,3 +1025,25 @@ html, body {
   color: #93c5fd;
   text-decoration: underline;
 }
+
+/* ==================== EMBEDDED HOST MODE (ANDROID CALLER WEBVIEW) ==================== */
+.embedded-host .play-top-left,
+.embedded-host #btnLeaveGame,
+.embedded-host #btnLockLandscape,
+.embedded-host .powered-by-play {
+  display: none !important;
+}
+
+.embedded-host.single-card-mode .play-topbar {
+  display: none !important;
+}
+
+.embedded-host .play-topbar {
+  justify-content: center;
+  padding: 6px 10px;
+}
+
+.embedded-host .play-top-actions {
+  width: 100%;
+  justify-content: center;
+}
