@@ -1596,7 +1596,7 @@ fun LiveCallerScreen(
                 if (playAlongEligible || ui.playAlongEnabled) {
                     OutlinedTextField(
                         value = ui.hostPlayerName,
-                        onValueChange = { onSetHostPlayerName(it.take(40)) },
+                        onValueChange = { onSetHostPlayerName(it.take(15)) },
                         label = { Text("Your Player Name") },
                         enabled = !hostNameLocked,
                         supportingText = if (hostNameLocked) {

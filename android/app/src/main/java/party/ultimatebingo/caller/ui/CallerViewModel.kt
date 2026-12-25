@@ -787,7 +787,7 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
             showToast("To change your name, turn off \"I want to play too\" and rejoin.")
             return
         }
-        val sanitized = name.replace(Regex("[\\u0000-\\u001F\\u007F]+"), "").take(40)
+        val sanitized = name.replace(Regex("[\\u0000-\\u001F\\u007F]+"), "").take(15)
         _ui.update { it.copy(hostPlayerName = sanitized) }
         tokenStore.saveHostPlayerName(sanitized)
     }

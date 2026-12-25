@@ -57,9 +57,9 @@ final class SessionRepo
             return '';
         }
         if (function_exists('mb_substr')) {
-            return mb_substr($s, 0, 40, 'UTF-8');
+            return mb_substr($s, 0, 15, 'UTF-8');
         }
-        return substr($s, 0, 40);
+        return substr($s, 0, 15);
     }
 
     public static function normalizePlayerToken(?string $raw): string

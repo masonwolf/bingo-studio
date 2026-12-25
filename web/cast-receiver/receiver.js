@@ -53,6 +53,10 @@
     stageNumberBadge: document.getElementById('stageNumberBadge'),
     stageLabel: document.getElementById('stageLabel'),
     boardColumns: document.getElementById('boardColumns'),
+    boardPlayersPanel: document.getElementById('boardPlayersPanel'),
+    boardPlayersHeading: document.getElementById('boardPlayersHeading'),
+    boardPlayersList: document.getElementById('boardPlayersList'),
+    boardPlayersEmpty: document.getElementById('boardPlayersEmpty'),
     recentCallsTrack: document.getElementById('recentCallsTrack'),
     resultOverlay: document.getElementById('resultOverlay'),
     resultOverlayPlayer: document.getElementById('resultOverlayPlayer'),
@@ -229,26 +233,45 @@
     dom.boardColumns.style.setProperty('--board-font-size', uniformPx.toFixed(1) + 'px');
   }
 
-  function renderLobbyPlayers() {
-    if (!dom.stageLobbyPlayersWrap || !dom.stageLobbyPlayersList) return;
-    const list = Array.isArray(state.players) ? state.players : [];
-    if (list.length === 0) {
-      dom.stageLobbyPlayersWrap.style.display = 'none';
-      dom.stageLobbyPlayersList.innerHTML = '';
-      return;
+  function renderBoardPlayersPanel(list) {
+    if (!dom.boardPlayersPanel || !dom.boardPlayersList) return;
+    const players = Array.isArray(list) ? list : [];
+    if (dom.boardPlayersHeading) {
+      dom.boardPlayersHeading.textContent = 'Joined Players (' + players.length + ')';
     }
-    dom.stageLobbyPlayersHeading.textContent = 'Joined Players (' + list.length + ')';
     const frag = document.createDocumentFragment();
-    list.forEach((pl) => {
+    players.forEach((pl) => {
       const pill = document.createElement('span');
       const isHost = Boolean(pl && pl.isHost);
-      pill.className = 'lobby-player-pill' + (isHost ? ' is-host' : '');
-      pill.textContent = String((pl && (pl.displayName || pl.name)) || 'Player');
+      pill.className = 'board-player-pill' + (isHost ? ' is-host' : '');
+      const nameSpan = document.createElement('span');
+      nameSpan.textContent = String((pl && (pl.displayName || pl.name)) || 'Player');
+      pill.appendChild(nameSpan);
+      if (isHost) {
+        const badge = document.createElement('span');
+        badge.className = 'board-player-host-badge';
+        badge.textContent = 'Host';
+        pill.appendChild(badge);
+      }
       frag.appendChild(pill);
     });
-    dom.stageLobbyPlayersList.innerHTML = '';
-    dom.stageLobbyPlayersList.appendChild(frag);
-    dom.stageLobbyPlayersWrap.style.display = 'flex';
+    dom.boardPlayersList.innerHTML = '';
+    dom.boardPlayersList.appendChild(frag);
+    if (dom.boardPlayersEmpty) {
+      dom.boardPlayersEmpty.style.display = players.length === 0 ? 'flex' : 'none';
+    }
+    if (dom.boardPlayersList) {
+      dom.boardPlayersList.style.display = players.length === 0 ? 'none' : 'flex';
+    }
+  }
+
+  function renderLobbyPlayers() {
+    if (dom.stageLobbyPlayersWrap) {
+      dom.stageLobbyPlayersWrap.style.display = 'none';
+    }
+    if (dom.stageLobbyPlayersList) {
+      dom.stageLobbyPlayersList.innerHTML = '';
+    }
   }
 
   function renderPreGameQr(gameCode, joinUrl) {
@@ -630,7 +653,16 @@
       dom.stageLabel.textContent = current.label || '';
     }
 
-    renderBoard(state.items, new Set(state.drawnKeys), currentKey, colNames);
+    const showingQrLobby = (drawnItems.length === 0) && (state.showQrLobby !== false) && Boolean(state.gameCode);
+    if (showingQrLobby) {
+      if (dom.boardColumns) dom.boardColumns.style.display = 'none';
+      if (dom.boardPlayersPanel) dom.boardPlayersPanel.style.display = 'flex';
+      renderBoardPlayersPanel(state.players);
+    } else {
+      if (dom.boardPlayersPanel) dom.boardPlayersPanel.style.display = 'none';
+      if (dom.boardColumns) dom.boardColumns.style.display = '';
+      renderBoard(state.items, new Set(state.drawnKeys), currentKey, colNames);
+    }
     renderRecentCallsBar(drawnItems, cfg.includeCurrentInHistory !== false, colNames);
     renderRoundSummaryOverlay();
     renderResultOverlay();

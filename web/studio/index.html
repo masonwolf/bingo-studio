@@ -425,6 +425,10 @@
             <div class="card-desc">Open on a second monitor/projector or cast straight to a Chromecast / Google TV on your network.</div>
           </div>
           <div class="toolbar-group">
+            <label id="callerShowQrWrap" class="checkbox-row" style="display:none; margin:0 8px 0 0; white-space:nowrap;">
+              <input id="chkCallerShowQr" type="checkbox" checked />
+              <span>Show QR code</span>
+            </label>
             <button id="btnCastToTv" class="btn btn-warn" type="button" title="Cast Audience Display to a Chromecast or Google TV">📺 Cast to TV</button>
             <button id="btnLaunchDisplay" class="btn btn-primary" type="button">🖥️ Launch Audience Display</button>
           </div>
@@ -1042,6 +1046,6 @@
   <script src="../shared/qr.js?v=1"></script>
   <script src="../shared/sync.js?v=2"></script>
   <script src="../shared/cast-sender.js?v=2"></script>
-  <script src="studio.js?v=23"></script>
+  <script src="studio.js?v=24"></script>
 </body>
 </html>

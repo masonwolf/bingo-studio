@@ -143,14 +143,14 @@
 
   function loadStoredPlayerName() {
     try {
-      return String(localStorage.getItem(PLAYER_NAME_KEY) || '').trim().slice(0, 40);
+      return String(localStorage.getItem(PLAYER_NAME_KEY) || '').trim().slice(0, 15);
     } catch (e) {
       return '';
     }
   }
 
   function saveStoredPlayerName(name) {
-    const clean = String(name || '').trim().slice(0, 40);
+    const clean = String(name || '').trim().slice(0, 15);
     try {
       localStorage.setItem(PLAYER_NAME_KEY, clean);
     } catch (e) {}

@@ -83,6 +83,9 @@
     activeSession: null,
     sessionIssuedSeeds: {},
     sessionSeedCounts: { paper: 0, mobile: 0, total: 0 },
+    showQrLobby: true,
+    lobbyPlayers: [],
+    lastLobbyPlayersSig: '',
     pricingRepublishTimer: null,
     saveTimer: null,
     saveRevision: 0,
@@ -106,9 +109,26 @@
     $('proUpgradeModal').style.display = 'flex';
   }
 
+  function effectiveShowQrLobby() {
+    if (!isProUser()) return true;
+    const chk = $('chkCallerShowQr');
+    return chk ? Boolean(chk.checked) : Boolean(state.showQrLobby !== false);
+  }
+
   function syncPlanUi() {
     const pro = isProUser();
     const owner = isOwnerUser();
+
+    // Pro-only "Show QR code" checkbox next to Cast to TV
+    const qrWrap = $('callerShowQrWrap');
+    const qrChk = $('chkCallerShowQr');
+    if (pro) {
+      if (qrWrap) qrWrap.style.display = 'inline-flex';
+    } else {
+      if (qrWrap) qrWrap.style.display = 'none';
+      if (qrChk) qrChk.checked = true;
+      state.showQrLobby = true;
+    }
 
     // Topbar plan badge
     const pill = $('planPill');
@@ -364,6 +384,8 @@
       gameCode: activeCode,
       joinUrlFull: activeCode ? buildJoinUrlFull(activeCode) : null,
       joinUrlShort: activeCode ? buildJoinUrlShort() : null,
+      showQrLobby: effectiveShowQrLobby(),
+      players: Array.isArray(state.lobbyPlayers) ? state.lobbyPlayers : [],
       freeSpace: lib ? Boolean(lib.hasFreeSpace) : true,
       currentItem: current ? {
         key: currentKey,
@@ -437,6 +459,8 @@
       gameCode: activeCode,
       joinUrl: activeCode ? buildJoinUrlFull(activeCode) : null,
       joinUrlShort: activeCode ? buildJoinUrlShort() : null,
+      showQrLobby: effectiveShowQrLobby(),
+      players: Array.isArray(state.lobbyPlayers) ? state.lobbyPlayers : [],
       displaySettings: Object.assign({}, state.displayConfig),
       overlayState: state.overlayState ? {
         status: state.overlayState.type,
@@ -1419,11 +1443,37 @@
         state.activeSession = null;
         state.sessionIssuedSeeds = {};
         state.sessionSeedCounts = { paper: 0, mobile: 0, total: 0 };
+        state.lobbyPlayers = [];
+        state.lastLobbyPlayersSig = '';
         state.hostSessions = state.hostSessions.filter((s) => s.code !== code);
         renderPhoneCardsPanel();
         renderSessionBanners();
         broadcastDisplayState();
       }
+    }
+  }
+
+  let lobbyPollBusy = false;
+  async function refreshActiveSessionPlayers() {
+    if (lobbyPollBusy || !state.user || !state.activeSession) return;
+    const lib = getActiveLib();
+    if (!lib || Number(state.activeSession.libraryId) !== Number(lib.id)) return;
+    const code = state.activeSession.code;
+    lobbyPollBusy = true;
+    try {
+      const res = await Api.request('/sessions/' + encodeURIComponent(code) + '/poll');
+      if (!state.activeSession || state.activeSession.code !== code) return;
+      const list = Array.isArray(res && res.players) ? res.players : [];
+      const sig = list.map((p) => String(p.id || p.playerToken || p.displayName || '') + ':' + (p.isHost ? '1' : '0') + ':' + String(p.displayName || '')).join('|');
+      if (sig !== state.lastLobbyPlayersSig) {
+        state.lobbyPlayers = list;
+        state.lastLobbyPlayersSig = sig;
+        broadcastDisplayState();
+      }
+    } catch (e) {
+      // ignore transient network errors
+    } finally {
+      lobbyPollBusy = false;
     }
   }
 
@@ -1597,6 +1647,8 @@
         state.activeSession = null;
         state.sessionIssuedSeeds = {};
         state.sessionSeedCounts = { paper: 0, mobile: 0, total: 0 };
+        state.lobbyPlayers = [];
+        state.lastLobbyPlayersSig = '';
       }
       renderPhoneCardsPanel();
       renderSessionBanners();
@@ -1622,6 +1674,13 @@
       refreshActiveSessionLedger();
     }
   }, 12000);
+
+  // Live 2.5s player roster poll while an active Game Code exists for the current library
+  setInterval(() => {
+    if (state.user && state.activeSession) {
+      refreshActiveSessionPlayers();
+    }
+  }, 2500);
 
   function handleDrawNext() {
     const lib = getActiveLib();
@@ -2438,6 +2497,8 @@
     state.hostSessions = [];
     state.activeSession = null;
     state.sessionIssuedSeeds = {};
+    state.lobbyPlayers = [];
+    state.lastLobbyPlayersSig = '';
     $('navTabCatalog').style.display = 'none';
     $('studioAdBanner').style.display = 'none';
     $('studioAdSlot').innerHTML = '';
@@ -2455,6 +2516,8 @@
     state.activeSession = null;
     state.sessionIssuedSeeds = {};
     state.sessionSeedCounts = { paper: 0, mobile: 0, total: 0 };
+    state.lobbyPlayers = [];
+    state.lastLobbyPlayersSig = '';
     clearVerification();
 
     const savedLocal = readLocalStudioState();
@@ -3255,10 +3318,27 @@
     }
     if (Cast) Cast.toggleCast();
   });
-  $('btnLaunchDisplay').addEventListener('click', () => {
+  const chkShowQr = $('chkCallerShowQr');
+  if (chkShowQr) {
+    chkShowQr.addEventListener('change', () => {
+      state.showQrLobby = effectiveShowQrLobby();
+      broadcastDisplayState();
+    });
+  }
+  $('btnLaunchDisplay').addEventListener('click', async () => {
     const w = window.open('../display/', 'BingoStudioDisplay', 'width=1280,height=760');
     if (w) sync.registerPeerWindow(w);
-    setTimeout(broadcastDisplayState, 600);
+    const lib = getActiveLib();
+    const hasActiveForLib = Boolean(
+      state.activeSession && lib && Number(state.activeSession.libraryId) === Number(lib.id)
+    );
+    if (effectiveShowQrLobby() && !hasActiveForLib && lib) {
+      await publishGameCode({ forceNewCode: false, openQrPopup: false });
+      refreshActiveSessionPlayers();
+    } else {
+      setTimeout(broadcastDisplayState, 600);
+      if (hasActiveForLib) refreshActiveSessionPlayers();
+    }
   });
   $('btnDrawNext').addEventListener('click', handleDrawNext);
   $('btnUndoDraw').addEventListener('click', handleUndoDraw);

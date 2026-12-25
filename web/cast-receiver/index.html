@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Bingo Studio — Cast TV Display</title>
-  <link rel="stylesheet" href="receiver.css?v=9" />
+  <link rel="stylesheet" href="receiver.css?v=10" />
 </head>
 <body class="theme-dark">
   <!-- Shrinking Right-to-Left Auto-Draw Timer Bar -->
@@ -74,10 +74,15 @@
         </div>
       </section>
 
-      <!-- Right 50%: 5-Column Rainbow Pastel Flashboard -->
+      <!-- Right 50%: 5-Column Rainbow Pastel Flashboard OR Pre-Game Joined Players -->
       <section class="board-panel" aria-label="All Bingo Labels Flashboard">
         <div id="boardColumns" class="board-columns">
           <div class="board-empty">Waiting for bingo library…</div>
+        </div>
+        <div id="boardPlayersPanel" class="board-players-panel" style="display:none;" aria-label="Joined Players">
+          <div id="boardPlayersHeading" class="board-players-heading">Joined Players (0)</div>
+          <div id="boardPlayersList" class="board-players-list"></div>
+          <div id="boardPlayersEmpty" class="board-players-empty">Waiting for players to scan the QR code and join…</div>
         </div>
       </section>
     </main>
@@ -140,6 +145,6 @@
   <script src="https://www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js"></script>
   <script src="../shared/prng.js?v=1"></script>
   <script src="../shared/qr.js?v=1"></script>
-  <script src="receiver.js?v=10"></script>
+  <script src="receiver.js?v=11"></script>
 </body>
 </html>

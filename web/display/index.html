@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Bingo Studio — Audience Display</title>
-  <link rel="stylesheet" href="display.css?v=9" />
+  <link rel="stylesheet" href="display.css?v=10" />
 </head>
 <body class="theme-dark">
   <!-- Shrinking Right-to-Left Auto-Draw Timer Bar -->
@@ -70,6 +70,11 @@
       <section class="board-panel" aria-label="All Bingo Labels Flashboard">
         <div id="boardColumns" class="board-columns">
           <div class="board-empty">Open the Live Game Caller in Studio to populate the board.</div>
+        </div>
+        <div id="boardPlayersPanel" class="board-players-panel" style="display:none;" aria-label="Joined Players">
+          <div id="boardPlayersHeading" class="board-players-heading">Joined Players (0)</div>
+          <div id="boardPlayersList" class="board-players-list"></div>
+          <div id="boardPlayersEmpty" class="board-players-empty">Waiting for players to scan the QR code and join…</div>
         </div>
       </section>
     </main>
@@ -170,6 +175,6 @@
   <script src="../shared/prng.js?v=1"></script>
   <script src="../shared/sync.js?v=2"></script>
   <script src="../shared/qr.js?v=1"></script>
-  <script src="display.js?v=13"></script>
+  <script src="display.js?v=14"></script>
 </body>
 </html>
