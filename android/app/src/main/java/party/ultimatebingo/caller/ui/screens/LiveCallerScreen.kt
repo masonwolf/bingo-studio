@@ -503,14 +503,57 @@ fun LiveCallerScreen(
                                     fontWeight = FontWeight.Black
                                 )
                             }
+                        } else if (ui.playAlongEnabled) {
+                            Button(
+                                onClick = {
+                                    onToggleAutoDrawPlayPause()
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                },
+                                enabled = remaining > 0 || ui.gamePaused,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(58.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = BingoColors.Success,
+                                    contentColor = Color(0xFF052E16)
+                                )
+                            ) {
+                                Text(
+                                    "▶ Rejoin Play-Along (My Card)",
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.Black
+                                )
+                            }
+                            if (!cast.connected) {
+                                Text(
+                                    "Reconnect Chromecast to resume Play-Along.",
+                                    fontSize = 12.sp,
+                                    color = BingoColors.Muted
+                                )
+                            }
+                            Button(
+                                onClick = { confirmEndRoundPanel = true },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFF92400E),
+                                    contentColor = Color(0xFFFDE68A)
+                                )
+                            ) {
+                                Text("🏆 End Round", fontSize = 15.sp, fontWeight = FontWeight.Black)
+                            }
                         } else {
+                            val showResumeBtn = ui.gamePaused || !ui.autoDrawRunning
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Button(
                                     onClick = {
-                                        onToggleHostPause()
+                                        onToggleAutoDrawPlayPause()
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                     },
                                     enabled = remaining > 0 || ui.gamePaused,
@@ -519,14 +562,14 @@ fun LiveCallerScreen(
                                         .height(56.dp),
                                     shape = RoundedCornerShape(12.dp),
                                     colors = ButtonDefaults.buttonColors(
-                                        containerColor = if (ui.gamePaused) BingoColors.Success else Color(0xFFD97706),
-                                        contentColor = if (ui.gamePaused) Color(0xFF052E16) else Color.White
+                                        containerColor = if (showResumeBtn) BingoColors.Success else Color(0xFFD97706),
+                                        contentColor = if (showResumeBtn) Color(0xFF052E16) else Color.White
                                     )
                                 ) {
                                     Text(
                                         when {
                                             remaining == 0 && !ui.gamePaused -> "All Drawn"
-                                            ui.gamePaused -> "▶ Resume"
+                                            showResumeBtn -> "▶ Resume"
                                             else -> "⏸ Pause"
                                         },
                                         fontSize = 16.sp,
@@ -1353,7 +1396,8 @@ fun LiveCallerScreen(
             )
         }
         val gameAlreadyStarted = ui.drawnKeys.isNotEmpty() || (ui.activeSession?.started == true)
-        val playAlongEligible = ds.cardPriceCents == 0 && cast.connected && !gameAlreadyStarted
+        val alreadySeatedAsHost = ui.lobbyPlayers.any { it.isHost }
+        val playAlongEligible = ds.cardPriceCents == 0 && cast.connected && (!gameAlreadyStarted || alreadySeatedAsHost)
 
         ModalBottomSheet(
             onDismissRequest = { onShowCastSettings(false) },
@@ -1612,7 +1656,7 @@ fun LiveCallerScreen(
                     Switch(
                         checked = ui.playAlongEnabled,
                         onCheckedChange = onSetPlayAlongEnabled,
-                        enabled = (playAlongEligible && ui.hostPlayerName.isNotBlank()) || ui.playAlongEnabled
+                        enabled = (playAlongEligible && (ui.hostPlayerName.isNotBlank() || alreadySeatedAsHost)) || ui.playAlongEnabled
                     )
                 }
 

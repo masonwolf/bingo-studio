@@ -112,6 +112,7 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
 
     private var wasCastConnected: Boolean = false
     private var autoDrawWasRunningBeforeClaim: Boolean = false
+    private var hostExitedSessionCode: String? = null
 
     init {
         bootstrap()
@@ -304,8 +305,9 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
         }
         val casting = castState.value.connected
         val isFree = _ui.value.displaySettings.cardPriceCents == 0 && (matchingSession?.cardPriceCents ?: 0) == 0
-        val resumePlayAlong = (matchingSession?.playAlongEnabled == true) && isFree && casting
+        val resumePlayAlong = (matchingSession?.playAlongEnabled == true) && isFree
         val resumeAutoSec = (matchingSession?.autoDrawSeconds ?: _ui.value.autoDrawSeconds).coerceIn(5, 60)
+        hostExitedSessionCode = null
 
         _ui.update {
             it.copy(
@@ -529,7 +531,8 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setPlayAlongEnabled(enabled: Boolean) {
         if (enabled) {
-            if (_ui.value.hostPlayerName.isBlank()) {
+            val alreadySeatedAsHost = _ui.value.lobbyPlayers.any { it.isHost }
+            if (!alreadySeatedAsHost && _ui.value.hostPlayerName.isBlank()) {
                 showToast("Enter your player name first.")
                 return
             }
@@ -542,14 +545,17 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                 showToast("Connect to a Chromecast TV to enable Play-Along Mode.")
                 return
             }
-            if (_ui.value.drawnKeys.isNotEmpty() || _ui.value.activeSession?.started == true) {
+            if (!alreadySeatedAsHost && (_ui.value.drawnKeys.isNotEmpty() || _ui.value.activeSession?.started == true)) {
                 showToast("Cannot join Play-Along after the game has already started.")
                 return
             }
+            hostExitedSessionCode = null
+            val seatedName = _ui.value.lobbyPlayers.firstOrNull { it.isHost }?.displayName.orEmpty()
             _ui.update {
                 it.copy(
                     playAlongEnabled = true,
                     timedDrawsEnabled = true,
+                    hostPlayerName = it.hostPlayerName.ifBlank { seatedName },
                     autoDrawRemainingSec = it.autoDrawSeconds
                 )
             }
@@ -563,6 +569,9 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
             autoDrawWasRunningBeforeClaim = false
             val prevToken = _ui.value.hostPlayerToken
             val sess = _ui.value.activeSession
+            if (sess != null) {
+                hostExitedSessionCode = sess.code
+            }
             _ui.update {
                 it.copy(
                     playAlongEnabled = false,
@@ -674,6 +683,9 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
         val code = _ui.value.activeSession?.code
         val token = _ui.value.hostPlayerToken
         val hadNoDraws = _ui.value.drawnKeys.isEmpty()
+        if (!code.isNullOrBlank()) {
+            hostExitedSessionCode = code
+        }
         // Keep timedDrawsEnabled = true and leave autoDrawJob / gamePaused / pauseOverlayVisible running!
         _ui.update {
             it.copy(
@@ -802,7 +814,7 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
 
-        if (s.autoDrawRunning || s.gamePaused) {
+        if (s.isPlayAlongPlaying && (s.autoDrawRunning || s.gamePaused)) {
             toggleHostPause()
             return
         }
@@ -891,7 +903,13 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                         }
                     }
                 }
-                _ui.update { it.copy(isPlayAlongPlaying = true) }
+                _ui.update {
+                    it.copy(
+                        isPlayAlongPlaying = true,
+                        gamePaused = false,
+                        pauseOverlayVisible = false
+                    )
+                }
                 startAutoDrawLoop(sendAtomicStateSync = true)
             }
         }
@@ -1158,7 +1176,8 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                 val prev = _ui.value
                 if (prev.activeSession?.code != code) return@onSuccess
                 val playersChanged = prev.lobbyPlayers != poll.players
-                val hostPlayerId = poll.players.firstOrNull { it.isHost }?.id
+                val hostLobbyPlayer = poll.players.firstOrNull { it.isHost }
+                val hostPlayerId = hostLobbyPlayer?.id
                 val wonFromWinners = poll.roundWinners
                     .mapNotNull { w ->
                         val seed = w.winningSeed ?: return@mapNotNull null
@@ -1166,14 +1185,25 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                     }
                     .toSet()
                 val syncedHostWon = poll.hostWonSeeds.toSet() + wonFromWinners
+                val shouldRestoreHostSeat = hostLobbyPlayer != null &&
+                    hostExitedSessionCode != code &&
+                    prev.hostSeeds.isEmpty() &&
+                    prev.displaySettings.cardPriceCents == 0 &&
+                    !prev.roundSummaryMode
                 _ui.update {
                     if (it.activeSession?.code != code) it
                     else it.copy(
                         lobbyPlayers = poll.players,
                         roundNumber = poll.roundNumber,
                         roundWinners = poll.roundWinners,
-                        hostWonSeeds = if (syncedHostWon.isNotEmpty()) it.hostWonSeeds + syncedHostWon else it.hostWonSeeds
+                        hostWonSeeds = if (syncedHostWon.isNotEmpty()) it.hostWonSeeds + syncedHostWon else it.hostWonSeeds,
+                        playAlongEnabled = if (shouldRestoreHostSeat) true else it.playAlongEnabled,
+                        timedDrawsEnabled = if (shouldRestoreHostSeat) true else it.timedDrawsEnabled,
+                        hostPlayerName = if (shouldRestoreHostSeat && it.hostPlayerName.isBlank()) hostLobbyPlayer!!.displayName else it.hostPlayerName
                     )
+                }
+                if (shouldRestoreHostSeat) {
+                    joinHostForPlayAlong(code)
                 }
                 if (playersChanged && _ui.value.drawnKeys.isEmpty()) {
                     pushFullCastSync()
@@ -1395,6 +1425,7 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                 )
             }.onSuccess { updatedSess ->
                 tokenStore.saveLocalDraws(lib.id, emptyList())
+                hostExitedSessionCode = null
                 _ui.update {
                     it.copy(
                         busy = false,
@@ -1486,6 +1517,7 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
             }.onSuccess { session ->
                 if (forceNewCode) {
                     tokenStore.saveLocalDraws(lib.id, emptyList())
+                hostExitedSessionCode = null
                 }
                 _ui.update {
                     it.copy(
