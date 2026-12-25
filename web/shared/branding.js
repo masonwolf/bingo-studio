@@ -92,14 +92,43 @@
     document.querySelectorAll('[data-brand-name]').forEach((el) => {
       el.textContent = b.siteName;
     });
+    if (b.siteName) {
+      document.querySelectorAll('[data-brand-site-name]').forEach((el) => {
+        el.textContent = b.siteName;
+      });
+    }
     document.querySelectorAll('[data-brand-tagline]').forEach((el) => {
       el.textContent = b.tagline;
     });
 
+    const p = window.location.pathname || '';
+    const prefix = /\/(studio|admin|display|cast-receiver|play)(\/|$)/i.test(p) ? '../' : './';
+
+    // Replace default "B" emblem with uploaded site branding logo when configured
+    if (b.logoUrl) {
+      const resolvedLogoUrl = /^https?:\/\//i.test(b.logoUrl)
+        ? b.logoUrl
+        : prefix + b.logoUrl.replace(/^\/+/, '');
+      document.querySelectorAll('.join-emblem, .brand-icon, .brand-emblem, [data-brand-emblem]').forEach((el) => {
+        el.style.background = 'transparent';
+        el.style.boxShadow = 'none';
+        el.style.overflow = 'hidden';
+        const img = document.createElement('img');
+        img.className = 'brand-logo-img';
+        img.src = resolvedLogoUrl;
+        img.alt = b.siteName || 'Logo';
+        img.style.width = '100%';
+        img.style.height = '100%';
+        img.style.objectFit = 'contain';
+        img.style.borderRadius = 'inherit';
+        img.style.display = 'block';
+        el.innerHTML = '';
+        el.appendChild(img);
+      });
+    }
+
     // Apply custom favicon if configured
     if (b.faviconUrl && document.head) {
-      const p = window.location.pathname || '';
-      const prefix = /\/(studio|admin|display|cast-receiver|play)(\/|$)/i.test(p) ? '../' : './';
       const href = /^https?:\/\//i.test(b.faviconUrl)
         ? b.faviconUrl
         : prefix + b.faviconUrl.replace(/^\/+/, '');
