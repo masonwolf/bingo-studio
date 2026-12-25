@@ -911,9 +911,9 @@
     $('setMinCardPrice').value = ((s.minCardPriceCents || 100) / 100).toFixed(2);
 
     $('setAllowSignups').checked = s.allowPublicSignups !== false;
-    $('setDefaultMaxCards').value = String(s.defaultMaxCards || 4);
-    $('setPlayerNameMax').value = String(s.playerNameMaxLength || 15);
-    $('setSessionExpiry').value = String(s.sessionExpiryHours || 24);
+    $('setRequireEmailConfirm').checked = Boolean(s.requireEmailConfirmation);
+    const emailConfigured = Boolean(s.emailHost && s.emailFromAddress);
+    $('setRequireEmailConfirmNote').style.display = emailConfigured ? 'none' : 'block';
     $('setGooglePlayUrl').value = s.googlePlayUrl || '';
     $('setAppleAppStoreUrl').value = s.appleAppStoreUrl || '';
     $('setAndroidPackage').value = s.androidPackageName || 'party.ultimatebingo.caller';
@@ -1027,9 +1027,7 @@
   $('btnSavePlatform').addEventListener('click', () => {
     saveSettingsPatch({
       allowPublicSignups: $('setAllowSignups').checked,
-      defaultMaxCards: parseInt($('setDefaultMaxCards').value, 10) || 4,
-      playerNameMaxLength: parseInt($('setPlayerNameMax').value, 10) || 15,
-      sessionExpiryHours: parseInt($('setSessionExpiry').value, 10) || 24,
+      requireEmailConfirmation: $('setRequireEmailConfirm').checked,
       googlePlayUrl: $('setGooglePlayUrl').value.trim(),
       appleAppStoreUrl: $('setAppleAppStoreUrl').value.trim(),
       androidPackageName: $('setAndroidPackage').value.trim() || 'party.ultimatebingo.caller'

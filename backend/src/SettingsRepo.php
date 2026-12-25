@@ -123,9 +123,7 @@ final class SettingsRepo
 
             // Platform Defaults & Companion Apps
             'allowPublicSignups' => true,
-            'defaultMaxCards' => 4,
-            'playerNameMaxLength' => 15,
-            'sessionExpiryHours' => 24,
+            'requireEmailConfirmation' => false,
             'googlePlayUrl' => '',
             'appleAppStoreUrl' => '',
             'androidPackageName' => 'party.ultimatebingo.caller',
@@ -253,9 +251,7 @@ final class SettingsRepo
             'priceIncrementCents' => $int('priceIncrementCents', $d['priceIncrementCents']),
 
             'allowPublicSignups' => $bool('allowPublicSignups', $d['allowPublicSignups']),
-            'defaultMaxCards' => $int('defaultMaxCards', $d['defaultMaxCards']),
-            'playerNameMaxLength' => $int('playerNameMaxLength', $d['playerNameMaxLength']),
-            'sessionExpiryHours' => $int('sessionExpiryHours', $d['sessionExpiryHours']),
+            'requireEmailConfirmation' => $bool('requireEmailConfirmation', $d['requireEmailConfirmation']),
             'googlePlayUrl' => $str('googlePlayUrl', $d['googlePlayUrl']),
             'appleAppStoreUrl' => $str('appleAppStoreUrl', $d['appleAppStoreUrl']),
             'androidPackageName' => $str('androidPackageName', $d['androidPackageName']),
@@ -281,7 +277,10 @@ final class SettingsRepo
             'appleAppStoreUrl' => $h['appleAppStoreUrl'],
             'androidPackageName' => $h['androidPackageName'],
             'allowPublicSignups' => $h['allowPublicSignups'],
-            'playerNameMaxLength' => $h['playerNameMaxLength'],
+            'requireEmailConfirmation' => $h['requireEmailConfirmation'],
+            'defaultMaxCards' => Constants::DEFAULT_MAX_CARDS_PER_PLAYER,
+            'playerNameMaxLength' => Constants::PLAYER_NAME_MAX_LENGTH,
+            'sessionExpiryHours' => Constants::SESSION_EXPIRY_HOURS,
             'minCardPriceCents' => $h['minCardPriceCents'],
             'priceIncrementCents' => $h['priceIncrementCents'],
         ];
@@ -297,6 +296,9 @@ final class SettingsRepo
     {
         $raw = self::loadRaw($pdo);
         $h = self::hydrate($raw);
+        $h['defaultMaxCards'] = Constants::DEFAULT_MAX_CARDS_PER_PLAYER;
+        $h['playerNameMaxLength'] = Constants::PLAYER_NAME_MAX_LENGTH;
+        $h['sessionExpiryHours'] = Constants::SESSION_EXPIRY_HOURS;
         $h['encryptionKeyConfigured'] = Crypto::hasEncryptionKey();
         $h['emailPasswordConfigured'] = !empty($raw['emailPassword']['value']);
         $h['stripeSecretKeyConfigured'] = !empty($raw['stripeSecretKey']['value']);
@@ -424,17 +426,8 @@ final class SettingsRepo
             if (array_key_exists('allowPublicSignups', $body)) {
                 self::upsert($pdo, 'allowPublicSignups', self::sanitizeBool($body['allowPublicSignups'], true) ? '1' : '0', false);
             }
-            if (array_key_exists('defaultMaxCards', $body)) {
-                $dmc = max(1, min(20, (int)$body['defaultMaxCards']));
-                self::upsert($pdo, 'defaultMaxCards', (string)$dmc, false);
-            }
-            if (array_key_exists('playerNameMaxLength', $body)) {
-                $pnl = max(6, min(40, (int)$body['playerNameMaxLength']));
-                self::upsert($pdo, 'playerNameMaxLength', (string)$pnl, false);
-            }
-            if (array_key_exists('sessionExpiryHours', $body)) {
-                $seh = max(1, min(168, (int)$body['sessionExpiryHours']));
-                self::upsert($pdo, 'sessionExpiryHours', (string)$seh, false);
+            if (array_key_exists('requireEmailConfirmation', $body)) {
+                self::upsert($pdo, 'requireEmailConfirmation', self::sanitizeBool($body['requireEmailConfirmation'], false) ? '1' : '0', false);
             }
             if (array_key_exists('googlePlayUrl', $body)) {
                 self::upsert($pdo, 'googlePlayUrl', self::sanitizeUrl($body['googlePlayUrl']), false);
