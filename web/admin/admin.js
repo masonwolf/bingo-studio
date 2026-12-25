@@ -39,6 +39,9 @@
   const state = {
     actor: null,
     csrfToken: null,
+    pending2faChallengeToken: null,
+    totpSetupSecret: '',
+    recoveryCodes: [],
     users: [],
     userFilter: 'all',
     selectedUserDetail: null,
@@ -93,7 +96,13 @@
     const resp = await fetch(API_BASE + route, o);
     const data = await resp.json().catch(() => ({ ok: false, error: 'Invalid server response.' }));
     if (!resp.ok || !data.ok) {
-      throw new Error((data && data.error) || ('Request failed (' + resp.status + ')'));
+      const err = new Error((data && data.error) || ('Request failed (' + resp.status + ')'));
+      err.status = resp.status;
+      err.data = data;
+      throw err;
+    }
+    if (data.csrfToken) {
+      state.csrfToken = data.csrfToken;
     }
     return data;
   }
@@ -159,6 +168,8 @@
     $('authGate').style.display = 'flex';
     $('ownerSetupForm').style.display = mode === 'setup' ? 'flex' : 'none';
     $('adminLoginForm').style.display = mode === 'login' ? 'flex' : 'none';
+    $('admin2faVerifyForm').style.display = mode === '2fa-verify' ? 'flex' : 'none';
+    $('admin2faSetupCard').style.display = mode === '2fa-setup' ? 'block' : 'none';
     $('notAdminBox').style.display = mode === 'not-admin' ? 'block' : 'none';
     showAuthError('');
 
@@ -168,6 +179,12 @@
     } else if (mode === 'login') {
       $('authTitle').textContent = 'Ultimate Bingo — Admin';
       $('authSubtitle').textContent = 'Sign in with an Owner or Admin account.';
+    } else if (mode === '2fa-verify') {
+      $('authTitle').textContent = 'Two-Factor Verification';
+      $('authSubtitle').textContent = 'Enter the 6-digit code from your authenticator app or a one-time recovery code.';
+    } else if (mode === '2fa-setup') {
+      $('authTitle').textContent = 'Set Up Two-Factor Auth';
+      $('authSubtitle').textContent = '2FA is required for all Owner and Admin accounts.';
     } else if (mode === 'not-admin') {
       $('authTitle').textContent = 'Admin Access Required';
       $('authSubtitle').textContent = '';
@@ -1446,13 +1463,52 @@
   $('userSearchInput').addEventListener('input', renderUsersTable);
   $('btnRefreshUsers').addEventListener('click', () => loadOverviewAndUsers().then(() => toast('Refreshed', 'ok')).catch((err) => toast(err.message, 'err')));
 
+  async function startAdmin2faSetup() {
+    showGate('2fa-setup');
+    $('admin2faSetupStep1').style.display = 'block';
+    $('admin2faRecoveryStep').style.display = 'none';
+    $('admin2faSetupCode').value = '';
+    $('admin2faSecretText').textContent = 'Generating…';
+    $('admin2faQrBox').innerHTML = '';
+    try {
+      const res = await api('/auth/2fa/setup/start', { method: 'POST' });
+      state.totpSetupSecret = res.secret || '';
+      $('admin2faSecretText').textContent = state.totpSetupSecret;
+      if (window.BingoQR && typeof window.BingoQR.toSvgString === 'function' && res.otpauthUri) {
+        const svg = window.BingoQR.toSvgString(res.otpauthUri, { quietZone: 2 });
+        $('admin2faQrBox').innerHTML = svg;
+        const svgEl = $('admin2faQrBox').querySelector('svg');
+        if (svgEl) {
+          svgEl.style.width = '100%';
+          svgEl.style.height = '100%';
+          svgEl.style.display = 'block';
+        }
+      }
+      setTimeout(() => $('admin2faSetupCode').focus(), 50);
+    } catch (err) {
+      showAuthError(err.message);
+    }
+  }
+
   async function enterDashboard() {
+    if (state.actor && state.actor.requires2faSetup) {
+      await startAdmin2faSetup();
+      return;
+    }
     $('authGate').style.display = 'none';
     $('dashboardApp').style.display = 'block';
     const isOwner = state.actor.role === 'owner';
     $('actorBadge').textContent = (isOwner ? '👑 ' : '🛡️ ') + state.actor.username;
     $('actorBadge').className = 'pill ' + (isOwner ? 'pill-owner' : 'pill-admin');
-    await Promise.all([loadOverviewAndUsers(), loadCatalogs(), loadSettings(), loadUploadLimits()]);
+    try {
+      await Promise.all([loadOverviewAndUsers(), loadCatalogs(), loadSettings(), loadUploadLimits()]);
+    } catch (err) {
+      if (err && err.data && err.data.requires2faSetup) {
+        await startAdmin2faSetup();
+        return;
+      }
+      toast(err.message || 'Failed to load dashboard.', 'err');
+    }
   }
 
   async function boot() {
@@ -1465,7 +1521,11 @@
       if (me.authenticated && me.user) {
         state.actor = me.user;
         if (isActorAdmin(me.user)) {
-          await enterDashboard();
+          if (me.user.requires2faSetup) {
+            await startAdmin2faSetup();
+          } else {
+            await enterDashboard();
+          }
         } else {
           showGate('not-admin', me.user.username);
         }
@@ -1498,7 +1558,11 @@
       });
       state.actor = res.user;
       state.csrfToken = res.csrfToken || null;
-      await enterDashboard();
+      if (res.user && res.user.requires2faSetup) {
+        await startAdmin2faSetup();
+      } else {
+        await enterDashboard();
+      }
     } catch (err) {
       showAuthError(err.message);
     }
@@ -1515,11 +1579,22 @@
           password: $('loginPassword').value
         }
       });
-      state.actor = res.user;
-      state.csrfToken = res.csrfToken || null;
       $('loginPassword').value = '';
+      if (res.requires2fa && res.challengeToken) {
+        state.pending2faChallengeToken = res.challengeToken;
+        $('admin2faCodeInput').value = '';
+        showGate('2fa-verify');
+        setTimeout(() => $('admin2faCodeInput').focus(), 50);
+        return;
+      }
+      state.actor = res.user;
+      state.csrfToken = res.csrfToken || state.csrfToken;
       if (!isActorAdmin(res.user)) {
         showGate('not-admin', res.user.username);
+        return;
+      }
+      if (res.requires2faSetup || (res.user && res.user.requires2faSetup)) {
+        await startAdmin2faSetup();
         return;
       }
       await enterDashboard();
@@ -1528,13 +1603,131 @@
     }
   });
 
+  $('admin2faVerifyForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    showAuthError('');
+    const code = $('admin2faCodeInput').value.trim();
+    if (!state.pending2faChallengeToken || !code) {
+      showAuthError('Enter your 6-digit authentication code or recovery code.');
+      return;
+    }
+    const btn = $('btnAdmin2faVerify');
+    btn.disabled = true;
+    try {
+      const res = await api('/auth/2fa/verify', {
+        method: 'POST',
+        body: { challengeToken: state.pending2faChallengeToken, code: code }
+      });
+      state.pending2faChallengeToken = null;
+      state.actor = res.user;
+      state.csrfToken = res.csrfToken || state.csrfToken;
+      $('admin2faCodeInput').value = '';
+      if (!isActorAdmin(res.user)) {
+        showGate('not-admin', res.user.username);
+        return;
+      }
+      if (res.usedRecoveryCode) {
+        toast('Signed in with a one-time recovery code.', 'ok');
+      }
+      await enterDashboard();
+    } catch (err) {
+      showAuthError(err.message);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  $('btnAdmin2faBack').addEventListener('click', () => {
+    state.pending2faChallengeToken = null;
+    $('admin2faCodeInput').value = '';
+    showGate('login');
+  });
+
+  $('btnAdmin2faCopySecret').addEventListener('click', async () => {
+    if (!state.totpSetupSecret) return;
+    try {
+      await navigator.clipboard.writeText(state.totpSetupSecret);
+      toast('Secret key copied!', 'ok');
+    } catch (e) {
+      toast('Copy failed — select and copy manually.', 'err');
+    }
+  });
+
+  $('admin2faSetupForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    showAuthError('');
+    const code = $('admin2faSetupCode').value.trim();
+    if (!code) {
+      showAuthError('Enter the 6-digit code shown in your authenticator app.');
+      return;
+    }
+    const btn = $('btnAdmin2faSetupConfirm');
+    btn.disabled = true;
+    try {
+      const res = await api('/auth/2fa/setup/confirm', {
+        method: 'POST',
+        body: { code: code }
+      });
+      state.actor = res.user;
+      state.recoveryCodes = Array.isArray(res.recoveryCodes) ? res.recoveryCodes : [];
+      $('admin2faRecoveryGrid').innerHTML = state.recoveryCodes
+        .map((c) => '<div style="background:rgba(15,23,42,0.85); border:1px solid rgba(148,163,184,0.28); border-radius:6px; padding:7px 8px; text-align:center; letter-spacing:0.06em;">' + esc(c) + '</div>')
+        .join('');
+      $('chkAdmin2faSaved').checked = false;
+      $('btnAdmin2faContinue').disabled = true;
+      $('admin2faSetupStep1').style.display = 'none';
+      $('admin2faRecoveryStep').style.display = 'block';
+    } catch (err) {
+      showAuthError(err.message);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  $('btnAdmin2faCopyCodes').addEventListener('click', async () => {
+    const txt = state.recoveryCodes.join('\n');
+    try {
+      await navigator.clipboard.writeText(txt);
+      toast('Recovery codes copied!', 'ok');
+    } catch (e) {
+      toast('Copy failed — use Download .txt instead.', 'err');
+    }
+  });
+
+  $('btnAdmin2faDownloadCodes').addEventListener('click', () => {
+    const content = 'Ultimate Bingo Party — Admin 2FA Recovery Codes\n'
+      + 'Account: ' + (state.actor ? (state.actor.email || state.actor.username) : 'admin') + '\n'
+      + 'Each code can be used once.\n\n'
+      + state.recoveryCodes.join('\n') + '\n';
+    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'ultimate-bingo-2fa-recovery-codes.txt';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  });
+
+  $('chkAdmin2faSaved').addEventListener('change', (e) => {
+    $('btnAdmin2faContinue').disabled = !e.target.checked;
+  });
+
+  $('btnAdmin2faContinue').addEventListener('click', async () => {
+    await enterDashboard();
+  });
+
   async function doLogout() {
     try { await api('/auth/logout', { method: 'POST' }); } catch (e) {}
     state.actor = null;
+    state.pending2faChallengeToken = null;
+    state.recoveryCodes = [];
     await boot();
   }
   $('btnSignOut').addEventListener('click', doLogout);
   $('btnNotAdminLogout').addEventListener('click', doLogout);
+  $('btnAdmin2faSetupSignOut').addEventListener('click', doLogout);
 
   boot();
 })();

@@ -188,7 +188,7 @@ final class Auth
     }
 
     /**
-     * Requires an authenticated user with role='owner' or role='admin'.
+     * Requires an authenticated user with role='owner' or role='admin' AND TOTP 2FA enabled.
      *
      * @return array<string, mixed>
      */
@@ -198,7 +198,163 @@ final class Auth
         if (!self::isAdmin($user)) {
             Http::json(403, ['ok' => false, 'error' => 'Administrator access required.']);
         }
+        if (empty($user['totpEnabled'])) {
+            Http::json(403, [
+                'ok' => false,
+                'requires2faSetup' => true,
+                'error' => 'Two-factor authentication setup is required for admin accounts.',
+            ]);
+        }
         return $user;
+    }
+
+    /**
+     * Encrypts a TOTP secret using AES-256-GCM when app_encryption_key is configured,
+     * otherwise returns the raw Base32 secret so self-hosted installs without a key keep working.
+     */
+    public static function encryptSecretIfPossible(string $plain): string
+    {
+        if (Crypto::hasEncryptionKey()) {
+            return Crypto::encrypt($plain);
+        }
+        return $plain;
+    }
+
+    /**
+     * Transparently decrypts enc:v1:... TOTP secrets or returns raw Base32 values.
+     */
+    public static function decryptSecretIfNeeded(?string $stored): ?string
+    {
+        if ($stored === null || $stored === '') {
+            return null;
+        }
+        if (str_starts_with($stored, 'enc:v1:')) {
+            return Crypto::decrypt($stored);
+        }
+        return $stored;
+    }
+
+    /**
+     * Creates a 10-minute single-use 2FA challenge token and returns the raw token.
+     */
+    public static function createTwoFactorChallenge(
+        PDO $pdo,
+        int $userId,
+        string $channel = 'web',
+        ?string $deviceName = null
+    ): string {
+        $pdo->exec('DELETE FROM auth_2fa_challenges WHERE expires_at <= UTC_TIMESTAMP()');
+        $raw = '2fa_' . bin2hex(random_bytes(32));
+        $hash = hash('sha256', $raw);
+        $cleanChannel = ($channel === 'api') ? 'api' : 'web';
+        $cleanDevice = ($deviceName !== null && trim($deviceName) !== '')
+            ? mb_substr(trim($deviceName), 0, 120)
+            : null;
+        $stmt = $pdo->prepare(
+            'INSERT INTO auth_2fa_challenges (token_hash, user_id, channel, device_name, expires_at)
+             VALUES (:hash, :uid, :channel, :dev, UTC_TIMESTAMP() + INTERVAL 10 MINUTE)'
+        );
+        $stmt->execute([
+            ':hash' => $hash,
+            ':uid' => $userId,
+            ':channel' => $cleanChannel,
+            ':dev' => $cleanDevice,
+        ]);
+        return $raw;
+    }
+
+    /**
+     * Validates a 2FA challenge token + TOTP or recovery code, deletes the challenge on success,
+     * and returns the verified channel, deviceName, and raw user row.
+     *
+     * @return array{channel: string, deviceName: string|null, user: array<string, mixed>, usedRecoveryCode: bool}
+     */
+    public static function verifyAndConsumeTwoFactorChallenge(
+        PDO $pdo,
+        string $challengeToken,
+        string $code
+    ): array {
+        self::checkRateLimit($pdo);
+
+        $challengeToken = trim($challengeToken);
+        $code = trim($code);
+        if ($challengeToken === '' || $code === '') {
+            Http::json(400, ['ok' => false, 'error' => 'Verification challenge and code are required.']);
+        }
+
+        $pdo->exec('DELETE FROM auth_2fa_challenges WHERE expires_at <= UTC_TIMESTAMP()');
+
+        $hash = hash('sha256', $challengeToken);
+        $stmt = $pdo->prepare(
+            'SELECT c.token_hash, c.channel, c.device_name, u.*
+             FROM auth_2fa_challenges c
+             INNER JOIN users u ON u.id = c.user_id
+             WHERE c.token_hash = :hash AND c.expires_at > UTC_TIMESTAMP()
+             LIMIT 1'
+        );
+        $stmt->execute([':hash' => $hash]);
+        $row = $stmt->fetch();
+
+        if (!is_array($row)) {
+            Http::json(401, ['ok' => false, 'error' => 'Verification session expired. Please sign in again.']);
+        }
+        if (($row['status'] ?? '') !== 'active') {
+            $del = $pdo->prepare('DELETE FROM auth_2fa_challenges WHERE token_hash = :hash');
+            $del->execute([':hash' => $hash]);
+            Http::json(403, ['ok' => false, 'error' => 'This account has been suspended. Please contact the administrator.']);
+        }
+
+        $secret = self::decryptSecretIfNeeded(isset($row['totp_secret']) ? (string)$row['totp_secret'] : null);
+        $verified = false;
+        $usedRecoveryCode = false;
+
+        if ($secret !== null && $secret !== '' && Totp::verifyCode($secret, $code, 1)) {
+            $verified = true;
+        } else {
+            // Try one-time recovery codes
+            $hashesJson = isset($row['totp_recovery_hashes_json']) ? (string)$row['totp_recovery_hashes_json'] : '';
+            $hashes = $hashesJson !== '' ? json_decode($hashesJson, true) : null;
+            if (is_array($hashes) && count($hashes) > 0) {
+                $candidate = Totp::hashRecoveryCode($code);
+                $remaining = [];
+                foreach ($hashes as $h) {
+                    if (!$verified && is_string($h) && hash_equals($h, $candidate)) {
+                        $verified = true;
+                        $usedRecoveryCode = true;
+                        continue;
+                    }
+                    $remaining[] = $h;
+                }
+                if ($usedRecoveryCode) {
+                    $updRec = $pdo->prepare('UPDATE users SET totp_recovery_hashes_json = :json WHERE id = :id');
+                    $updRec->execute([
+                        ':json' => json_encode(array_values($remaining)),
+                        ':id' => (int)$row['id'],
+                    ]);
+                    $row['totp_recovery_hashes_json'] = json_encode(array_values($remaining));
+                }
+            }
+        }
+
+        if (!$verified) {
+            self::recordFailedAttempt($pdo);
+            Http::json(401, ['ok' => false, 'error' => 'Invalid authentication or recovery code.']);
+        }
+
+        self::clearFailedAttempts($pdo);
+        $del = $pdo->prepare('DELETE FROM auth_2fa_challenges WHERE token_hash = :hash');
+        $del->execute([':hash' => $hash]);
+
+        $updLogin = $pdo->prepare('UPDATE users SET last_login_at = UTC_TIMESTAMP() WHERE id = :id');
+        $updLogin->execute([':id' => (int)$row['id']]);
+        $row['last_login_at'] = gmdate('Y-m-d H:i:s');
+
+        return [
+            'channel' => (string)$row['channel'],
+            'deviceName' => $row['device_name'] !== null ? (string)$row['device_name'] : null,
+            'user' => $row,
+            'usedRecoveryCode' => $usedRecoveryCode,
+        ];
     }
 
     /**
@@ -251,6 +407,8 @@ final class Auth
             'username' => (string)$row['username'],
             'role' => $role,
             'isAdmin' => self::isAdmin($row),
+            'totpEnabled' => !empty($row['totp_enabled']),
+            'requires2faSetup' => self::isAdmin($row) && empty($row['totp_enabled']),
             'plan' => $plan,
             'planPurchasedAt' => $row['plan_purchased_at'] ?? null,
             'entitlements' => [

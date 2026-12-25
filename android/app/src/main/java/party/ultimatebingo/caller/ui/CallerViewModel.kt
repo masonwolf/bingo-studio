@@ -49,6 +49,7 @@ data class CallerUiState(
     val busy: Boolean = false,
     val errorMessage: String? = null,
     val statusToast: String? = null,
+    val pending2faChallengeToken: String? = null,
     val user: UserProfile? = null,
     val displaySettings: DisplaySettings = DisplaySettings(),
     val libraries: List<BingoLibrary> = emptyList(),
@@ -199,9 +200,50 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             _ui.update { it.copy(busy = true, errorMessage = null) }
             runCatching { api.login(login, password) }
-                .onSuccess { user -> onAuthenticated(user) }
+                .onSuccess { result ->
+                    when (result) {
+                        is BingoApiClient.LoginResult.Authenticated -> onAuthenticated(result.user)
+                        is BingoApiClient.LoginResult.RequiresTwoFactor -> {
+                            _ui.update {
+                                it.copy(
+                                    busy = false,
+                                    pending2faChallengeToken = result.challengeToken,
+                                    errorMessage = null
+                                )
+                            }
+                        }
+                        is BingoApiClient.LoginResult.RequiresTwoFactorSetup -> {
+                            _ui.update {
+                                it.copy(
+                                    busy = false,
+                                    pending2faChallengeToken = null,
+                                    errorMessage = result.message
+                                )
+                            }
+                        }
+                    }
+                }
                 .onFailure { e -> _ui.update { it.copy(busy = false, errorMessage = e.message ?: "Sign in failed.") } }
         }
+    }
+
+    fun submitTwoFactorCode(code: String) {
+        val token = _ui.value.pending2faChallengeToken ?: return
+        viewModelScope.launch {
+            _ui.update { it.copy(busy = true, errorMessage = null) }
+            runCatching { api.verifyTwoFactor(token, code) }
+                .onSuccess { (_, user) ->
+                    _ui.update { it.copy(pending2faChallengeToken = null) }
+                    onAuthenticated(user)
+                }
+                .onFailure { e ->
+                    _ui.update { it.copy(busy = false, errorMessage = e.message ?: "Invalid authentication code.") }
+                }
+        }
+    }
+
+    fun cancelTwoFactor() {
+        _ui.update { it.copy(pending2faChallengeToken = null, errorMessage = null, busy = false) }
     }
 
     fun register(email: String, username: String, password: String) {

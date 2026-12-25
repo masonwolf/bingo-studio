@@ -54,6 +54,16 @@
         </div>
         <button id="btnRegister" class="btn btn-primary btn-full" type="submit">Create Account</button>
       </form>
+
+      <form id="studio2faVerifyForm" class="stack-form" style="display:none;">
+        <p class="auth-sub" style="margin:0 0 6px;">Enter the 6-digit code from your authenticator app or a one-time recovery code.</p>
+        <div class="field">
+          <label for="studio2faCodeInput">Authenticator or Recovery Code</label>
+          <input id="studio2faCodeInput" class="input" type="text" autocomplete="one-time-code" maxlength="16" placeholder="123456 or ABCD-EFGH" required />
+        </div>
+        <button id="btnStudio2faVerify" class="btn btn-primary btn-full" type="submit">Verify &amp; Sign In</button>
+        <button id="btnStudio2faBack" class="btn btn-full btn-ghost" type="button">← Back to Sign In</button>
+      </form>
     </div>
   </div>
 
@@ -97,6 +107,10 @@
     </header>
 
     <main class="main">
+      <div id="studio2faSetupBanner" class="status-banner warn" style="display:none; margin-bottom:14px; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+        <span><strong>Action Required:</strong> Your admin account requires Two-Factor Authentication setup before accessing the Admin Portal.</span>
+        <a class="btn btn-sm btn-primary" href="../admin/" style="text-decoration:none;">Set Up 2-Factor Auth →</a>
+      </div>
       <!-- ==================== TAB 1: LIBRARY ==================== -->
       <section id="panel-library" class="tab-panel active" role="tabpanel">
         <div class="card" style="margin-bottom:16px;">
@@ -913,6 +927,6 @@
   <script src="../shared/qr.js?v=1"></script>
   <script src="../shared/sync.js?v=2"></script>
   <script src="../shared/cast-sender.js?v=2"></script>
-  <script src="studio.js?v=26"></script>
+  <script src="studio.js?v=27"></script>
 </body>
 </html>

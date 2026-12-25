@@ -20,6 +20,7 @@ use BingoStudio\Http;
 use BingoStudio\LibraryRepo;
 use BingoStudio\SessionRepo;
 use BingoStudio\SettingsRepo;
+use BingoStudio\Totp;
 
 Http::sendSecurityHeaders();
 
@@ -95,10 +96,20 @@ try {
         $body = Http::readJsonBody();
         $login = (string)($body['login'] ?? ($body['username'] ?? ($body['email'] ?? '')));
         $row = Auth::verifyCredentials($pdo, $login, (string)($body['password'] ?? ''));
+        if (Auth::isAdmin($row) && !empty($row['totp_enabled'])) {
+            $challengeToken = Auth::createTwoFactorChallenge($pdo, (int)$row['id'], 'web', null);
+            Http::json(200, [
+                'ok' => true,
+                'requires2fa' => true,
+                'challengeToken' => $challengeToken,
+            ]);
+        }
         $csrf = Auth::establishWebSession((int)$row['id']);
+        $pubUser = Auth::publicUser($row);
         Http::json(200, [
             'ok' => true,
-            'user' => Auth::publicUser($row),
+            'user' => $pubUser,
+            'requires2faSetup' => !empty($pubUser['requires2faSetup']),
             'csrfToken' => $csrf,
         ]);
     }
@@ -111,13 +122,119 @@ try {
     if ($route === '/auth/token-login' && $method === 'POST') {
         $body = Http::readJsonBody();
         $login = (string)($body['login'] ?? ($body['username'] ?? ($body['email'] ?? '')));
+        $deviceName = (string)($body['deviceName'] ?? 'Android Caller');
         $row = Auth::verifyCredentials($pdo, $login, (string)($body['password'] ?? ''));
-        $issued = Auth::issueApiToken($pdo, (int)$row['id'], (string)($body['deviceName'] ?? 'Android Caller'));
+        if (Auth::isAdmin($row) && !empty($row['totp_enabled'])) {
+            $challengeToken = Auth::createTwoFactorChallenge($pdo, (int)$row['id'], 'api', $deviceName);
+            Http::json(200, [
+                'ok' => true,
+                'requires2fa' => true,
+                'challengeToken' => $challengeToken,
+            ]);
+        }
+        if (Auth::isAdmin($row) && empty($row['totp_enabled'])) {
+            Http::json(200, [
+                'ok' => true,
+                'requires2faSetup' => true,
+                'error' => 'Your admin account requires 2-Factor Authentication setup. Please sign in on the web portal to scan your Authenticator QR code first.',
+            ]);
+        }
+        $issued = Auth::issueApiToken($pdo, (int)$row['id'], $deviceName);
         Http::json(200, [
             'ok' => true,
             'token' => $issued['token'],
             'tokenId' => $issued['tokenId'],
             'deviceName' => $issued['deviceName'],
+            'user' => Auth::publicUser($row),
+        ]);
+    }
+
+    if ($route === '/auth/2fa/verify' && $method === 'POST') {
+        $body = Http::readJsonBody();
+        $challengeToken = (string)($body['challengeToken'] ?? '');
+        $code = (string)($body['code'] ?? '');
+        $res = Auth::verifyAndConsumeTwoFactorChallenge($pdo, $challengeToken, $code);
+        $userRow = $res['user'];
+        $pubUser = Auth::publicUser($userRow);
+        if ($res['channel'] === 'api') {
+            $issued = Auth::issueApiToken($pdo, (int)$userRow['id'], $res['deviceName'] ?? 'Android Caller');
+            Http::json(200, [
+                'ok' => true,
+                'token' => $issued['token'],
+                'tokenId' => $issued['tokenId'],
+                'deviceName' => $issued['deviceName'],
+                'user' => $pubUser,
+                'usedRecoveryCode' => $res['usedRecoveryCode'],
+            ]);
+        }
+        $csrf = Auth::establishWebSession((int)$userRow['id']);
+        Http::json(200, [
+            'ok' => true,
+            'user' => $pubUser,
+            'csrfToken' => $csrf,
+            'usedRecoveryCode' => $res['usedRecoveryCode'],
+        ]);
+    }
+
+    if ($route === '/auth/2fa/setup/start' && $method === 'POST') {
+        $user = Auth::requireUser($pdo, true);
+        if (!Auth::isAdmin($user)) {
+            Http::json(403, ['ok' => false, 'error' => 'Two-factor authentication setup is currently for admin accounts.']);
+        }
+        $secret = Totp::generateSecret(20);
+        $stored = Auth::encryptSecretIfPossible($secret);
+        $upd = $pdo->prepare('UPDATE users SET totp_secret = :sec, totp_enabled = 0 WHERE id = :id');
+        $upd->execute([':sec' => $stored, ':id' => (int)$user['id']]);
+        $branding = SettingsRepo::getPublicBranding($pdo);
+        $issuer = (string)($branding['siteName'] ?? 'Ultimate Bingo Party');
+        if (trim($issuer) === '') {
+            $issuer = 'Ultimate Bingo Party';
+        }
+        $account = (string)($user['email'] ?: $user['username']);
+        $otpauthUri = Totp::buildOtpAuthUri($issuer, $account, $secret);
+        Http::json(200, [
+            'ok' => true,
+            'secret' => $secret,
+            'otpauthUri' => $otpauthUri,
+            'issuer' => $issuer,
+            'account' => $account,
+        ]);
+    }
+
+    if ($route === '/auth/2fa/setup/confirm' && $method === 'POST') {
+        $user = Auth::requireUser($pdo, true);
+        if (!Auth::isAdmin($user)) {
+            Http::json(403, ['ok' => false, 'error' => 'Two-factor authentication setup is currently for admin accounts.']);
+        }
+        $body = Http::readJsonBody();
+        $code = (string)($body['code'] ?? '');
+        $sel = $pdo->prepare('SELECT * FROM users WHERE id = :id LIMIT 1');
+        $sel->execute([':id' => (int)$user['id']]);
+        $row = $sel->fetch();
+        if (!is_array($row)) {
+            Http::json(404, ['ok' => false, 'error' => 'Account not found.']);
+        }
+        $secret = Auth::decryptSecretIfNeeded(isset($row['totp_secret']) ? (string)$row['totp_secret'] : null);
+        if ($secret === null || $secret === '') {
+            Http::json(400, ['ok' => false, 'error' => '2FA setup has not been started. Please reload and try again.']);
+        }
+        if (!Totp::verifyCode($secret, $code, 1)) {
+            Http::json(400, ['ok' => false, 'error' => 'Invalid 6-digit code. Check your authenticator app time and try again.']);
+        }
+        $recoveryCodes = Totp::generateRecoveryCodes(8);
+        $hashes = array_map(static fn (string $c): string => Totp::hashRecoveryCode($c), $recoveryCodes);
+        $upd = $pdo->prepare(
+            'UPDATE users SET totp_enabled = 1, totp_recovery_hashes_json = :hashes WHERE id = :id'
+        );
+        $upd->execute([
+            ':hashes' => json_encode($hashes),
+            ':id' => (int)$user['id'],
+        ]);
+        $row['totp_enabled'] = 1;
+        $row['totp_recovery_hashes_json'] = json_encode($hashes);
+        Http::json(200, [
+            'ok' => true,
+            'recoveryCodes' => $recoveryCodes,
             'user' => Auth::publicUser($row),
         ]);
     }

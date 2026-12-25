@@ -51,6 +51,50 @@
         <button id="btnLoginSubmit" class="btn btn-primary btn-full" type="submit">Sign In to Admin</button>
       </form>
 
+      <!-- 2FA Login Verification Form -->
+      <form id="admin2faVerifyForm" class="stack-form" style="display:none;">
+        <div class="field">
+          <label for="admin2faCodeInput">6-Digit Authenticator Code or Recovery Code</label>
+          <input id="admin2faCodeInput" class="input" type="text" autocomplete="one-time-code" inputmode="text" maxlength="16" placeholder="123456 or ABCD-EFGH" required />
+        </div>
+        <button id="btnAdmin2faVerify" class="btn btn-primary btn-full" type="submit">Verify &amp; Sign In</button>
+        <button id="btnAdmin2faBack" class="btn btn-full btn-ghost" type="button">← Back to Sign In</button>
+      </form>
+
+      <!-- Forced 2FA Setup Card (for owner/admin without 2FA enabled yet) -->
+      <div id="admin2faSetupCard" style="display:none; text-align:left; margin-top:8px;">
+        <div id="admin2faSetupStep1">
+          <p class="auth-sub" style="margin-bottom:12px;">Scan this QR code with Google Authenticator, Authy, 1Password, or any TOTP app.</p>
+          <div id="admin2faQrBox" style="background:#ffffff; border-radius:12px; padding:12px; width:200px; height:200px; margin:0 auto 12px; display:flex; align-items:center; justify-content:center;"></div>
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; background:rgba(15,23,42,0.7); border:1px solid rgba(148,163,184,0.25); border-radius:8px; padding:8px 10px; margin-bottom:14px;">
+            <code id="admin2faSecretText" style="font-size:12px; letter-spacing:0.08em; word-break:break-all; color:#f1f5f9;">…</code>
+            <button id="btnAdmin2faCopySecret" class="btn btn-sm" type="button" style="flex-shrink:0;">Copy</button>
+          </div>
+          <form id="admin2faSetupForm" class="stack-form">
+            <div class="field">
+              <label for="admin2faSetupCode">Enter 6-Digit Code from App</label>
+              <input id="admin2faSetupCode" class="input" type="text" autocomplete="one-time-code" inputmode="numeric" maxlength="10" placeholder="000000" required />
+            </div>
+            <button id="btnAdmin2faSetupConfirm" class="btn btn-primary btn-full" type="submit">Verify &amp; Enable 2FA</button>
+            <button id="btnAdmin2faSetupSignOut" class="btn btn-full btn-ghost" type="button">Sign Out</button>
+          </form>
+        </div>
+
+        <div id="admin2faRecoveryStep" style="display:none;">
+          <p class="auth-sub" style="margin-bottom:10px; color:#86efac;"><strong>2FA enabled!</strong> Save these 8 one-time recovery codes in a safe place. Each code can be used once if you lose your device.</p>
+          <div id="admin2faRecoveryGrid" style="display:grid; grid-template-columns:1fr 1fr; gap:8px; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:13px; margin-bottom:12px;"></div>
+          <div style="display:flex; gap:8px; margin-bottom:12px;">
+            <button id="btnAdmin2faCopyCodes" class="btn btn-sm btn-full" type="button">📋 Copy Codes</button>
+            <button id="btnAdmin2faDownloadCodes" class="btn btn-sm btn-full" type="button">⬇ Download .txt</button>
+          </div>
+          <label style="display:flex; align-items:center; gap:8px; font-size:13px; margin-bottom:12px; cursor:pointer;">
+            <input id="chkAdmin2faSaved" type="checkbox" />
+            <span>I have saved my recovery codes</span>
+          </label>
+          <button id="btnAdmin2faContinue" class="btn btn-primary btn-full" type="button" disabled>Continue to Admin Portal →</button>
+        </div>
+      </div>
+
       <!-- Signed in as non-admin notice -->
       <div id="notAdminBox" style="display:none; margin-top:12px;">
         <p class="auth-sub">Signed in as <strong id="notAdminUser"></strong> (standard user). Admin or Owner privileges are required to view this portal.</p>
@@ -768,6 +812,7 @@
 
   <div id="toastStack" class="toast-stack" aria-live="polite"></div>
 
-  <script src="admin.js?v=7"></script>
+  <script src="../shared/qr.js?v=1"></script>
+  <script src="admin.js?v=8"></script>
 </body>
 </html>

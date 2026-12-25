@@ -257,6 +257,52 @@ final class Database
     }
 
     /**
+     * Idempotently applies Migration 006 (TOTP 2FA columns on users + auth_2fa_challenges table)
+     * and ensures schema_version = '6'.
+     */
+    public static function ensureTotpSchema(PDO $pdo): bool
+    {
+        $cols = [];
+        foreach ($pdo->query('SHOW COLUMNS FROM users')->fetchAll() as $c) {
+            if (isset($c['Field'])) {
+                $cols[(string)$c['Field']] = true;
+            }
+        }
+        if (!isset($cols['totp_secret'])) {
+            $pdo->exec('ALTER TABLE users ADD COLUMN totp_secret VARCHAR(255) NULL AFTER password_hash');
+        }
+        if (!isset($cols['totp_enabled'])) {
+            $pdo->exec('ALTER TABLE users ADD COLUMN totp_enabled TINYINT(1) NOT NULL DEFAULT 0 AFTER totp_secret');
+        }
+        if (!isset($cols['totp_recovery_hashes_json'])) {
+            $pdo->exec('ALTER TABLE users ADD COLUMN totp_recovery_hashes_json TEXT NULL AFTER totp_enabled');
+        }
+
+        $pdo->exec(
+            "CREATE TABLE IF NOT EXISTS auth_2fa_challenges (
+                token_hash CHAR(64) NOT NULL,
+                user_id BIGINT UNSIGNED NOT NULL,
+                channel ENUM('web', 'api') NOT NULL DEFAULT 'web',
+                device_name VARCHAR(120) NULL,
+                expires_at DATETIME NOT NULL,
+                created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (token_hash),
+                KEY idx_2fa_expires (expires_at),
+                CONSTRAINT fk_2fa_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        );
+
+        $stmt = $pdo->prepare(
+            "INSERT INTO site_settings (setting_key, setting_value, is_secret)
+             VALUES ('schema_version', '6', 0)
+             ON DUPLICATE KEY UPDATE setting_value = '6'"
+        );
+        $stmt->execute();
+
+        return true;
+    }
+
+    /**
      * Fast-path idempotent schema bootstrapper.
      * Normal requests do at most 1 tiny PK lookup on site_settings('schema_version').
      */
@@ -268,7 +314,7 @@ final class Database
 
         try {
             $ver = $pdo->query("SELECT setting_value FROM site_settings WHERE setting_key = 'schema_version' LIMIT 1")->fetchColumn();
-            if ($ver === '5') {
+            if ($ver === '6') {
                 self::$schemaEnsured = true;
                 return true;
             }
@@ -280,6 +326,7 @@ final class Database
         self::ensureMilestone8Schema($pdo);
         self::ensureAdminAndSettingsSchema($pdo);
         self::ensureCatalogTiersSchema($pdo);
+        self::ensureTotpSchema($pdo);
         self::$schemaEnsured = true;
         return true;
     }

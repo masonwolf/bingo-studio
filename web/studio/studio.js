@@ -50,6 +50,7 @@
 
   const state = {
     user: null,
+    pending2faChallengeToken: null,
     defaultCastAppId: '',
     studioAdConfig: { adsenseClient: '', adsenseSlot: '' },
     adSlotMounted: false,
@@ -2432,6 +2433,8 @@
     $('userPill').textContent = state.user.username;
     const adminBtn = $('btnOpenAdminPortal');
     if (adminBtn) adminBtn.style.display = isAdminUser() ? 'inline-flex' : 'none';
+    const setupBanner = $('studio2faSetupBanner');
+    if (setupBanner) setupBanner.style.display = (state.user && state.user.requires2faSetup) ? 'flex' : 'none';
     if (window.BingoBranding && window.BingoBranding.ready) {
       window.BingoBranding.ready.then(renderCompanionAppLinks).catch(() => {});
     } else {
@@ -2541,14 +2544,61 @@
         method: 'POST',
         body: { login: $('loginId').value.trim(), password: $('loginPw').value }
       });
-      state.user = res.user;
       $('loginPw').value = '';
+      if (res.requires2fa && res.challengeToken) {
+        state.pending2faChallengeToken = res.challengeToken;
+        $('authModeTabs').style.display = 'none';
+        $('loginForm').style.display = 'none';
+        $('registerForm').style.display = 'none';
+        $('studio2faVerifyForm').style.display = 'flex';
+        $('studio2faCodeInput').value = '';
+        setTimeout(() => $('studio2faCodeInput').focus(), 50);
+        return;
+      }
+      state.user = res.user;
       await enterStudio();
     } catch (err) {
       showAuthErr(err.message);
     } finally {
       $('btnLogin').disabled = false;
     }
+  });
+
+  $('studio2faVerifyForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    showAuthErr('');
+    const code = $('studio2faCodeInput').value.trim();
+    if (!state.pending2faChallengeToken || !code) {
+      return showAuthErr('Enter your 6-digit authentication code or recovery code.');
+    }
+    $('btnStudio2faVerify').disabled = true;
+    try {
+      const res = await Api.request('/auth/2fa/verify', {
+        method: 'POST',
+        body: { challengeToken: state.pending2faChallengeToken, code: code }
+      });
+      state.pending2faChallengeToken = null;
+      state.user = res.user;
+      $('studio2faCodeInput').value = '';
+      $('studio2faVerifyForm').style.display = 'none';
+      $('authModeTabs').style.display = 'flex';
+      $('loginForm').style.display = 'flex';
+      if (res.usedRecoveryCode) toast('Signed in with a one-time recovery code.', 'ok');
+      await enterStudio();
+    } catch (err) {
+      showAuthErr(err.message);
+    } finally {
+      $('btnStudio2faVerify').disabled = false;
+    }
+  });
+
+  $('btnStudio2faBack').addEventListener('click', () => {
+    state.pending2faChallengeToken = null;
+    $('studio2faCodeInput').value = '';
+    $('studio2faVerifyForm').style.display = 'none';
+    $('authModeTabs').style.display = 'flex';
+    $('loginForm').style.display = 'flex';
+    showAuthErr('');
   });
 
   $('registerForm').addEventListener('submit', async (e) => {
