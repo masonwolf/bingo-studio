@@ -1398,6 +1398,35 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                     startClaimVerificationQueue(code, poll.pendingClaims)
                 }
             }
+            .onFailure { err ->
+                if (err is ApiException && (err.statusCode == 404 || err.statusCode == 410) && _ui.value.activeSession?.code == code) {
+                    stopAllSessionLoops()
+                    _ui.update {
+                        it.copy(
+                            activeSession = null,
+                            activeSessions = it.activeSessions.filterNot { s -> s.code == code },
+                            sessionIssuedSeeds = emptyMap(),
+                            sessionSeedCounts = SeedCounts(paper = it.selectedLibrary?.paperSeeds?.size ?: 0),
+                            lobbyPlayers = emptyList(),
+                            roundWinners = emptyList(),
+                            hostPlayerToken = null,
+                            hostSeeds = emptyList(),
+                            hostWonSeeds = emptySet(),
+                            hostDaubedKeysBySeed = emptyMap(),
+                            playAlongEnabled = false,
+                            isPlayAlongPlaying = false,
+                            gamePaused = false,
+                            pauseOverlayVisible = false,
+                            activeClaimBanner = null,
+                            postBingoWinner = null,
+                            roundSummaryMode = false,
+                            showQrSheet = false
+                        )
+                    }
+                    pushFullCastSync()
+                    showToast("Game $code has ended.")
+                }
+            }
     }
 
     private fun startClaimVerificationQueue(code: String, initialClaims: List<PendingBingoClaim>) {

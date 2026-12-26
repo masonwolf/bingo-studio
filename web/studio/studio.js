@@ -2144,6 +2144,20 @@
         }
       }
     } catch (e) {
+      if (e && (e.status === 404 || e.status === 410) && state.activeSession && state.activeSession.code === code) {
+        stopAutoDrawTimer({ clearPause: true, resetRemaining: true });
+        state.activeSession = null;
+        state.hostSessions = state.hostSessions.filter((s) => s.code !== code);
+        state.lobbyPlayers = [];
+        state.lastLobbyPlayersSig = '';
+        state.sessionIssuedSeeds = {};
+        state.sessionSeedCounts = { paper: 0, mobile: 0, total: 0 };
+        renderPhoneCardsPanel();
+        renderSessionBanners();
+        syncTimedDrawsUi();
+        broadcastDisplayState();
+        toast('Game ' + code + ' has ended.', 'info');
+      }
       // ignore transient network errors
     } finally {
       lobbyPollBusy = false;
