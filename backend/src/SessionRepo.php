@@ -453,8 +453,57 @@ final class SessionRepo
         }
     }
 
+    private static function supersedeOlderActiveSessions(PDO $pdo): void
+    {
+        $sel = $pdo->query(
+            "SELECT DISTINCT s1.id, s1.code
+             FROM game_sessions s1
+             INNER JOIN game_sessions s2
+               ON s2.host_user_id = s1.host_user_id
+              AND s2.status = 'active'
+              AND s2.expires_at > UTC_TIMESTAMP()
+              AND s2.id > s1.id
+             WHERE s1.status = 'active'"
+        );
+        if ($sel === false) {
+            return;
+        }
+        $rows = $sel->fetchAll();
+        if (empty($rows)) {
+            return;
+        }
+        $ids = [];
+        $codes = [];
+        foreach ($rows as $r) {
+            $ids[] = (int)$r['id'];
+            $c = self::sanitizeCode((string)($r['code'] ?? ''));
+            if ($c !== null) {
+                $codes[] = $c;
+            }
+        }
+        if (!empty($ids)) {
+            $placeholders = implode(',', array_fill(0, count($ids), '?'));
+            $updClaims = $pdo->prepare(
+                "UPDATE session_bingo_claims
+                 SET status = 'superseded', resolved_at = UTC_TIMESTAMP()
+                 WHERE session_id IN ({$placeholders}) AND status IN ('pending', 'verifying')"
+            );
+            $updClaims->execute($ids);
+
+            $endStmt = $pdo->prepare(
+                "UPDATE game_sessions SET status = 'ended' WHERE id IN ({$placeholders})"
+            );
+            $endStmt->execute($ids);
+        }
+        foreach ($codes as $c) {
+            self::deleteLiveHeartbeat($c);
+            self::markDisplayEnded($c);
+        }
+    }
+
     public static function pruneExpired(PDO $pdo): void
     {
+        self::supersedeOlderActiveSessions($pdo);
         $sel = $pdo->query("SELECT code FROM game_sessions WHERE expires_at <= UTC_TIMESTAMP() OR status = 'ended'");
         $staleCodes = [];
         if ($sel !== false) {
@@ -959,7 +1008,7 @@ final class SessionRepo
             Http::json(400, ['ok' => false, 'error' => 'Please enter a valid 3-letter game code.']);
         }
         $stmt = $pdo->prepare(
-            "SELECT gs.code, gs.status, gs.started, gs.drawn_keys_json, gs.round_number, gs.card_price_cents, gs.max_cards_per_player,
+            "SELECT gs.id, gs.host_user_id, gs.code, gs.status, gs.started, gs.drawn_keys_json, gs.round_number, gs.card_price_cents, gs.max_cards_per_player,
                     (gs.expires_at <= UTC_TIMESTAMP()) AS is_expired,
                     gs.has_free_space AS session_has_free_space, l.name AS library_name, l.has_free_space AS library_has_free_space
              FROM game_sessions gs
@@ -980,6 +1029,21 @@ final class SessionRepo
             ]);
         }
         if ((string)($row['status'] ?? '') !== 'active' || !empty($row['is_expired'])) {
+            self::deleteLiveHeartbeat($code);
+            self::markDisplayEnded($code);
+            Http::json(410, [
+                'ok' => false,
+                'ended' => true,
+                'status' => 'ended',
+                'error' => 'This game session has ended.',
+            ]);
+        }
+        $supChk = $pdo->prepare(
+            "SELECT 1 FROM game_sessions WHERE host_user_id = :uid AND status = 'active' AND expires_at > UTC_TIMESTAMP() AND id > :id LIMIT 1"
+        );
+        $supChk->execute([':uid' => (int)$row['host_user_id'], ':id' => (int)$row['id']]);
+        if ($supChk->fetch() !== false) {
+            $pdo->prepare("UPDATE game_sessions SET status = 'ended' WHERE id = :id")->execute([':id' => (int)$row['id']]);
             self::deleteLiveHeartbeat($code);
             self::markDisplayEnded($code);
             Http::json(410, [
@@ -1054,6 +1118,23 @@ final class SessionRepo
             }
             if ((string)($row['status'] ?? '') !== 'active' || !empty($row['is_expired'])) {
                 $pdo->rollBack();
+                self::deleteLiveHeartbeat($code);
+                self::markDisplayEnded($code);
+                Http::json(410, [
+                    'ok' => false,
+                    'ended' => true,
+                    'status' => 'ended',
+                    'error' => 'This game session has ended.',
+                ]);
+            }
+
+            $supChk = $pdo->prepare(
+                "SELECT 1 FROM game_sessions WHERE host_user_id = :uid AND status = 'active' AND expires_at > UTC_TIMESTAMP() AND id > :id LIMIT 1"
+            );
+            $supChk->execute([':uid' => (int)$row['host_user_id'], ':id' => (int)$row['id']]);
+            if ($supChk->fetch() !== false) {
+                $pdo->prepare("UPDATE game_sessions SET status = 'ended' WHERE id = :id")->execute([':id' => (int)$row['id']]);
+                $pdo->commit();
                 self::deleteLiveHeartbeat($code);
                 self::markDisplayEnded($code);
                 Http::json(410, [
