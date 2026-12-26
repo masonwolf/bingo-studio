@@ -455,7 +455,21 @@ final class SessionRepo
 
     public static function pruneExpired(PDO $pdo): void
     {
-        $pdo->exec("DELETE FROM game_sessions WHERE expires_at < UTC_TIMESTAMP() OR status = 'ended'");
+        $sel = $pdo->query("SELECT code FROM game_sessions WHERE expires_at <= UTC_TIMESTAMP() OR status = 'ended'");
+        $staleCodes = [];
+        if ($sel !== false) {
+            foreach ($sel->fetchAll() as $r) {
+                $c = self::sanitizeCode((string)($r['code'] ?? ''));
+                if ($c !== null) {
+                    $staleCodes[] = $c;
+                }
+            }
+        }
+        $pdo->exec("DELETE FROM game_sessions WHERE expires_at <= UTC_TIMESTAMP() OR status = 'ended'");
+        foreach ($staleCodes as $c) {
+            self::deleteLiveHeartbeat($c);
+            self::markDisplayEnded($c);
+        }
     }
 
     private static function generateUniqueCode(PDO $pdo): string
@@ -628,7 +642,7 @@ final class SessionRepo
         try {
             $existing = null;
             if ($requestedCode !== null) {
-                $sel = $pdo->prepare('SELECT * FROM game_sessions WHERE code = :c AND host_user_id = :uid LIMIT 1 FOR UPDATE');
+                $sel = $pdo->prepare("SELECT * FROM game_sessions WHERE code = :c AND host_user_id = :uid AND status = 'active' LIMIT 1 FOR UPDATE");
                 $sel->execute([':c' => $requestedCode, ':uid' => $hostUserId]);
                 $row = $sel->fetch();
                 if (is_array($row)) {
@@ -945,17 +959,35 @@ final class SessionRepo
             Http::json(400, ['ok' => false, 'error' => 'Please enter a valid 3-letter game code.']);
         }
         $stmt = $pdo->prepare(
-            "SELECT gs.code, gs.started, gs.drawn_keys_json, gs.round_number, gs.card_price_cents, gs.max_cards_per_player,
+            "SELECT gs.code, gs.status, gs.started, gs.drawn_keys_json, gs.round_number, gs.card_price_cents, gs.max_cards_per_player,
+                    (gs.expires_at <= UTC_TIMESTAMP()) AS is_expired,
                     gs.has_free_space AS session_has_free_space, l.name AS library_name, l.has_free_space AS library_has_free_space
              FROM game_sessions gs
              INNER JOIN libraries l ON l.id = gs.library_id
-             WHERE gs.code = :c AND gs.status = 'active' AND gs.expires_at > UTC_TIMESTAMP()
+             WHERE gs.code = :c
              LIMIT 1"
         );
         $stmt->execute([':c' => $code]);
         $row = $stmt->fetch();
         if (!is_array($row)) {
-            Http::json(404, ['ok' => false, 'error' => 'Game code "' . $code . '" was not found. Double-check the code with the caller.']);
+            self::deleteLiveHeartbeat($code);
+            self::markDisplayEnded($code);
+            Http::json(404, [
+                'ok' => false,
+                'ended' => true,
+                'status' => 'ended',
+                'error' => 'Game code "' . $code . '" was not found or has ended.',
+            ]);
+        }
+        if ((string)($row['status'] ?? '') !== 'active' || !empty($row['is_expired'])) {
+            self::deleteLiveHeartbeat($code);
+            self::markDisplayEnded($code);
+            Http::json(410, [
+                'ok' => false,
+                'ended' => true,
+                'status' => 'ended',
+                'error' => 'This game session has ended.',
+            ]);
         }
         $drawnCount = self::countDrawnKeys(is_string($row['drawn_keys_json'] ?? null) ? $row['drawn_keys_json'] : null);
         $effectiveFreeSpace = self::resolveHasFreeSpace($row);
@@ -999,10 +1031,11 @@ final class SessionRepo
         $pdo->beginTransaction();
         try {
             $stmt = $pdo->prepare(
-                "SELECT gs.*, l.name AS library_name, gs.has_free_space AS session_has_free_space, l.has_free_space AS library_has_free_space, l.columns_json, l.template_json
+                "SELECT gs.*, (gs.expires_at <= UTC_TIMESTAMP()) AS is_expired,
+                        l.name AS library_name, gs.has_free_space AS session_has_free_space, l.has_free_space AS library_has_free_space, l.columns_json, l.template_json
                  FROM game_sessions gs
                  INNER JOIN libraries l ON l.id = gs.library_id
-                 WHERE gs.code = :c AND gs.status = 'active' AND gs.expires_at > UTC_TIMESTAMP()
+                 WHERE gs.code = :c
                  LIMIT 1
                  FOR UPDATE"
             );
@@ -1010,7 +1043,25 @@ final class SessionRepo
             $row = $stmt->fetch();
             if (!is_array($row)) {
                 $pdo->rollBack();
-                Http::json(404, ['ok' => false, 'error' => 'Game code "' . $code . '" was not found. Double-check the code with the caller.']);
+                self::deleteLiveHeartbeat($code);
+                self::markDisplayEnded($code);
+                Http::json(404, [
+                    'ok' => false,
+                    'ended' => true,
+                    'status' => 'ended',
+                    'error' => 'Game code "' . $code . '" was not found or has ended.',
+                ]);
+            }
+            if ((string)($row['status'] ?? '') !== 'active' || !empty($row['is_expired'])) {
+                $pdo->rollBack();
+                self::deleteLiveHeartbeat($code);
+                self::markDisplayEnded($code);
+                Http::json(410, [
+                    'ok' => false,
+                    'ended' => true,
+                    'status' => 'ended',
+                    'error' => 'This game session has ended.',
+                ]);
             }
 
             $sessionId = (int)$row['id'];

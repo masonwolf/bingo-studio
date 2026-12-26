@@ -536,7 +536,7 @@
           playerToken: currentPlayerToken
         })
       });
-      const data = await resp.json();
+      const data = await resp.json().catch(function () { return {}; });
       if (!resp.ok || !data || !data.ok || !data.claim) {
         claimSubmitting = false;
         if (resp.status === 400) {
@@ -1290,7 +1290,7 @@
 
   // ==================== JOIN & ISSUE FLOW (/api/v1/play/*) ====================
   async function fetchGameInfo(code) {
-    const resp = await fetch(apiUrl('/play/info?code=' + encodeURIComponent(code)), { cache: 'no-store' });
+    const resp = await fetch(apiUrl('/play/info?code=' + encodeURIComponent(code) + '&_=' + Date.now()), { cache: 'no-store' });
     const data = await resp.json().catch(function () { return {}; });
     if (!resp.ok || !data.ok || !data.info || isSessionEndedPayload(data) || isSessionEndedPayload(data.info)) {
       const error = new Error((data && data.error) || 'Could not find that game code.');
@@ -1323,7 +1323,7 @@
         playerToken: currentPlayerToken
       })
     });
-    const data = await resp.json();
+    const data = await resp.json().catch(function () { return {}; });
 
     if (data && data.started) {
       exitLandscapeFullscreen();
