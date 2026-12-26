@@ -1394,13 +1394,7 @@
   }
 
   // ==================== LIVE MYSQL SESSIONS & PHONE CARDS ====================
-  const MIN_PAID_PRICE_CENTS = 100; // $1.00 minimum when not free (Pro only)
-  const FEE_THRESHOLD_CENTS = 500;  // $0.00 platform fee up to $4.99; 10% at $5.00+
-
-  function calculatePlatformFeePerCardCents(cardPriceCents) {
-    if (cardPriceCents < FEE_THRESHOLD_CENTS || isOwnerUser()) return 0;
-    return Math.round(cardPriceCents * 0.10);
-  }
+  const MIN_PAID_PRICE_CENTS = 100; // $1.00 minimum when not free (authorized sellers only)
 
   function readPricingInputs(enforceMin) {
     let priceCents = 0;
@@ -1425,9 +1419,7 @@
     const callerSummaryEl = $('callerPricingSummaryText');
 
     if (policyEl) {
-      policyEl.textContent = isOwnerUser()
-        ? 'Owner account: $0.00 platform fee on your own games. Pro hosts pay $0.00 platform fee on digital cards up to $4.99 and 10% on cards priced $5.00+ ($1.00 min).'
-        : 'Free games are always free. Pro hosts can sell digital cards starting at $1.00: $0.00 platform fee up to $4.99, and 10% platform fee on cards priced $5.00 or more (plus standard Stripe processing).';
+      policyEl.textContent = "Free games are always free. Authorized card sellers can charge for digital phone cards in $0.25 increments via the site's Stripe gateway (standard Stripe processing applies).";
     }
 
     if (el) {
@@ -1446,17 +1438,7 @@
           : ('Free ($0.00) — each phone automatically receives ' + p.maxCardsPerPlayer + ' cards. No fees.');
       } else {
         el.className = 'status-banner info';
-        const fee = calculatePlatformFeePerCardCents(p.cardPriceCents);
-        const hostShare = Math.max(0, p.cardPriceCents - fee);
-        let feeText;
-        if (isOwnerUser()) {
-          feeText = 'Owner account: $0.00 platform fee';
-        } else if (fee === 0) {
-          feeText = '$0.00 platform fee (under $5.00) · Host keeps 100% before Stripe processing';
-        } else {
-          feeText = 'Platform fee: ' + formatUsdCents(fee) + '/card (10% at $5.00+) · Host receives ' + formatUsdCents(hostShare) + '/card before Stripe processing';
-        }
-        el.textContent = 'Paid (' + formatUsdCents(p.cardPriceCents) + ' / card · up to ' + p.maxCardsPerPlayer + ' card' + (p.maxCardsPerPlayer === 1 ? '' : 's') + '/phone) — ' + feeText + '.';
+        el.textContent = 'Paid (' + formatUsdCents(p.cardPriceCents) + ' / card · up to ' + p.maxCardsPerPlayer + ' card' + (p.maxCardsPerPlayer === 1 ? '' : 's') + '/phone) — processed via the site\'s Stripe gateway (standard Stripe processing applies).';
       }
     }
 
