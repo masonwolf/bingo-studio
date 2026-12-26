@@ -129,6 +129,7 @@ class MainActivity : AppCompatActivity() {
                         cast = cast,
                         onRefresh = vm::refreshLibrariesAndSessions,
                         onOpenLibrary = { vm.openLibrary(it) },
+                        onSwitchSessionToLibrary = vm::switchSessionToLibrary,
                         onResumeSession = vm::resumeSessionFromBanner,
                         onEndSession = vm::endSession,
                         onOpenCatalog = vm::openCatalogSheet,

@@ -2334,6 +2334,43 @@ final class SessionRepo
             }
 
             $sid = (int)$sess['id'];
+            $currentLibId = (int)$sess['library_id'];
+            $targetLibId = $currentLibId;
+            $effectiveFreeSpace = self::resolveHasFreeSpace($sess);
+            $switchingLibrary = false;
+            $newLib = null;
+
+            if (array_key_exists('libraryId', $body) && $body['libraryId'] !== null && (int)$body['libraryId'] > 0) {
+                $requestedLibId = (int)$body['libraryId'];
+                if ($requestedLibId !== $currentLibId) {
+                    $newLib = LibraryRepo::getForUser($pdo, $hostUserId, $requestedLibId);
+                    if ($newLib === null) {
+                        $pdo->rollBack();
+                        Http::json(404, ['ok' => false, 'error' => 'Target library not found.']);
+                    }
+                    $newItemCount = count($newLib['items'] ?? []);
+                    if (array_key_exists('hasFreeSpace', $body) && $body['hasFreeSpace'] !== null) {
+                        $effectiveFreeSpace = !empty($body['hasFreeSpace']);
+                    } else {
+                        $effectiveFreeSpace = !empty($newLib['hasFreeSpace']);
+                    }
+                    if ($newItemCount < 25) {
+                        $effectiveFreeSpace = true;
+                    }
+                    $minRequired = $effectiveFreeSpace ? 24 : 25;
+                    if ($newItemCount < $minRequired) {
+                        $pdo->rollBack();
+                        Http::json(400, ['ok' => false, 'error' => "Target library needs at least {$minRequired} items to start a round."]);
+                    }
+                    $targetLibId = $requestedLibId;
+                    $switchingLibrary = true;
+                }
+            }
+
+            if (!$switchingLibrary && array_key_exists('hasFreeSpace', $body) && $body['hasFreeSpace'] !== null) {
+                $effectiveFreeSpace = !empty($body['hasFreeSpace']);
+            }
+
             $newRound = max(1, (int)($sess['round_number'] ?? 1)) + 1;
             $showQrLobby = array_key_exists('showQrLobby', $body)
                 ? (!empty($body['showQrLobby']) ? 1 : 0)
@@ -2347,7 +2384,9 @@ final class SessionRepo
 
             $upd = $pdo->prepare(
                 "UPDATE game_sessions
-                 SET round_number = :rnd,
+                 SET library_id = :lid,
+                     has_free_space = :hfs,
+                     round_number = :rnd,
                      started = 0,
                      started_at = NULL,
                      drawn_keys_json = '[]',
@@ -2358,12 +2397,30 @@ final class SessionRepo
                  WHERE id = :id"
             );
             $upd->execute([
+                ':lid' => $targetLibId,
+                ':hfs' => $effectiveFreeSpace ? 1 : 0,
                 ':rnd' => $newRound,
                 ':qr' => $showQrLobby,
                 ':pa' => $playAlong,
                 ':ad' => $autoDraw,
                 ':id' => $sid,
             ]);
+
+            if ($switchingLibrary && is_array($newLib)) {
+                $delPaper = $pdo->prepare("DELETE FROM session_issued_seeds WHERE session_id = :sid AND source = 'paper'");
+                $delPaper->execute([':sid' => $sid]);
+                if (!empty($newLib['paperSeeds'])) {
+                    $insSeed = $pdo->prepare(
+                        "INSERT IGNORE INTO session_issued_seeds (session_id, seed, source) VALUES (:sid, :seed, 'paper')"
+                    );
+                    foreach ($newLib['paperSeeds'] as $pSeed) {
+                        $sInt = (int)$pSeed;
+                        if ($sInt > 0) {
+                            $insSeed->execute([':sid' => $sid, ':seed' => $sInt]);
+                        }
+                    }
+                }
+            }
 
             $sup = $pdo->prepare(
                 "UPDATE session_bingo_claims

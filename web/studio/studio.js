@@ -1557,6 +1557,15 @@
         bannerSess.drawnCount + ' drawn · ' + mCnt + ' phone card' + (mCnt === 1 ? '' : 's') +
         ' · ' + (bannerSess.started ? 'In Progress' : 'Open for Joins');
       $('btnCallerResumeSession').textContent = isOtherLib ? '▶ Switch & Resume' : '▶ Resume Session';
+      const btnSwitchGame = $('btnCallerSwitchActiveGame');
+      if (btnSwitchGame) {
+        if (isOtherLib && lib) {
+          btnSwitchGame.style.display = 'inline-flex';
+          btnSwitchGame.textContent = '🔄 Switch Game ' + bannerSess.code + ' to This Library (New Round)';
+        } else {
+          btnSwitchGame.style.display = 'none';
+        }
+      }
     } else {
       callerBanner.style.display = 'none';
     }
@@ -3902,6 +3911,61 @@
     const sess = state.hostSessions.find((s) => s.code === code);
     if (sess) await attachSession(sess, { switchToCaller: false });
   });
+  const btnCallerSwitchActiveGame = $('btnCallerSwitchActiveGame');
+  if (btnCallerSwitchActiveGame) {
+    btnCallerSwitchActiveGame.addEventListener('click', async () => {
+      const code = $('callerResumeBanner').dataset.code;
+      const lib = getActiveLib();
+      const bannerSess = state.hostSessions.find((s) => s.code === code);
+      if (!code || !lib || !bannerSess) return;
+      const nextRound = Math.max(1, Number(bannerSess.roundNumber || 1)) + 1;
+      const ok = window.confirm(
+        'Switch Game ' + code + ' to "' + lib.name + '"?\n\n' +
+        'Starts Round ' + nextRound + ' on the same Game Code — connected players will automatically receive fresh cards from the new library.'
+      );
+      if (!ok) return;
+      try {
+        const res = await Api.request('/sessions/' + encodeURIComponent(code) + '/new-round', {
+          method: 'POST',
+          body: JSON.stringify({
+            libraryId: lib.id,
+            hasFreeSpace: getEffectiveSessionFreeSpace(lib)
+          })
+        });
+        const updatedSess = (res && res.session) ? res.session : Object.assign({}, bannerSess, {
+          libraryId: lib.id,
+          libraryName: lib.name,
+          roundNumber: nextRound,
+          started: false,
+          drawnCount: 0,
+          drawnKeys: []
+        });
+        const idx = state.hostSessions.findIndex((s) => s.code === code);
+        if (idx >= 0) {
+          state.hostSessions[idx] = Object.assign({}, state.hostSessions[idx], updatedSess);
+        }
+        state.activeSession = Object.assign({}, updatedSess);
+        state.sessionHasFreeSpace = typeof updatedSess.hasFreeSpace === 'boolean'
+          ? updatedSess.hasFreeSpace
+          : getEffectiveSessionFreeSpace(lib);
+        state.drawnKeys = [];
+        state.overlayState = null;
+        state.sessionSeedCounts = updatedSess.seedCounts || { paper: (lib.paperSeeds || []).length, mobile: 0, total: (lib.paperSeeds || []).length };
+        clearVerification();
+        saveLocalStudioState();
+        renderLibraryTab();
+        syncDesignerControls();
+        renderCallerTab();
+        renderPhoneCardsPanel();
+        renderSessionBanners();
+        broadcastDisplayState();
+        await refreshActiveSessionLedger();
+        toast('Game ' + code + ' switched to ' + lib.name + ' — Round ' + (updatedSess.roundNumber || nextRound), 'ok');
+      } catch (err) {
+        toast('Could not switch game library: ' + (err.message || err), 'err');
+      }
+    });
+  }
   $('btnCallerEndBannerSession').addEventListener('click', () => {
     const code = $('callerResumeBanner').dataset.code;
     if (code) endSessionByCode(code, false);

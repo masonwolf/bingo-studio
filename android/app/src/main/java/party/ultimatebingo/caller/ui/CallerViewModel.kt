@@ -488,6 +488,83 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun switchLibraryFromRoundSummary() = backToLibraries()
 
+    fun switchSessionToLibrary(library: BingoLibrary, session: GameSession) {
+        stopAllSessionLoops()
+        val showQr = _ui.value.showQrLobby
+        val isFree = _ui.value.displaySettings.cardPriceCents == 0 && session.cardPriceCents == 0
+        val playAlong = _ui.value.playAlongEnabled && isFree
+        val autoSec = _ui.value.autoDrawSeconds
+        val effectiveFree = if (library.items.size < 25) true else library.hasFreeSpace
+
+        viewModelScope.launch {
+            _ui.update { it.copy(busy = true) }
+            runCatching {
+                api.startNewRound(
+                    code = session.code,
+                    showQrLobby = showQr,
+                    playAlongEnabled = playAlong,
+                    autoDrawSeconds = autoSec,
+                    libraryId = library.id,
+                    hasFreeSpace = effectiveFree
+                )
+            }.onSuccess { updatedSess ->
+                tokenStore.saveLocalDraws(library.id, emptyList())
+                hostExitedSessionCode = null
+                val casting = castState.value.connected
+                val updatedSessions = _ui.value.activeSessions.map {
+                    if (it.code == updatedSess.code) updatedSess else it
+                }
+                _ui.update {
+                    it.copy(
+                        busy = false,
+                        screen = AppScreen.CALLER,
+                        selectedLibrary = library,
+                        activeSession = updatedSess,
+                        activeSessions = updatedSessions,
+                        roundNumber = updatedSess.roundNumber,
+                        drawnKeys = emptyList(),
+                        sessionIssuedSeeds = emptyMap(),
+                        sessionSeedCounts = updatedSess.seedCounts,
+                        sessionHasFreeSpace = if (library.items.size < 25) true else updatedSess.hasFreeSpace,
+                        hostPlayerToken = null,
+                        hostSeeds = emptyList(),
+                        hostWonSeeds = emptySet(),
+                        hostDaubedKeysBySeed = emptyMap(),
+                        hostLastClaimedDraw = -1,
+                        postBingoWinner = null,
+                        activeClaimBanner = null,
+                        roundSummaryMode = false,
+                        gamePaused = false,
+                        pauseOverlayVisible = false,
+                        isPlayAlongPlaying = false,
+                        verifyResult = null,
+                        showFlashboard = !casting,
+                        showHistory = false,
+                        showQrSheet = false,
+                        showPaperVerifier = false,
+                        lobbyPlayers = emptyList(),
+                        roundWinners = emptyList(),
+                        playAlongEnabled = playAlong,
+                        timedDrawsEnabled = playAlong,
+                        autoDrawRunning = false,
+                        autoDrawRemainingSec = autoSec,
+                        castDisconnectBanner = null
+                    )
+                }
+                pushFullCastSync()
+                startLedgerPolling(updatedSess.code)
+                startSessionPolling(updatedSess.code)
+                if (playAlong) {
+                    joinHostForPlayAlong(updatedSess.code)
+                }
+                showToast("Game ${updatedSess.code} switched to ${library.name} — Round ${updatedSess.roundNumber}")
+            }.onFailure { e ->
+                _ui.update { it.copy(busy = false) }
+                showToast(e.message ?: "Could not switch game library.")
+            }
+        }
+    }
+
     // ==================== LIVE CALLER ACTIONS ====================
     fun drawNext(): Boolean {
         val lib = _ui.value.selectedLibrary ?: return false

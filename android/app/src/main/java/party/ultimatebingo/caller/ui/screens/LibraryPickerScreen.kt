@@ -90,6 +90,7 @@ fun LibraryPickerScreen(
     cast: CastUiState,
     onRefresh: () -> Unit,
     onOpenLibrary: (BingoLibrary) -> Unit,
+    onSwitchSessionToLibrary: (BingoLibrary, GameSession) -> Unit,
     onResumeSession: (GameSession) -> Unit,
     onEndSession: (String) -> Unit,
     onOpenCatalog: () -> Unit,
@@ -99,6 +100,7 @@ fun LibraryPickerScreen(
 ) {
     var pendingEndCode by remember { mutableStateOf<String?>(null) }
     var pendingImportPack by remember { mutableStateOf<CatalogPackSummary?>(null) }
+    var pendingSwitchTarget by remember { mutableStateOf<Pair<BingoLibrary, GameSession>?>(null) }
 
     Scaffold(
         containerColor = BingoColors.Bg,
@@ -231,7 +233,14 @@ fun LibraryPickerScreen(
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { onOpenLibrary(lib) },
+                        .clickable {
+                            val otherSession = ui.activeSessions.firstOrNull { it.libraryId != lib.id }
+                            if (otherSession != null) {
+                                pendingSwitchTarget = lib to otherSession
+                            } else {
+                                onOpenLibrary(lib)
+                            }
+                        },
                     colors = CardDefaults.cardColors(containerColor = BingoColors.Card),
                     shape = RoundedCornerShape(14.dp)
                 ) {
@@ -264,6 +273,35 @@ fun LibraryPickerScreen(
                 }
             }
         }
+    }
+
+    // Switch Active Session Library Confirmation
+    pendingSwitchTarget?.let { (lib, sess) ->
+        AlertDialog(
+            onDismissRequest = { pendingSwitchTarget = null },
+            title = { Text("Switch Active Game (${sess.code})?") },
+            text = {
+                Text(
+                    "Game ${sess.code} is live on \"${sess.libraryName}\". Switch it to \"${lib.name}\" (starts Round ${sess.roundNumber + 1} with fresh cards for players) or open without switching?"
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    pendingSwitchTarget = null
+                    onSwitchSessionToLibrary(lib, sess)
+                }) {
+                    Text("Switch Active Game (${sess.code})")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    pendingSwitchTarget = null
+                    onOpenLibrary(lib)
+                }) {
+                    Text("Open Without Switching")
+                }
+            }
+        )
     }
 
     // End Session Confirmation
