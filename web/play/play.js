@@ -1599,7 +1599,7 @@
     dom.buyPaymentNotice.classList.remove('highlighted');
     dom.buyPaymentNotice.textContent = 'Starting secure checkout…';
     try {
-      const resp = await fetch(API_BASE + '/play/checkout', {
+      const resp = await fetch(apiUrl('/play/checkout'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1802,9 +1802,9 @@
       while (Date.now() < deadline) {
         try {
           const resp = await fetch(
-            API_BASE + '/play/order-status?code=' + encodeURIComponent(urlCode) +
+            apiUrl('/play/order-status?code=' + encodeURIComponent(urlCode) +
             '&orderId=' + encodeURIComponent(String(checkoutOrderId)) +
-            '&playerToken=' + encodeURIComponent(currentPlayerToken)
+            '&playerToken=' + encodeURIComponent(currentPlayerToken))
           );
           const data = await resp.json().catch(function () { return {}; });
           if (resp.ok && data.status === 'paid' && Array.isArray(data.seeds) && data.seeds.length > 0) {

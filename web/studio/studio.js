@@ -1895,10 +1895,42 @@
     syncSessionProgress();
   }
 
-  function handleResetGame(skipConfirm) {
+  async function handleResetGame(skipConfirm) {
     if (!skipConfirm && state.drawnKeys.length > 0 && !window.confirm('Start a new game and clear all drawn labels?')) {
       return;
     }
+    const lib = getActiveLib();
+    const activeSess = (!skipConfirm && state.activeSession && lib && Number(state.activeSession.libraryId) === Number(lib.id))
+      ? state.activeSession
+      : null;
+
+    if (activeSess && activeSess.code) {
+      try {
+        const res = await Api.request('/sessions/' + encodeURIComponent(activeSess.code) + '/new-round', {
+          method: 'POST',
+          body: JSON.stringify({})
+        });
+        if (res && res.session) {
+          state.activeSession = Object.assign({}, state.activeSession, res.session);
+          const idx = state.hostSessions.findIndex((s) => s.code === activeSess.code);
+          if (idx >= 0) {
+            state.hostSessions[idx] = Object.assign({}, state.hostSessions[idx], res.session);
+          }
+        }
+        state.drawnKeys = [];
+        state.overlayState = null;
+        clearVerification();
+        renderCallerTab();
+        broadcastDisplayState();
+        const roundNum = state.activeSession && state.activeSession.roundNumber ? state.activeSession.roundNumber : null;
+        toast(roundNum ? ('Started Round ' + roundNum + ' — player cards cleared.') : 'Started a fresh game.', 'ok');
+        return;
+      } catch (err) {
+        toast('Could not start new round on server: ' + (err.message || err), 'err');
+        return;
+      }
+    }
+
     state.drawnKeys = [];
     state.overlayState = null;
     clearVerification();
