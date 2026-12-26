@@ -633,9 +633,11 @@
       }),
       overlayState: state.overlayState ? {
         status: state.overlayState.type,
+        playerName: state.overlayState.playerName || '',
         seed: state.overlayState.seed,
         linesText: state.overlayState.linesText || '',
-        detailText: state.overlayState.detailText || ''
+        detailText: state.overlayState.detailText || '',
+        winningCards: Array.isArray(state.overlayState.winningCards) ? state.overlayState.winningCards : []
       } : null
     };
   }
@@ -1926,6 +1928,198 @@
   }
 
   let lobbyPollBusy = false;
+  const resolvingClaimIds = new Set();
+  let autoDismissOverlayTimerId = null;
+
+  function clearAutoDismissOverlayTimer() {
+    if (autoDismissOverlayTimerId !== null) {
+      clearTimeout(autoDismissOverlayTimerId);
+      autoDismissOverlayTimerId = null;
+    }
+  }
+
+  function dismissOverlayAndResumeTimer() {
+    clearAutoDismissOverlayTimer();
+    state.overlayState = null;
+    const btn = $('btnDismissOverlay');
+    if (btn) btn.style.display = 'none';
+    if (state.autoDrawWasRunningBeforeOverlay && state.timedDrawsEnabled && !state.isPaused && getCurrentRemainingItemsCount() > 0) {
+      state.autoDrawWasRunningBeforeOverlay = false;
+      startAutoDrawTimer({ resetFull: false, skipBroadcast: true });
+    }
+    if (Cast && Cast.isConnected()) {
+      Cast.sendMessage('VERIFY_OVERLAY', { status: 'clear' });
+    }
+    syncTimedDrawsUi();
+    broadcastDisplayState();
+  }
+
+  async function handleIncomingBingoClaim(code, claim) {
+    if (!claim || !claim.id) return;
+    const claimId = Number(claim.id);
+    if (!claimId || resolvingClaimIds.has(claimId)) return;
+    if (!state.activeSession || state.activeSession.code !== code) return;
+    const lib = getActiveLib();
+    if (!lib) return;
+
+    resolvingClaimIds.add(claimId);
+    clearAutoDismissOverlayTimer();
+
+    // Immediately pause Timed Draws while verifying/displaying the claim
+    if (state.autoDrawRunning) {
+      state.timerRemainingMs = getCurrentTimerRemainingMs();
+      state.autoDrawWasRunningBeforeOverlay = true;
+      clearAutoDrawTick();
+      state.autoDrawRunning = false;
+      state.autoDrawNextAtMs = 0;
+      syncTimedDrawsUi();
+    }
+
+    const playerName = String(claim.displayName || 'Player').trim() || 'Player';
+    const items = lib.items || [];
+    const drawnSet = new Set(state.drawnKeys);
+    const freeSpace = getEffectiveSessionFreeSpace(lib);
+    const freeText = (lib.template && lib.template.freeText) || 'FREE';
+
+    const alreadyWonSet = new Set(
+      (Array.isArray(claim.wonSeeds) ? claim.wonSeeds : [])
+        .map((n) => Number(n))
+        .filter((n) => n > 0)
+    );
+    const rawSeeds = Array.isArray(claim.cardSeeds)
+      ? claim.cardSeeds
+      : (Array.isArray(claim.seeds) ? claim.seeds : []);
+    const allPlayerSeeds = (Array.isArray(claim.allSeeds) && claim.allSeeds.length > 0 ? claim.allSeeds : rawSeeds)
+      .map((n) => Number(n))
+      .filter((n) => n > 0);
+    const seedsToCheck = rawSeeds
+      .map((n) => Number(n))
+      .filter((n) => n > 0 && !alreadyWonSet.has(n));
+
+    const winningCards = [];
+    for (let i = 0; i < seedsToCheck.length; i++) {
+      const seed = seedsToCheck[i];
+      try {
+        const check = Core.verifyCardBingo(items, seed, drawnSet, {
+          freeSpace: freeSpace,
+          freeText: freeText
+        });
+        if (check && check.hasBingo) {
+          const cardIdx = allPlayerSeeds.indexOf(seed);
+          const cardNumber = (cardIdx >= 0 ? cardIdx : winningCards.length) + 1;
+          const cardLines = (check.winningLines || []).map((l) => l.name).join(', ');
+          winningCards.push({
+            seed: seed,
+            linesText: cardLines,
+            cardNumber: cardNumber
+          });
+        }
+      } catch (e) {
+        // ignore single bad seed
+      }
+    }
+
+    const hasWin = winningCards.length > 0;
+    const firstWin = hasWin ? winningCards[0] : null;
+    const linesText = hasWin
+      ? (winningCards.length === 1
+          ? firstWin.linesText
+          : winningCards.map((wc) => wc.linesText ? ('Card ' + wc.cardNumber + ': ' + wc.linesText) : ('Card ' + wc.cardNumber)).join(' · '))
+      : '';
+
+    const resolveBody = hasWin
+      ? {
+          claimId: claimId,
+          result: 'bingo',
+          winningSeed: firstWin.seed,
+          winningDetail: linesText,
+          winningCards: winningCards,
+          supersedeRemaining: false
+        }
+      : {
+          claimId: claimId,
+          result: 'no_bingo',
+          supersedeRemaining: false
+        };
+
+    try {
+      await Api.request('/sessions/' + encodeURIComponent(code) + '/claims/resolve', {
+        method: 'POST',
+        body: resolveBody
+      });
+    } catch (err) {
+      toast('Could not resolve BINGO claim on server: ' + (err && err.message ? err.message : err), 'err');
+    }
+
+    if (!state.activeSession || state.activeSession.code !== code) return;
+
+    if (hasWin) {
+      const detailText = winningCards.length > 1
+        ? linesText
+        : (linesText ? ('Card #' + firstWin.seed + ' · ' + linesText) : ('Card #' + firstWin.seed));
+      state.overlayState = {
+        type: 'bingo',
+        status: 'bingo',
+        playerName: playerName,
+        seed: firstWin.seed,
+        linesText: linesText,
+        detailText: detailText,
+        winningCards: winningCards,
+        ts: Date.now()
+      };
+      const btn = $('btnDismissOverlay');
+      if (btn) btn.style.display = 'inline-flex';
+      syncTimedDrawsUi();
+      broadcastDisplayState();
+      if (Cast && Cast.isConnected()) {
+        Cast.sendMessage('VERIFY_OVERLAY', {
+          status: 'bingo',
+          playerName: playerName,
+          seed: firstWin.seed,
+          linesText: linesText,
+          detailText: detailText,
+          winningCards: winningCards
+        });
+      }
+      toast('🏆 BINGO! ' + playerName + ' won!', 'ok');
+    } else {
+      const firstSeed = seedsToCheck.length > 0 ? seedsToCheck[0] : null;
+      const notYetDetail = 'Not a valid Bingo yet';
+      state.overlayState = {
+        type: 'no-bingo',
+        status: 'no-bingo',
+        playerName: playerName,
+        seed: firstSeed,
+        linesText: '',
+        detailText: notYetDetail,
+        winningCards: [],
+        ts: Date.now()
+      };
+      const btn = $('btnDismissOverlay');
+      if (btn) btn.style.display = 'inline-flex';
+      syncTimedDrawsUi();
+      broadcastDisplayState();
+      if (Cast && Cast.isConnected()) {
+        Cast.sendMessage('VERIFY_OVERLAY', {
+          status: 'no-bingo',
+          playerName: playerName,
+          seed: firstSeed,
+          linesText: '',
+          detailText: notYetDetail,
+          winningCards: []
+        });
+      }
+      toast('Not yet — ' + playerName, 'warn');
+      clearAutoDismissOverlayTimer();
+      autoDismissOverlayTimerId = setTimeout(() => {
+        autoDismissOverlayTimerId = null;
+        if (state.overlayState && state.overlayState.type === 'no-bingo' && state.overlayState.playerName === playerName) {
+          dismissOverlayAndResumeTimer();
+        }
+      }, 4500);
+    }
+  }
+
   async function refreshActiveSessionPlayers() {
     if (lobbyPollBusy || !state.user || !state.activeSession) return;
     const lib = getActiveLib();
@@ -1941,6 +2135,13 @@
         state.lobbyPlayers = list;
         state.lastLobbyPlayersSig = sig;
         broadcastDisplayState();
+      }
+      const pending = Array.isArray(res && res.pendingClaims) ? res.pendingClaims : [];
+      if (pending.length > 0 && !(state.overlayState && state.overlayState.type === 'bingo')) {
+        const nextClaim = pending.find((c) => c && c.id && !resolvingClaimIds.has(Number(c.id)));
+        if (nextClaim) {
+          await handleIncomingBingoClaim(code, nextClaim);
+        }
       }
     } catch (e) {
       // ignore transient network errors
@@ -2204,6 +2405,8 @@
       return;
     }
     stopAutoDrawTimer({ clearPause: true, resetRemaining: true });
+    clearAutoDismissOverlayTimer();
+    resolvingClaimIds.clear();
     const lib = getActiveLib();
     const activeSess = (!skipConfirm && state.activeSession && lib && Number(state.activeSession.libraryId) === Number(lib.id))
       ? state.activeSession
@@ -2251,16 +2454,7 @@
     $('verifyVerdict').style.display = 'none';
     $('verifyGridWrap').style.display = 'none';
     if (state.overlayState) {
-      state.overlayState = null;
-      $('btnDismissOverlay').style.display = 'none';
-      if (state.autoDrawWasRunningBeforeOverlay && state.timedDrawsEnabled && !state.isPaused && getCurrentRemainingItemsCount() > 0) {
-        state.autoDrawWasRunningBeforeOverlay = false;
-        startAutoDrawTimer({ resetFull: false, skipBroadcast: true });
-      }
-      if (Cast && Cast.isConnected()) {
-        Cast.sendMessage('VERIFY_OVERLAY', { status: 'clear' });
-      }
-      broadcastDisplayState();
+      dismissOverlayAndResumeTimer();
     }
   }
 
@@ -2343,6 +2537,7 @@
     $('verifyGridWrap').style.display = 'block';
 
     if (o.triggerOverlay) {
+      clearAutoDismissOverlayTimer();
       if (state.autoDrawRunning) {
         state.timerRemainingMs = getCurrentTimerRemainingMs();
         state.autoDrawWasRunningBeforeOverlay = true;
@@ -4273,19 +4468,7 @@
   $('btnDrawNext').addEventListener('click', handleDrawNext);
   $('btnUndoDraw').addEventListener('click', handleUndoDraw);
   $('btnResetGame').addEventListener('click', () => handleResetGame(false));
-  $('btnDismissOverlay').addEventListener('click', () => {
-    state.overlayState = null;
-    $('btnDismissOverlay').style.display = 'none';
-    if (state.autoDrawWasRunningBeforeOverlay && state.timedDrawsEnabled && !state.isPaused && getCurrentRemainingItemsCount() > 0) {
-      state.autoDrawWasRunningBeforeOverlay = false;
-      startAutoDrawTimer({ resetFull: false, skipBroadcast: true });
-    }
-    if (Cast && Cast.isConnected()) {
-      Cast.sendMessage('VERIFY_OVERLAY', { status: 'clear' });
-    }
-    syncTimedDrawsUi();
-    broadcastDisplayState();
-  });
+  $('btnDismissOverlay').addEventListener('click', dismissOverlayAndResumeTimer);
   $('btnVerifyCard').addEventListener('click', () => runCardVerification($('verifySeedInput').value, false, { triggerOverlay: true }));
   $('verifySeedInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') runCardVerification($('verifySeedInput').value, false, { triggerOverlay: true }); });
   $('btnClearVerify').addEventListener('click', clearVerification);
