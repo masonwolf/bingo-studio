@@ -1102,41 +1102,79 @@
     }
   });
 
-  async function downloadExportZip(ids) {
-    const headers = { 'Content-Type': 'application/json' };
-    if (state.csrfToken) headers['X-CSRF-Token'] = state.csrfToken;
-    const resp = await fetch(API_BASE + '/admin/catalog/export', {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers,
-      body: JSON.stringify({ packIds: ids })
-    });
-    if (!resp.ok) {
-      const data = await resp.json().catch(() => ({}));
-      throw new Error(data.error || ('Export failed (' + resp.status + ')'));
+  let exportInProgress = false;
+
+  function showExportBusy(packCount) {
+    const msg = $('exportProgressMsg');
+    if (msg) {
+      msg.textContent =
+        'Building your .zip archive for ' +
+        packCount +
+        ' pack(s). Your download will start automatically when ready — please wait.';
     }
-    const blob = await resp.blob();
-    const disp = resp.headers.get('Content-Disposition') || '';
-    const m = disp.match(/filename="?([^"]+)"?/i);
-    const filename = m ? m[1] : 'bingo-packs-export.zip';
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    toast('Exported ' + filename, 'ok');
+    const modal = $('exportProgressModal');
+    if (modal) modal.style.display = 'flex';
+    const btn = $('btnCatExportZip');
+    if (btn) btn.disabled = true;
+  }
+
+  function hideExportBusy() {
+    const modal = $('exportProgressModal');
+    if (modal) modal.style.display = 'none';
+    const btn = $('btnCatExportZip');
+    if (btn) btn.disabled = state.selectedPackIds.size === 0;
+  }
+
+  async function downloadExportZip(ids) {
+    if (exportInProgress) return;
+    exportInProgress = true;
+    showExportBusy(ids.length);
+    try {
+      const headers = { 'Content-Type': 'application/json' };
+      if (state.csrfToken) headers['X-CSRF-Token'] = state.csrfToken;
+      const resp = await fetch(API_BASE + '/admin/catalog/export', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers,
+        body: JSON.stringify({ packIds: ids })
+      });
+      if (!resp.ok) {
+        const data = await resp.json().catch(() => ({}));
+        throw new Error(data.error || ('Export failed (' + resp.status + ')'));
+      }
+      const blob = await resp.blob();
+      const disp = resp.headers.get('Content-Disposition') || '';
+      const m = disp.match(/filename="?([^"]+)"?/i);
+      const filename = m ? m[1] : 'bingo-packs-export.zip';
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      toast('Archive ready — download started.', 'ok');
+    } catch (err) {
+      toast(err.message, 'err');
+    } finally {
+      exportInProgress = false;
+      hideExportBusy();
+    }
   }
 
   $('btnCatExportZip').addEventListener('click', async () => {
+    if (exportInProgress) return;
     const ids = Array.from(state.selectedPackIds);
     if (!ids.length) return;
+    exportInProgress = true;
+    showExportBusy(ids.length);
     try {
       const dry = await api('/admin/catalog/export', { method: 'POST', body: { packIds: ids, dryRun: true } });
       const mb = (dry.totalBytes || 0) / (1024 * 1024);
       if (mb > 100) {
+        exportInProgress = false;
+        hideExportBusy();
         openConfirm(
           'Large Export (' + mb.toFixed(0) + ' MB)',
           'This export contains ' + dry.packCount + ' pack(s) totaling approximately ' + mb.toFixed(1) + ' MB. Continue downloading?',
@@ -1145,9 +1183,12 @@
           false
         );
       } else {
+        exportInProgress = false;
         await downloadExportZip(ids);
       }
     } catch (err) {
+      exportInProgress = false;
+      hideExportBusy();
       toast(err.message, 'err');
     }
   });

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Ultimate Bingo — Admin Portal</title>
   <link rel="icon" type="image/svg+xml" href="../favicon.svg?v=1" />
-  <link rel="stylesheet" href="admin.css?v=6" />
+  <link rel="stylesheet" href="admin.css?v=7" />
   <script src="../shared/branding.js?v=3"></script>
 </head>
 <body>
@@ -819,9 +819,18 @@
     </div>
   </div>
 
+  <!-- Export Archive Busy / Spinner Modal -->
+  <div id="exportProgressModal" class="modal-backdrop" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="exportProgressTitle">
+    <div class="modal-card export-busy-card">
+      <div class="export-spinner" aria-hidden="true"></div>
+      <h3 id="exportProgressTitle" style="margin:0 0 8px;">Preparing Pack Archive…</h3>
+      <p id="exportProgressMsg" class="muted" style="margin:0; font-size:13px; line-height:1.5;">Building your .zip archive. Your download will start automatically when ready — please wait.</p>
+    </div>
+  </div>
+
   <div id="toastStack" class="toast-stack" aria-live="polite"></div>
 
   <script src="../shared/qr.js?v=1"></script>
-  <script src="admin.js?v=11"></script>
+  <script src="admin.js?v=12"></script>
 </body>
 </html>
