@@ -768,8 +768,9 @@
       renderSessionBanners();
       return;
     }
+    const itemCount = (lib.items || []).length;
     $('libFreeSpaceToggle').checked = Boolean(lib.hasFreeSpace);
-    $('libFreeSpaceToggle').disabled = isReadOnly;
+    $('libFreeSpaceToggle').disabled = Boolean(lib.hasFreeSpace) && itemCount < 25;
     renderSessionBanners();
 
     const items = lib.items || [];
@@ -3556,6 +3557,11 @@
   function toggleActiveLibFreeSpace(nextChecked) {
     const lib = getActiveLib();
     if (!lib) return;
+    if (!nextChecked && (lib.items || []).length < 25) {
+      $('tplFreeSpace').checked = true;
+      $('libFreeSpaceToggle').checked = true;
+      return;
+    }
     if (!confirmSeedInvalidationIfNeeded('Toggling FREE Center Space')) {
       $('tplFreeSpace').checked = Boolean(lib.hasFreeSpace);
       $('libFreeSpaceToggle').checked = Boolean(lib.hasFreeSpace);

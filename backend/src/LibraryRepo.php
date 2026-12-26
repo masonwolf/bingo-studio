@@ -208,17 +208,14 @@ final class LibraryRepo
         $isAdmin = Auth::isAdmin($user);
         $isImported = ($existing !== null && $existing['source_pack_id'] !== null);
 
-        // Read-only imported catalog libraries: non-admins may only update Card Designer styling (template).
+        // Read-only imported catalog libraries: non-admins may only update Card Designer styling (template) and has_free_space.
         if ($isImported && !$isAdmin) {
-            $existingColsRaw = !empty($existing['columns_json']) && is_string($existing['columns_json'])
-                ? json_decode($existing['columns_json'], true)
-                : null;
-            $existingCols = LibraryValidation::normalizeColumns(is_array($existingColsRaw) ? $existingColsRaw : null);
             $upd = $pdo->prepare(
-                'UPDATE libraries SET template_json = :tpl WHERE id = :id AND owner_user_id = :uid'
+                'UPDATE libraries SET template_json = :tpl, has_free_space = :free WHERE id = :id AND owner_user_id = :uid'
             );
             $upd->execute([
                 ':tpl' => json_encode($template, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+                ':free' => $hasFreeSpace ? 1 : 0,
                 ':id' => $libraryId,
                 ':uid' => $userId,
             ]);
