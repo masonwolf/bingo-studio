@@ -1,3 +1,4 @@
+Options -Indexes
 DirectoryIndex play.html index.html
 
 <IfModule mod_headers.c>
@@ -32,6 +33,10 @@ DirectoryIndex play.html index.html
 
   RewriteCond %{REQUEST_URI} ^(.*)/caller/?$
   RewriteRule ^caller/?$ %1/studio/?tab=caller&webCaller=1 [R=302,QSA,L]
+
+  # Clean /login route -> /studio/
+  RewriteCond %{REQUEST_URI} ^(.*)/login/?$
+  RewriteRule ^login/?$ %1/studio/ [R=302,QSA,L]
 
   # Short player join links: /bingo/play/ABC or /bingo/ABC -> /bingo/?code=ABC
   RewriteCond %{REQUEST_URI} ^(.*)/play/([A-Za-z]{3})/?$

@@ -1286,7 +1286,7 @@
   let remoteInfoChecked = false;
   const remoteState = {
     inStandby: false,
-    libraryName: 'Bingo Studio',
+    libraryName: 'Ultimate Bingo Party',
     hasFreeSpace: true,
     columnLabels: ['B', 'I', 'N', 'G', 'O'],
     columnFullNames: ['', '', '', '', ''],
@@ -1382,7 +1382,7 @@
     const ds = remoteState.displaySettings || {};
     return {
       displayConfig: Object.assign({}, ds, {
-        title: remoteState.libraryName || ds.title || 'BINGO STUDIO',
+        title: remoteState.libraryName || ds.title || 'ULTIMATE BINGO PARTY',
         showGameCode: true
       }),
       freeSpace: remoteState.hasFreeSpace,
@@ -1408,7 +1408,7 @@
   function hydrateRemoteState(p) {
     if (!p || typeof p !== 'object') return;
     remoteState.inStandby = Boolean(p.inStandby);
-    if (p.libraryName !== undefined) remoteState.libraryName = String(p.libraryName || 'Bingo Studio');
+    if (p.libraryName !== undefined) remoteState.libraryName = String(p.libraryName || 'Ultimate Bingo Party');
     if (typeof p.hasFreeSpace === 'boolean') remoteState.hasFreeSpace = p.hasFreeSpace;
     if (Array.isArray(p.columnLabels)) remoteState.columnLabels = p.columnLabels;
     if (Array.isArray(p.columnFullNames)) remoteState.columnFullNames = p.columnFullNames;
@@ -1550,12 +1550,26 @@
       const resp = await fetch('../assets/live/display_' + encodeURIComponent(code) + '.json?_t=' + Date.now(), {
         cache: 'no-store'
       });
-      if (resp.status === 404) {
-        if (!remoteHydrated && !remoteInfoChecked) {
+      if (resp.status === 404 || resp.status === 410) {
+        if (remoteHydrated) {
+          stopRemotePolling();
+          clearOverlayTimers();
+          applyAutoDrawTimer(null);
+          currentCustomOverlay = null;
+          currentRoundSummary = null;
+          renderResultOverlay(null, remoteState.displaySettings);
+          renderRoundSummaryOverlay(null);
+          activeRemoteCode = null;
+          remoteHydrated = false;
+          lastRemoteEventSeq = 0;
+          showDisplayJoinOverlay('Game ' + code + ' has ended. Enter a new Game Code to connect.');
+          return;
+        }
+        if (!remoteInfoChecked) {
           remoteInfoChecked = true;
           try {
             const infoResp = await fetch('../api/v1/play/info?code=' + encodeURIComponent(code), { cache: 'no-store' });
-            if (infoResp.status === 404) {
+            if (infoResp.status === 404 || infoResp.status === 410) {
               stopRemotePolling();
               activeRemoteCode = null;
               showDisplayJoinOverlay('Game code ' + code + ' not found or has ended.');
@@ -1564,7 +1578,7 @@
             const infoData = await infoResp.json().catch(function () { return null; });
             if (infoData && infoData.ok && infoData.info) {
               hydrateRemoteState({
-                libraryName: infoData.info.libraryName || infoData.info.gameTitle || 'Bingo Studio',
+                libraryName: infoData.info.libraryName || infoData.info.gameTitle || 'Ultimate Bingo Party',
                 gameCode: code,
                 joinUrl: buildFallbackJoinUrl(code),
                 joinUrlShort: 'ultimatebingo.party',
@@ -1582,7 +1596,7 @@
       if (!data || typeof data !== 'object') return;
       if (activeRemoteCode !== code) return;
 
-      if (data.ended === true) {
+      if (data.ended === true || data.status === 'ended' || data.st === 'ended') {
         stopRemotePolling();
         clearOverlayTimers();
         applyAutoDrawTimer(null);

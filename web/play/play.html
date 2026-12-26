@@ -5,14 +5,17 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#0b1020" />
   <title>Play Ultimate Bingo</title>
-  <link rel="stylesheet" href="play/play.css?v=10" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=1" />
+  <link rel="stylesheet" href="play/play.css?v=13" />
+  <script src="shared/branding.js?v=3"></script>
 </head>
 <body>
   <!-- ==================== VIEW 1: ENTER GAME CODE ==================== -->
   <main id="joinView" class="join-view">
+    <a class="host-login-link" href="login">Host Login →</a>
     <div class="join-card">
-      <div class="join-emblem">B</div>
-      <h1 class="join-title">Ultimate Bingo Party</h1>
+      <div class="join-emblem" data-brand-emblem>B</div>
+      <h1 class="join-title" data-brand-site-name>Ultimate Bingo Party</h1>
       <p class="join-sub">Enter your 3-letter Game Code to join.</p>
 
       <form id="joinForm" class="join-form" autocomplete="off" novalidate>
@@ -64,7 +67,7 @@
       </div>
 
       <div class="powered-by-footer powered-by-join">
-        <a class="powered-by-link" href="https://ultimatebingo.party/" target="_blank" rel="noopener noreferrer">Powered by <strong>Ultimate Bingo Party</strong></a>
+        <a class="powered-by-link" href="https://ultimatebingoparty.com/" target="_blank" rel="noopener noreferrer">Powered by <strong>Ultimate Bingo Party</strong></a>
       </div>
     </div>
   </main>
@@ -76,7 +79,7 @@
         <span id="buyCodeBadge" class="code-pill">GAME ---</span>
         <span id="buyPricePill" class="buy-price-pill">$0.00 / card</span>
       </div>
-      <h1 id="buyGameTitle" class="join-title" style="font-size:23px;">Bingo Studio</h1>
+      <h1 id="buyGameTitle" class="join-title" style="font-size:23px;">Ultimate Bingo Party</h1>
       <p id="buySubtitle" class="join-sub" style="margin-bottom:16px;">Choose how many digital bingo cards you would like to purchase for this round.</p>
 
       <div id="buyExistingNote" class="buy-existing-note" style="display:none;"></div>
@@ -106,6 +109,10 @@
       </div>
 
       <button id="btnBuyBack" class="btn-back-link" type="button">← Back</button>
+
+      <div class="powered-by-footer powered-by-join">
+        <a class="powered-by-link" href="https://ultimatebingoparty.com/" target="_blank" rel="noopener noreferrer">Powered by <strong>Ultimate Bingo Party</strong></a>
+      </div>
     </div>
   </main>
 
@@ -118,6 +125,24 @@
       <div class="new-round-actions">
         <button id="btnNewRoundBuy" class="btn-pay" type="button">Buy New Cards</button>
         <button id="btnNewRoundExit" class="btn-back-link" type="button">Exit Game</button>
+      </div>
+      <div class="powered-by-footer powered-by-join">
+        <a class="powered-by-link" href="https://ultimatebingoparty.com/" target="_blank" rel="noopener noreferrer">Powered by <strong>Ultimate Bingo Party</strong></a>
+      </div>
+    </div>
+  </main>
+
+  <!-- ==================== VIEW 1D: SESSION ENDED ==================== -->
+  <main id="sessionEndedView" class="join-view" style="display:none;">
+    <div class="join-card">
+      <div class="join-emblem">🏁</div>
+      <h1 id="sessionEndedTitle" class="join-title">This game session has ended</h1>
+      <p id="sessionEndedSub" class="join-sub">The host started a new game or closed this session. Enter a new Game Code to join another game.</p>
+      <div class="new-round-actions">
+        <button id="btnJoinAnotherGame" class="btn-join" type="button">Join Another Game</button>
+      </div>
+      <div class="powered-by-footer powered-by-join">
+        <a class="powered-by-link" href="https://ultimatebingoparty.com/" target="_blank" rel="noopener noreferrer">Powered by <strong>Ultimate Bingo Party</strong></a>
       </div>
     </div>
   </main>
@@ -151,7 +176,7 @@
       <button id="btnClaimBingo" class="btn-claim-bingo" type="button" disabled>BINGO! (Unlocks at draw #4)</button>
       <div id="claimStatusBanner" class="claim-status-banner" style="display:none;" role="status" aria-live="polite"></div>
       <div class="powered-by-footer powered-by-play">
-        <a class="powered-by-link" href="https://ultimatebingo.party/" target="_blank" rel="noopener noreferrer">Powered by <strong>Ultimate Bingo Party</strong></a>
+        <a class="powered-by-link" href="https://ultimatebingoparty.com/" target="_blank" rel="noopener noreferrer">Powered by <strong>Ultimate Bingo Party</strong></a>
       </div>
     </footer>
   </div>
@@ -160,7 +185,7 @@
 
   <script src="shared/prng.js?v=1"></script>
   <script src="shared/themes.js?v=2"></script>
-  <script src="shared/card-renderer.js?v=1"></script>
-  <script src="play/play.js?v=11"></script>
+  <script src="shared/card-renderer.js?v=3"></script>
+  <script src="play/play.js?v=14"></script>
 </body>
 </html>

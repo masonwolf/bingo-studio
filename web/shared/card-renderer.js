@@ -667,17 +667,40 @@
       }
     }
 
-    // 7. Card Seed Number printed in small text along the bottom
+    // 7. Card Seed Number in bottom-left and bottom-right corners + centered attribution
     const seedFontPx = Math.max(7, scaleUnit * 0.024 * (Number(tpl.seedSizeScale) || 1));
     const seedY = cardH * (1 - (Math.max(0.5, Math.min(15, Number(tpl.seedBottomPct) || 2.6)) / 100));
+    const seedLabel = String(tpl.seedPrefix !== undefined ? tpl.seedPrefix : 'Card #') + String(card.seed);
+    const footerLeftX = Math.max(cardW * 0.03, gridRect.x);
+    const footerRightX = Math.min(cardW * 0.97, gridRect.x + gridRect.w);
+
     ctx.save();
     ctx.font = '600 ' + seedFontPx + 'px ui-monospace, "Cascadia Code", Consolas, monospace';
     ctx.fillStyle = tpl.seedColor || '#475569';
-    ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    const seedLabel = String(tpl.seedPrefix !== undefined ? tpl.seedPrefix : 'Card #') + String(card.seed);
-    ctx.fillText(seedLabel, cardW / 2, seedY);
+    const seedWidth = ctx.measureText(seedLabel).width;
+
+    ctx.textAlign = 'left';
+    ctx.fillText(seedLabel, footerLeftX, seedY);
+
+    ctx.textAlign = 'right';
+    ctx.fillText(seedLabel, footerRightX, seedY);
     ctx.restore();
+
+    // 7b. Hardcoded attribution footer (independent of siteName branding)
+    if (!renderOpts.hideAttribution) {
+      const attrText = 'Powered by Ultimate Bingo Party';
+      const availAttrW = Math.max(0, (footerRightX - footerLeftX) - seedWidth * 2 - seedFontPx * 1.5);
+      if (availAttrW > 20) {
+        ctx.save();
+        ctx.font = '600 ' + seedFontPx + 'px "Segoe UI", system-ui, -apple-system, sans-serif';
+        ctx.fillStyle = tpl.seedColor || '#475569';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(attrText, cardW / 2, seedY, availAttrW);
+        ctx.restore();
+      }
+    }
 
     // 8. Optional outer card border
     if (tpl.showCardBorder && Number(tpl.cardBorderWidth) > 0) {

@@ -39,14 +39,18 @@
     const fallbackUrl = window.location.origin + basePath + '/studio/?tab=caller'
       + (cleanId ? ('&libraryId=' + cleanId) : '')
       + '&webCaller=1';
+    const androidPkg = (window.BingoBranding && window.BingoBranding.current && window.BingoBranding.current.androidPackageName)
+      ? window.BingoBranding.current.androidPackageName
+      : 'party.ultimatebingo.caller';
     const intentUrl = 'intent://' + hostPath
-      + '#Intent;scheme=https;package=party.ultimatebingo.caller;S.browser_fallback_url='
+      + '#Intent;scheme=https;package=' + encodeURIComponent(androidPkg) + ';S.browser_fallback_url='
       + encodeURIComponent(fallbackUrl) + ';end';
     window.location.href = intentUrl;
   }
 
   const state = {
     user: null,
+    pending2faChallengeToken: null,
     defaultCastAppId: '',
     studioAdConfig: { adsenseClient: '', adsenseSlot: '' },
     adSlotMounted: false,
@@ -83,6 +87,8 @@
     activeSession: null,
     sessionIssuedSeeds: {},
     sessionSeedCounts: { paper: 0, mobile: 0, total: 0 },
+    sessionHasFreeSpace: true,
+    pdfIncludeFreeSpace: true,
     showQrLobby: true,
     lobbyPlayers: [],
     lastLobbyPlayersSig: '',
@@ -96,8 +102,58 @@
     return Boolean(state.user && state.user.role === 'owner');
   }
 
+  function isAdminUser() {
+    return Boolean(state.user && (state.user.isAdmin || state.user.role === 'owner' || state.user.role === 'admin'));
+  }
+
+  function renderCompanionAppLinks(branding) {
+    const card = $('companionAppLinksCard');
+    const row = $('companionAppLinksRow');
+    const attr = $('companionPlayAttribution');
+    if (!card || !row) return;
+    const b = branding || (window.BingoBranding && window.BingoBranding.current) || {};
+    const playUrl = (b.googlePlayUrl || '').trim();
+    const appleUrl = (b.appleAppStoreUrl || '').trim();
+    row.innerHTML = '';
+    if (!playUrl && !appleUrl) {
+      card.style.display = 'none';
+      if (attr) attr.style.display = 'none';
+      return;
+    }
+    if (playUrl) {
+      const a = document.createElement('a');
+      a.className = 'play-badge-link';
+      a.href = playUrl;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.title = 'Get it on Google Play';
+      const img = document.createElement('img');
+      img.src = '../assets/badges/google-play-badge.svg';
+      img.alt = 'Get it on Google Play';
+      a.appendChild(img);
+      row.appendChild(a);
+    }
+    if (attr) attr.style.display = playUrl ? 'block' : 'none';
+    if (appleUrl) {
+      const a = document.createElement('a');
+      a.className = 'btn btn-sm';
+      a.href = appleUrl;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.textContent = 'App Store';
+      a.style.textDecoration = 'none';
+      row.appendChild(a);
+    }
+    card.style.display = 'block';
+  }
+
+  function proTiersEnabled() {
+    return Boolean(state.user && state.user.proTiersEnabled);
+  }
+
   function isProUser() {
     if (!state.user) return false;
+    if (!proTiersEnabled()) return true;
     if (state.user.role === 'owner') return true;
     if (state.user.entitlements && typeof state.user.entitlements.isPro === 'boolean') {
       return state.user.entitlements.isPro;
@@ -105,7 +161,13 @@
     return state.user.plan === 'pro';
   }
 
+  function canSellCards() {
+    if (!state.user) return false;
+    return Boolean(state.user.canSellCards || state.user.role === 'owner' || state.user.role === 'admin');
+  }
+
   function openProUpgradeModal() {
+    if (!proTiersEnabled()) return;
     $('proUpgradeModal').style.display = 'flex';
   }
 
@@ -116,6 +178,7 @@
   }
 
   function syncPlanUi() {
+    const tiersOn = proTiersEnabled();
     const pro = isProUser();
     const owner = isOwnerUser();
 
@@ -132,37 +195,43 @@
 
     // Topbar plan badge
     const pill = $('planPill');
-    pill.className = 'btn btn-sm ' + (pro ? 'plan-pill-pro' : 'plan-pill-free');
-    pill.textContent = owner ? '⭐ Pro (Owner)' : (pro ? '⭐ Pro' : 'Free · Upgrade');
-    pill.title = pro ? 'Lifetime Pro license active (zero ads, paper PDFs & digital card sales unlocked)' : 'Free plan — click to see Lifetime Pro benefits';
+    if (pill) {
+      pill.style.display = tiersOn ? '' : 'none';
+      pill.className = 'btn btn-sm ' + (pro ? 'plan-pill-pro' : 'plan-pill-free');
+      pill.textContent = owner ? '⭐ Pro (Owner)' : (pro ? '⭐ Pro' : 'Free · Upgrade');
+      pill.title = pro ? 'Lifetime Pro license active (zero ads, paper PDFs & digital card sales unlocked)' : 'Free plan — click to see Lifetime Pro benefits';
+    }
 
     // Tab 2 Designer Pro badge & PDF gate
-    $('tabDesignerProLock').style.display = pro ? 'none' : 'inline-block';
-    $('designerProGateBanner').style.display = pro ? 'none' : 'flex';
+    $('tabDesignerProLock').style.display = (!tiersOn || pro) ? 'none' : 'inline-block';
+    $('designerProGateBanner').style.display = (!tiersOn || pro) ? 'none' : 'flex';
     const pdfBtn = $('btnGeneratePdf');
     pdfBtn.textContent = pro ? '📄 Generate PDF' : '🔒 Pro Required — Generate PDF';
     pdfBtn.className = pro ? 'btn btn-primary' : 'btn btn-warn';
     $('pdfCardCount').disabled = !pro;
 
     // Tab 4 Settings Plan Card & Pricing gate
+    const planCard = $('settingsPlanCard');
+    if (planCard) planCard.style.display = tiersOn ? '' : 'none';
     $('settingsPlanBadge').textContent = owner ? '⭐ Pro (Owner)' : (pro ? '⭐ Lifetime Pro' : 'Free Plan');
     $('settingsPlanDesc').textContent = pro
       ? 'Lifetime Pro license active — zero ads, unlimited printable paper card PDFs, and digital card sales ($0.00 fee up to $4.99; 10% at $5.00+).'
       : 'Free plan for personal parties & events — ad-supported in Studio (zero ads in Player View, Audience Display, or Cast TV).';
-    $('settingsUpgradeRow').style.display = pro ? 'none' : 'flex';
+    $('settingsUpgradeRow').style.display = (!tiersOn || pro) ? 'none' : 'flex';
 
-    $('pricingProGateBanner').style.display = pro ? 'none' : 'flex';
-    $('gameCardPrice').disabled = !pro;
-    $('btnSetCardFree').disabled = !pro;
-    if (!pro) {
+    const canSell = canSellCards();
+    $('pricingProGateBanner').style.display = canSell ? 'none' : 'flex';
+    $('gameCardPrice').disabled = !canSell;
+    $('btnSetCardFree').disabled = !canSell;
+    if (!canSell) {
       state.displayConfig.cardPriceCents = 0;
       $('gameCardPrice').value = '0.00';
     }
 
-    // Studio-only Ad Banner (ONLY for Free accounts; NEVER shown in Player View, Audience Display, or Cast TV)
+    // Studio-only Ad Banner (ONLY when Pro tiers enabled AND Free account)
     const adWrap = $('studioAdBanner');
     const adSlot = $('studioAdSlot');
-    if (pro) {
+    if (!tiersOn || pro) {
       adWrap.style.display = 'none';
       adSlot.innerHTML = '';
       state.adSlotMounted = false;
@@ -357,6 +426,19 @@
     if (state.user) sync.send('PING', { ts: Date.now() });
   }, 3000);
 
+  function getEffectiveSessionFreeSpace(lib) {
+    if (!lib) return true;
+    const itemCount = (lib.items || []).length;
+    if (itemCount < 25) return true;
+    if (state.activeSession && Number(state.activeSession.libraryId) === Number(lib.id) && typeof state.activeSession.hasFreeSpace === 'boolean') {
+      return state.activeSession.hasFreeSpace;
+    }
+    if (typeof state.sessionHasFreeSpace === 'boolean') {
+      return state.sessionHasFreeSpace;
+    }
+    return Boolean(lib.hasFreeSpace);
+  }
+
   function buildDisplayPayload() {
     const lib = getActiveLib();
     const items = lib ? (lib.items || []) : [];
@@ -375,7 +457,7 @@
     return {
       // Title ALWAYS equals active library name!
       displayConfig: Object.assign({}, state.displayConfig, {
-        title: lib ? lib.name : 'BINGO STUDIO'
+        title: lib ? lib.name : 'ULTIMATE BINGO PARTY'
       }),
       overlayState: state.overlayState ? Object.assign({}, state.overlayState) : null,
       columnLabels: getResolvedColLabels(lib),
@@ -386,7 +468,7 @@
       joinUrlShort: activeCode ? buildJoinUrlShort() : null,
       showQrLobby: effectiveShowQrLobby(),
       players: Array.isArray(state.lobbyPlayers) ? state.lobbyPlayers : [],
-      freeSpace: lib ? Boolean(lib.hasFreeSpace) : true,
+      freeSpace: getEffectiveSessionFreeSpace(lib),
       currentItem: current ? {
         key: currentKey,
         number: current.number,
@@ -439,8 +521,8 @@
       : null;
 
     return {
-      libraryName: lib ? lib.name : 'BINGO STUDIO',
-      hasFreeSpace: lib ? Boolean(lib.hasFreeSpace) : true,
+      libraryName: lib ? lib.name : 'ULTIMATE BINGO PARTY',
+      hasFreeSpace: getEffectiveSessionFreeSpace(lib),
       columnLabels: getResolvedColLabels(lib),
       columnFullNames: getResolvedColFullNames(lib),
       columnColors: getResolvedColColors(lib),
@@ -662,13 +744,23 @@
 
     const lib = getActiveLib();
     const hasLib = Boolean(lib);
+    const isReadOnly = Boolean(lib && (lib.sourceCatalogPackId != null || lib.sourcePackId != null));
     $('noLibsEmptyState').style.display = hasLib ? 'none' : 'block';
     $('libFreeSpaceWrap').style.display = hasLib ? 'flex' : 'none';
     $('columnsBarCard').style.display = hasLib ? 'block' : 'none';
     $('libraryEditorWrap').style.display = hasLib ? 'grid' : 'none';
-    $('btnDupLib').disabled = !hasLib;
-    $('btnRenameLib').disabled = !hasLib;
+    $('btnDupLib').disabled = !hasLib || isReadOnly;
+    $('btnDupLib').style.display = isReadOnly ? 'none' : '';
+    $('btnRenameLib').disabled = !hasLib || isReadOnly;
     $('btnDeleteLib').disabled = !hasLib;
+    if ($('libReadOnlyBadge')) $('libReadOnlyBadge').style.display = isReadOnly ? 'inline-flex' : 'none';
+    if ($('btnResetAutoCols')) $('btnResetAutoCols').disabled = isReadOnly;
+    if ($('btnImportCsv')) $('btnImportCsv').disabled = isReadOnly;
+    if ($('btnClearItems')) $('btnClearItems').disabled = isReadOnly;
+    const addForm = $('addItemForm');
+    if (addForm) {
+      addForm.querySelectorAll('input, select, button').forEach((el) => { el.disabled = isReadOnly; });
+    }
 
     if (!lib) {
       $('libraryStatusBanner').className = 'status-banner info';
@@ -676,7 +768,9 @@
       renderSessionBanners();
       return;
     }
+    const itemCount = (lib.items || []).length;
     $('libFreeSpaceToggle').checked = Boolean(lib.hasFreeSpace);
+    $('libFreeSpaceToggle').disabled = Boolean(lib.hasFreeSpace) && itemCount < 25;
     renderSessionBanners();
 
     const items = lib.items || [];
@@ -729,6 +823,9 @@
         '<input class="input col-short-in" type="text" maxlength="20" placeholder="' + Core.DEFAULT_COLUMN_CODES[idx] + '" value="' + esc(rawLbl) + '" title="Short code on cards" />' +
         '<input class="input col-full-in" type="text" maxlength="32" placeholder="Optional full name" value="' + esc(rawFull) + '" title="Full name shown when drawn" />';
 
+      pill.querySelector('.quintile-color').disabled = isReadOnly;
+      pill.querySelector('.col-short-in').disabled = isReadOnly;
+      pill.querySelector('.col-full-in').disabled = isReadOnly;
       pill.querySelector('.quintile-color').addEventListener('input', (e) => {
         lib.columns.colors[idx] = e.target.value;
         applyColumnColorsCss(lib);
@@ -776,6 +873,7 @@
       inNum.className = 'input';
       inNum.type = 'number';
       inNum.value = String(it.number);
+      inNum.disabled = isReadOnly;
       inNum.addEventListener('change', () => {
         const nv = parseInt(inNum.value, 10);
         if (!Number.isFinite(nv)) { inNum.value = String(it.number); return; }
@@ -792,6 +890,7 @@
       inLbl.type = 'text';
       inLbl.maxLength = 200;
       inLbl.value = it.label;
+      inLbl.disabled = isReadOnly;
       inLbl.addEventListener('change', () => {
         const nv = inLbl.value.trim();
         if (!nv) { inLbl.value = it.label; return; }
@@ -805,6 +904,7 @@
       const tdCol = document.createElement('td');
       const selCol = document.createElement('select');
       selCol.className = 'input';
+      selCol.disabled = isReadOnly;
       const optAuto = document.createElement('option');
       optAuto.value = '';
       optAuto.textContent = 'Auto (' + colLabels[assignedCol - 1] + ')';
@@ -844,6 +944,7 @@
       inUrl.type = 'text';
       inUrl.placeholder = 'https://… (optional)';
       inUrl.value = it.imageRef || '';
+      inUrl.disabled = isReadOnly;
       inUrl.addEventListener('change', () => {
         const valUrl = inUrl.value.trim();
         if (valUrl && !isAllowedImageRef(valUrl)) {
@@ -864,6 +965,8 @@
       btnDel.className = 'btn btn-sm btn-danger';
       btnDel.textContent = '×';
       btnDel.title = 'Remove item';
+      btnDel.disabled = isReadOnly;
+      btnDel.style.visibility = isReadOnly ? 'hidden' : 'visible';
       btnDel.addEventListener('click', () => {
         if (!confirmSeedInvalidationIfNeeded('Removing an item')) return;
         lib.items.splice(origIdx, 1);
@@ -937,6 +1040,7 @@
     $('btnPerPage1').classList.toggle('active', cpp === 1);
     $('btnPerPage2').classList.toggle('active', cpp === 2);
     updatePaperSeedIndicators();
+    renderPdfFreeSpaceControls(lib);
   }
 
   async function renderDesignerPreview() {
@@ -984,6 +1088,29 @@
     await Renderer.renderCard(ctx, card, t, 0, 0, canvas.width, canvas.height, { showDesignGuides: false });
   }
 
+  function renderPdfFreeSpaceControls(lib) {
+    const chk = $('pdfIncludeFreeSpace');
+    const note = $('pdfFreeSpaceNote');
+    if (!chk) return;
+    const itemCount = lib ? (lib.items || []).length : 0;
+    if (itemCount < 25) {
+      state.pdfIncludeFreeSpace = true;
+      chk.checked = true;
+      chk.disabled = true;
+      if (note) {
+        note.style.display = 'block';
+        note.textContent = 'Add at least 25 items to print without a FREE space.';
+      }
+    } else {
+      chk.disabled = false;
+      chk.checked = Boolean(state.pdfIncludeFreeSpace);
+      if (note) {
+        note.style.display = 'none';
+        note.textContent = '';
+      }
+    }
+  }
+
   async function handleGeneratePdf() {
     if (!isProUser()) {
       openProUpgradeModal();
@@ -997,30 +1124,33 @@
       column: it.column,
       imageDataUrl: resolveAssetUrl(it.imageRef || '')
     }));
-    const needed = lib.hasFreeSpace ? 24 : 25;
+    const includeFreeSpace = items.length < 25 ? true : Boolean($('pdfIncludeFreeSpace') ? $('pdfIncludeFreeSpace').checked : state.pdfIncludeFreeSpace);
+    const needed = includeFreeSpace ? 24 : 25;
     if (items.length < needed) {
       toast('Library needs at least ' + needed + ' items before generating a PDF.', 'err');
       return;
     }
-    const val = Core.validateColumnCounts(items, lib.hasFreeSpace);
+    const val = Core.validateColumnCounts(items, includeFreeSpace);
     if (!val.valid) {
       toast('Column minimum not met — ensure at least 5 items per column (4 in middle column with FREE space).', 'err');
       return;
     }
 
     const t = getEffectiveTemplate(lib);
+    t.freeSpace = includeFreeSpace;
     const cardCount = Math.max(1, Math.min(500, parseInt($('pdfCardCount').value, 10) || 20));
     t.cardCount = cardCount;
+    const freeLabel = includeFreeSpace ? 'With FREE Space' : 'No FREE Space';
 
     const btn = $('btnGeneratePdf');
     btn.disabled = true;
     $('pdfProgressWrap').style.display = 'block';
     $('pdfProgressFill').style.width = '5%';
-    $('pdfProgressText').textContent = 'Generating ' + cardCount + ' unique cards…';
+    $('pdfProgressText').textContent = 'Generating ' + cardCount + ' unique cards (' + freeLabel + ')…';
 
     try {
       const cards = Core.generateUniqueCardBatch(items, cardCount, {
-        freeSpace: Boolean(lib.hasFreeSpace),
+        freeSpace: includeFreeSpace,
         freeText: t.freeText || 'FREE'
       });
       const seeds = cards.map((c) => c.seed);
@@ -1031,7 +1161,8 @@
         $('pdfProgressText').textContent = msg || ('Rendering page ' + done + ' of ' + total + '…');
       });
 
-      const filename = (lib.slug || 'bingo') + '-' + cardCount + 'cards.pdf';
+      const freeSlug = includeFreeSpace ? 'with-free-space' : 'no-free-space';
+      const filename = (lib.slug || 'bingo') + '-' + freeSlug + '-' + cardCount + '-cards.pdf';
       const url = URL.createObjectURL(res.blob);
       const a = document.createElement('a');
       a.href = url;
@@ -1044,17 +1175,18 @@
       state.lastGeneratedSeeds = seeds;
       $('btnDownloadSeeds').style.display = 'inline-flex';
       $('pdfProgressFill').style.width = '100%';
-      $('pdfProgressText').textContent = 'Registering ' + seeds.length + ' paper seeds…';
+      $('pdfProgressText').textContent = 'Registering ' + seeds.length + ' paper seeds (' + freeLabel + ')…';
 
       const regRes = await Api.request('/libraries/paper-seeds/register', {
         method: 'POST',
-        body: { libraryId: lib.id, seeds: seeds, batchLabel: filename }
+        body: { libraryId: lib.id, seeds: seeds, batchLabel: filename, hasFreeSpace: includeFreeSpace }
       });
       lib.paperSeeds = regRes.paperSeeds || [];
+      lib.paperSeedMeta = regRes.paperSeedMeta || lib.paperSeedMeta || {};
       lib.paperSeedCount = lib.paperSeeds.length;
       updatePaperSeedIndicators();
-      $('pdfProgressText').textContent = 'Done! Downloaded ' + filename + ' & registered ' + seeds.length + ' paper seeds.';
-      toast('Generated ' + cardCount + ' cards (' + res.pageCount + ' pages) & registered paper seeds!', 'ok');
+      $('pdfProgressText').textContent = 'Done! Downloaded ' + filename + ' (' + freeLabel + ') & registered ' + seeds.length + ' paper seeds.';
+      toast('Generated ' + cardCount + ' cards (' + freeLabel + ', ' + res.pageCount + ' pages) & registered paper seeds!', 'ok');
     } catch (err) {
       toast('PDF generation failed: ' + err.message, 'err');
     } finally {
@@ -1078,7 +1210,25 @@
     const current = drawnCount > 0 ? drawnItems[drawnCount - 1] : null;
     const currentKey = current ? Core.getItemKey(current) : null;
 
-    $('callerFreeBadge').textContent = lib && !lib.hasFreeSpace ? 'No FREE Space' : 'FREE Space On';
+    const effectiveFree = getEffectiveSessionFreeSpace(lib);
+    $('callerFreeBadge').textContent = effectiveFree ? 'FREE Space On' : 'No FREE Space';
+    const chkCallerFree = $('chkCallerFreeSpace');
+    const noteCallerFree = $('callerFreeSpaceNote');
+    const mobileCount = Number((state.sessionSeedCounts && state.sessionSeedCounts.mobile) || 0);
+    if (chkCallerFree) {
+      chkCallerFree.checked = effectiveFree;
+      if (total < 25) {
+        chkCallerFree.disabled = true;
+        if (noteCallerFree) noteCallerFree.textContent = 'Add at least 25 items to play without a FREE space.';
+      } else if (drawnCount > 0 || mobileCount > 0) {
+        chkCallerFree.disabled = true;
+        if (noteCallerFree) noteCallerFree.textContent = 'Locked once players join or the round starts.';
+      } else {
+        chkCallerFree.disabled = false;
+        if (noteCallerFree) noteCallerFree.textContent = '';
+      }
+    }
+    renderPdfFreeSpaceControls(lib);
     $('statDrawn').textContent = String(drawnCount);
     $('statRemaining').textContent = String(remaining);
     $('statTotal').textContent = String(total);
@@ -1201,7 +1351,7 @@
   function readPricingInputs(enforceMin) {
     let priceCents = 0;
     let belowMin = false;
-    if (isProUser()) {
+    if (canSellCards()) {
       const rawPrice = parseFloat($('gameCardPrice').value);
       priceCents = Number.isFinite(rawPrice) ? Math.max(0, Math.min(50000, Math.round(rawPrice * 100))) : 0;
       if (priceCents > 0 && priceCents < MIN_PAID_PRICE_CENTS) {
@@ -1227,11 +1377,11 @@
     }
 
     if (el) {
-      if (!isProUser()) {
+      if (!canSellCards()) {
         el.className = 'status-banner ok';
         el.textContent = p.maxCardsPerPlayer === 1
-          ? 'Free Plan ($0.00) — each phone receives 1 free digital card. Upgrade to Lifetime Pro to sell digital cards.'
-          : ('Free Plan ($0.00) — each phone receives ' + p.maxCardsPerPlayer + ' free digital cards. Upgrade to Lifetime Pro to sell digital cards.');
+          ? 'Free ($0.00) — each phone receives 1 free digital card. Only authorized card sellers can charge for digital cards.'
+          : ('Free ($0.00) — each phone receives ' + p.maxCardsPerPlayer + ' free digital cards. Only authorized card sellers can charge for digital cards.');
       } else if (p.belowMin) {
         el.className = 'status-banner warn';
         el.textContent = 'Minimum paid card price is $1.00 — this will be adjusted to $1.00 (or click Free for $0.00).';
@@ -1257,7 +1407,7 @@
     }
 
     if (callerSummaryEl) {
-      const effectivePrice = !isProUser()
+      const effectivePrice = !canSellCards()
         ? 0
         : ((state.activeSession && typeof state.activeSession.cardPriceCents === 'number')
             ? state.activeSession.cardPriceCents
@@ -1386,6 +1536,9 @@
       }
     }
     state.activeSession = sessionObj;
+    state.sessionHasFreeSpace = typeof sessionObj.hasFreeSpace === 'boolean'
+      ? sessionObj.hasFreeSpace
+      : getEffectiveSessionFreeSpace(getActiveLib());
     state.drawnKeys = Array.isArray(sessionObj.drawnKeys) ? sessionObj.drawnKeys.slice() : [];
     state.sessionSeedCounts = sessionObj.seedCounts || { paper: 0, mobile: 0, total: 0 };
     saveLocalStudioState();
@@ -1509,7 +1662,7 @@
       '.code{font-family:ui-monospace,Consolas,monospace;font-size:44px;font-weight:900;letter-spacing:.2em;color:#fbbf24;margin:4px 0;}' +
       '.url{font-family:ui-monospace,Consolas,monospace;font-size:13px;color:#94a3b8;word-break:break-all;}' +
       '</style></head><body><div class="card">' +
-      '<div class="lib">' + esc(libName || 'Bingo Studio') + '</div>' +
+      '<div class="lib">' + esc(libName || 'Ultimate Bingo Party') + '</div>' +
       '<h1>Scan to Get Your Bingo Card</h1>' +
       '<div class="qr">' + svgStr + '</div>' +
       '<div class="code">' + esc(code) + '</div>' +
@@ -1519,7 +1672,7 @@
 
   function showQrFallbackModal(code, joinUrl, libName) {
     if (!QR) return;
-    $('qrFallbackLibName').textContent = libName || 'Bingo Studio';
+    $('qrFallbackLibName').textContent = libName || 'Ultimate Bingo Party';
     $('qrFallbackSvgBox').innerHTML = QR.toSvgString(joinUrl, { quietZone: 4 });
     $('qrFallbackCode').textContent = code;
     $('qrFallbackUrl').textContent = joinUrl;
@@ -1559,11 +1712,12 @@
     const lib = getActiveLib();
     if (!lib) return toast('Select or create a library first.', 'err');
     const items = lib.items || [];
-    const needed = lib.hasFreeSpace ? 24 : 25;
+    const sessionFree = getEffectiveSessionFreeSpace(lib);
+    const needed = sessionFree ? 24 : 25;
     if (items.length < needed) {
       return toast('Library needs at least ' + needed + ' items before publishing a Game Code.', 'err');
     }
-    const val = Core.validateColumnCounts(items, Boolean(lib.hasFreeSpace));
+    const val = Core.validateColumnCounts(items, sessionFree);
     if (!val.valid) {
       return toast('Each column needs at least 5 items (4 in middle with FREE space) before publishing.', 'err');
     }
@@ -1594,6 +1748,7 @@
           code: (!o.forceNewCode && prevSession) ? prevSession.code : null,
           oldCode: (o.forceNewCode && prevSession) ? prevSession.code : null,
           forceNewCode: Boolean(o.forceNewCode),
+          hasFreeSpace: sessionFree,
           cardPriceCents: pricing.cardPriceCents,
           maxCardsPerPlayer: pricing.maxCardsPerPlayer,
           drawnKeys: o.forceNewCode ? [] : state.drawnKeys,
@@ -1756,8 +1911,13 @@
       ? (sessionSeedsMap[String(seed)].source === 'mobile' ? 'Phone Card' : 'Paper Card')
       : (paperSet.has(seed) ? 'Paper Card' : null);
 
+    const paperMeta = (lib && lib.paperSeedMeta) || {};
+    const seedMetaEntry = paperMeta[String(seed)];
+    const verifyFreeSpace = (seedSource === 'Paper Card' && seedMetaEntry && typeof seedMetaEntry.hasFreeSpace === 'boolean')
+      ? seedMetaEntry.hasFreeSpace
+      : getEffectiveSessionFreeSpace(lib);
     const check = Core.verifyCardBingo(items, seed, new Set(state.drawnKeys), {
-      freeSpace: Boolean(lib.hasFreeSpace),
+      freeSpace: verifyFreeSpace,
       freeText: (lib.template && lib.template.freeText) || 'FREE'
     });
     const card = check.card;
@@ -1842,20 +2002,32 @@
         const cols = (p.defaultColumns && p.defaultColumns.labels) || Core.DEFAULT_COLUMN_CODES;
         const colors = (p.defaultColumns && p.defaultColumns.colors) || Core.DEFAULT_COLUMN_COLORS;
         const pills = colors.map((c, i) => '<span class="col-badge" style="background:' + c + '; color:' + Core.getContrastTextColor(c) + ';">' + esc(cols[i] || Core.DEFAULT_COLUMN_CODES[i]) + '</span>').join(' ');
-        const draftBadge = !p.isPublished ? ' <span class="catalog-badge-draft">Unpublished (Admin)</span>' : '';
+        const tier = p.accessTier || (p.isPublished ? 'published' : 'draft');
+        const tiersOn = proTiersEnabled();
+        const isLockedPro = tiersOn && tier === 'pro' && p.canImport === false;
+        let tierBadge = '';
+        if (tier === 'draft' || !p.isPublished) {
+          tierBadge = ' <span class="catalog-badge-draft">Unpublished (Admin)</span>';
+        } else if (tiersOn && tier === 'pro') {
+          tierBadge = isLockedPro
+            ? ' <span class="catalog-badge-pro">🔒 Pro</span>'
+            : ' <span class="catalog-badge-pro-unlocked">🔓 Pro</span>';
+        }
         card.innerHTML =
           '<div>' +
             '<div style="display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap;">' +
-              '<strong style="font-size:15px;">' + esc(p.name) + '</strong>' + draftBadge +
+              '<strong style="font-size:15px;">' + esc(p.name) + '</strong>' + tierBadge +
             '</div>' +
             '<div class="card-desc" style="margin-top:4px;">' + esc(p.description || '') + '</div>' +
             '<div style="display:flex; gap:4px; flex-wrap:wrap; margin-top:8px;">' + pills + '</div>' +
           '</div>' +
           '<div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:6px;">' +
             '<span class="card-desc" style="margin:0;">' + p.itemCount + ' items</span>' +
-            '<button class="btn btn-sm btn-primary btn-open-import" type="button">Import…</button>' +
+            '<button class="btn btn-sm ' + (isLockedPro ? '' : 'btn-primary ') + 'btn-open-import" type="button"' + (isLockedPro ? ' disabled title="Upgrade to Pro to import this pack"' : '') + '>' + (isLockedPro ? '🔒 Pro Only' : 'Import…') + '</button>' +
           '</div>';
-        card.querySelector('.btn-open-import').addEventListener('click', () => openImportPackModal(p));
+        if (!isLockedPro) {
+          card.querySelector('.btn-open-import').addEventListener('click', () => openImportPackModal(p));
+        }
         grid.appendChild(card);
       });
     } catch (err) {
@@ -1868,7 +2040,6 @@
     const isDraft = packSummary.isPublished === false;
     $('importPackTitle').textContent = 'Import "' + packSummary.name + '"' + (isDraft ? ' (Unpublished)' : '');
     $('importPackName').value = packSummary.name;
-    $('importPackFree').checked = true;
     const thSel = $('importPackTheme');
     thSel.innerHTML = '';
     Themes.getThemes().forEach((th) => {
@@ -1913,15 +2084,15 @@
     const idx = state.catalogPacks.findIndex((p) => Number(p.id) === Number(pack.id));
     if (idx !== -1) state.catalogPacks[idx] = summary;
     else state.catalogPacks.unshift(summary);
-    $('tabCatalogCount').textContent = String(state.catalogPacks.length);
+    if ($('tabCatalogCount')) $('tabCatalogCount').textContent = String(state.catalogPacks.length);
   }
 
   async function loadCatalogPacksList(autoSelect) {
-    if (!isOwnerUser()) return;
+    if (!isOwnerUser() || !$('catalogSelect')) return;
     try {
       const res = await Api.request('/catalog');
       state.catalogPacks = Array.isArray(res.packs) ? res.packs : [];
-      $('tabCatalogCount').textContent = String(state.catalogPacks.length);
+      if ($('tabCatalogCount')) $('tabCatalogCount').textContent = String(state.catalogPacks.length);
       if (state.catalogPacks.length === 0) {
         state.activeCatalogPackId = null;
         state.activeCatalogPack = null;
@@ -2035,7 +2206,7 @@
       if (Number(p.id) === Number(state.activeCatalogPackId)) opt.selected = true;
       sel.appendChild(opt);
     });
-    $('tabCatalogCount').textContent = String(state.catalogPacks.length);
+    if ($('tabCatalogCount')) $('tabCatalogCount').textContent = String(state.catalogPacks.length);
   }
 
   function updateCatalogStatusBanner() {
@@ -2125,6 +2296,9 @@
         '<input class="input col-short-in" type="text" maxlength="20" placeholder="' + Core.DEFAULT_COLUMN_CODES[idx] + '" value="' + esc(rawLbl) + '" title="Short code on cards" />' +
         '<input class="input col-full-in" type="text" maxlength="32" placeholder="Optional full name" value="' + esc(rawFull) + '" title="Full name shown when drawn" />';
 
+      pill.querySelector('.quintile-color').disabled = isReadOnly;
+      pill.querySelector('.col-short-in').disabled = isReadOnly;
+      pill.querySelector('.col-full-in').disabled = isReadOnly;
       pill.querySelector('.quintile-color').addEventListener('input', (e) => {
         pack.defaultColumns.colors[idx] = e.target.value;
         const b = pill.querySelector('.col-badge');
@@ -2170,6 +2344,7 @@
       inNum.className = 'input';
       inNum.type = 'number';
       inNum.value = String(it.number);
+      inNum.disabled = isReadOnly;
       inNum.addEventListener('change', () => {
         const nv = parseInt(inNum.value, 10);
         if (!Number.isFinite(nv)) { inNum.value = String(it.number); return; }
@@ -2185,6 +2360,7 @@
       inLbl.type = 'text';
       inLbl.maxLength = 200;
       inLbl.value = it.label;
+      inLbl.disabled = isReadOnly;
       inLbl.addEventListener('change', () => {
         const nv = inLbl.value.trim();
         if (!nv) { inLbl.value = it.label; return; }
@@ -2197,6 +2373,7 @@
       const tdCol = document.createElement('td');
       const selCol = document.createElement('select');
       selCol.className = 'input';
+      selCol.disabled = isReadOnly;
       const optAuto = document.createElement('option');
       optAuto.value = '';
       optAuto.textContent = 'Auto (' + colLabels[assignedCol - 1] + ')';
@@ -2345,8 +2522,15 @@
     $('authGate').style.display = 'none';
     $('studioShell').style.display = 'block';
     $('userPill').textContent = state.user.username;
-    $('linkOwnerAdmin').style.display = isOwnerUser() ? 'inline-flex' : 'none';
-    $('navTabCatalog').style.display = isOwnerUser() ? 'inline-flex' : 'none';
+    const adminBtn = $('btnOpenAdminPortal');
+    if (adminBtn) adminBtn.style.display = isAdminUser() ? 'inline-flex' : 'none';
+    const setupBanner = $('studio2faSetupBanner');
+    if (setupBanner) setupBanner.style.display = (state.user && state.user.requires2faSetup) ? 'flex' : 'none';
+    if (window.BingoBranding && window.BingoBranding.ready) {
+      window.BingoBranding.ready.then(renderCompanionAppLinks).catch(() => {});
+    } else {
+      renderCompanionAppLinks();
+    }
     if (state.user.displaySettings) {
       state.displayConfig = Object.assign(state.displayConfig, state.user.displaySettings);
     }
@@ -2391,9 +2575,7 @@
 
     // Load active MySQL game sessions and auto-resume if this library has a live session
     await refreshHostSessions(true);
-    const allowedTabs = isOwnerUser()
-      ? ['library', 'designer', 'caller', 'settings', 'catalog']
-      : ['library', 'designer', 'caller', 'settings'];
+    const allowedTabs = ['library', 'designer', 'caller', 'settings'];
     if (initialUrlTab === 'caller') {
       switchTab('caller', { skipAppHandoff: true });
     } else if (savedLocal.activeTab && allowedTabs.includes(savedLocal.activeTab)) {
@@ -2427,6 +2609,96 @@
   function showAuthErr(msg) {
     $('authError').style.display = msg ? 'block' : 'none';
     $('authError').textContent = msg || '';
+    if (msg && $('authSuccess')) $('authSuccess').style.display = 'none';
+  }
+  function showAuthSuccess(msg) {
+    if (!$('authSuccess')) return;
+    $('authSuccess').style.display = msg ? 'block' : 'none';
+    $('authSuccess').textContent = msg || '';
+    if (msg) $('authError').style.display = 'none';
+  }
+
+  // Handle ?resetToken=... and ?verifyEmailToken=... on boot
+  const resetTokenParam = (urlParams.get('resetToken') || '').trim();
+  const verifyEmailTokenParam = (urlParams.get('verifyEmailToken') || '').trim();
+
+  function cleanAuthQueryParams() {
+    try {
+      const u = new URL(window.location.href);
+      u.searchParams.delete('resetToken');
+      u.searchParams.delete('verifyEmailToken');
+      window.history.replaceState({}, '', u.toString());
+    } catch (e) {}
+  }
+
+  if (resetTokenParam && $('studioResetPwCard')) {
+    $('authModeTabs').style.display = 'none';
+    $('loginForm').style.display = 'none';
+    $('registerForm').style.display = 'none';
+    $('studio2faVerifyForm').style.display = 'none';
+    $('studioResetPwCard').style.display = 'block';
+  }
+
+  if (verifyEmailTokenParam) {
+    Api.request('/auth/verify-email', { method: 'POST', body: { token: verifyEmailTokenParam } })
+      .then(() => {
+        showAuthSuccess('Email address confirmed! You can now sign in.');
+        cleanAuthQueryParams();
+      })
+      .catch((err) => {
+        showAuthErr(err.message || 'Could not verify email address.');
+      });
+  }
+
+  if ($('btnToggleResetPwNew')) {
+    $('btnToggleResetPwNew').addEventListener('click', () => {
+      const inp = $('resetPwNew');
+      inp.type = inp.type === 'password' ? 'text' : 'password';
+    });
+  }
+  if ($('btnToggleResetPwConfirm')) {
+    $('btnToggleResetPwConfirm').addEventListener('click', () => {
+      const inp = $('resetPwConfirm');
+      inp.type = inp.type === 'password' ? 'text' : 'password';
+    });
+  }
+  if ($('btnStudioResetPwCancel')) {
+    $('btnStudioResetPwCancel').addEventListener('click', () => {
+      $('studioResetPwCard').style.display = 'none';
+      $('authModeTabs').style.display = 'flex';
+      $('loginForm').style.display = 'flex';
+      cleanAuthQueryParams();
+      showAuthErr('');
+    });
+  }
+  if ($('studioResetPwForm')) {
+    $('studioResetPwForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      showAuthErr('');
+      const pw1 = $('resetPwNew').value;
+      const pw2 = $('resetPwConfirm').value;
+      if (pw1.length < 8) return showAuthErr('New password must be at least 8 characters.');
+      if (pw1 !== pw2) return showAuthErr('Passwords do not match.');
+      $('btnStudioResetPwSubmit').disabled = true;
+      try {
+        await Api.request('/auth/reset-password', {
+          method: 'POST',
+          body: { token: resetTokenParam, newPassword: pw1 }
+        });
+        $('resetPwNew').value = '';
+        $('resetPwConfirm').value = '';
+        $('studioResetPwCard').style.display = 'none';
+        $('authModeTabs').style.display = 'flex';
+        $('loginForm').style.display = 'flex';
+        cleanAuthQueryParams();
+        showAuthSuccess('Password updated! Please sign in with your new password.');
+        toast('Password reset successfully!', 'ok');
+      } catch (err) {
+        showAuthErr(err.message);
+      } finally {
+        $('btnStudioResetPwSubmit').disabled = false;
+      }
+    });
   }
 
   $('tabAuthLogin').addEventListener('click', () => {
@@ -2453,14 +2725,61 @@
         method: 'POST',
         body: { login: $('loginId').value.trim(), password: $('loginPw').value }
       });
-      state.user = res.user;
       $('loginPw').value = '';
+      if (res.requires2fa && res.challengeToken) {
+        state.pending2faChallengeToken = res.challengeToken;
+        $('authModeTabs').style.display = 'none';
+        $('loginForm').style.display = 'none';
+        $('registerForm').style.display = 'none';
+        $('studio2faVerifyForm').style.display = 'flex';
+        $('studio2faCodeInput').value = '';
+        setTimeout(() => $('studio2faCodeInput').focus(), 50);
+        return;
+      }
+      state.user = res.user;
       await enterStudio();
     } catch (err) {
       showAuthErr(err.message);
     } finally {
       $('btnLogin').disabled = false;
     }
+  });
+
+  $('studio2faVerifyForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    showAuthErr('');
+    const code = $('studio2faCodeInput').value.trim();
+    if (!state.pending2faChallengeToken || !code) {
+      return showAuthErr('Enter your 6-digit authentication code or recovery code.');
+    }
+    $('btnStudio2faVerify').disabled = true;
+    try {
+      const res = await Api.request('/auth/2fa/verify', {
+        method: 'POST',
+        body: { challengeToken: state.pending2faChallengeToken, code: code }
+      });
+      state.pending2faChallengeToken = null;
+      state.user = res.user;
+      $('studio2faCodeInput').value = '';
+      $('studio2faVerifyForm').style.display = 'none';
+      $('authModeTabs').style.display = 'flex';
+      $('loginForm').style.display = 'flex';
+      if (res.usedRecoveryCode) toast('Signed in with a one-time recovery code.', 'ok');
+      await enterStudio();
+    } catch (err) {
+      showAuthErr(err.message);
+    } finally {
+      $('btnStudio2faVerify').disabled = false;
+    }
+  });
+
+  $('btnStudio2faBack').addEventListener('click', () => {
+    state.pending2faChallengeToken = null;
+    $('studio2faCodeInput').value = '';
+    $('studio2faVerifyForm').style.display = 'none';
+    $('authModeTabs').style.display = 'flex';
+    $('loginForm').style.display = 'flex';
+    showAuthErr('');
   });
 
   $('registerForm').addEventListener('submit', async (e) => {
@@ -2473,10 +2792,18 @@
         method: 'POST',
         body: { email: $('regEmail').value.trim(), username: $('regUser').value.trim(), password: $('regPw').value }
       });
-      state.user = res.user;
       $('regPw').value = '';
       $('regPw2').value = '';
-      toast('Account created! Welcome to Bingo Studio.', 'ok');
+      if (res.requiresEmailVerification) {
+        $('registerForm').style.display = 'none';
+        $('loginForm').style.display = 'flex';
+        $('tabAuthLogin').classList.add('active');
+        $('tabAuthRegister').classList.remove('active');
+        showAuthSuccess('Account created! Check your email (' + (res.email || 'inbox') + ') to confirm your address before signing in.');
+        return;
+      }
+      state.user = res.user;
+      toast('Account created! Welcome to Ultimate Bingo Party.', 'ok');
       await enterStudio();
     } catch (err) {
       showAuthErr(err.message);
@@ -2499,14 +2826,22 @@
     state.sessionIssuedSeeds = {};
     state.lobbyPlayers = [];
     state.lastLobbyPlayersSig = '';
-    $('navTabCatalog').style.display = 'none';
+    const adminBtn = $('btnOpenAdminPortal');
+    if (adminBtn) adminBtn.style.display = 'none';
     $('studioAdBanner').style.display = 'none';
     $('studioAdSlot').innerHTML = '';
     state.adSlotMounted = false;
     await boot();
   });
 
-  document.querySelectorAll('.nav-tab').forEach((b) => {
+  const _btnOpenAdminPortal = $('btnOpenAdminPortal');
+  if (_btnOpenAdminPortal) {
+    _btnOpenAdminPortal.addEventListener('click', () => {
+      window.location.href = '../admin/';
+    });
+  }
+
+  document.querySelectorAll('.nav-tab[data-tab]').forEach((b) => {
     b.addEventListener('click', () => switchTab(b.dataset.tab));
   });
 
@@ -2529,6 +2864,9 @@
     state.drawnKeys = (state.activeLibId && savedLocal.drawsByLib && Array.isArray(savedLocal.drawsByLib[String(state.activeLibId)]))
       ? savedLocal.drawsByLib[String(state.activeLibId)].slice()
       : [];
+    const nextLib = getActiveLib();
+    state.sessionHasFreeSpace = nextLib ? Boolean(nextLib.hasFreeSpace) : true;
+    state.pdfIncludeFreeSpace = nextLib ? Boolean(nextLib.hasFreeSpace) : true;
     saveLocalStudioState();
     renderLibraryTab();
     syncDesignerControls();
@@ -2630,7 +2968,7 @@
         body: {
           packId: parseInt($('importPackId').value, 10),
           name: $('importPackName').value.trim(),
-          hasFreeSpace: $('importPackFree').checked,
+          hasFreeSpace: true,
           themeId: $('importPackTheme').value
         }
       });
@@ -2754,8 +3092,11 @@
     return allUploaded;
   }
 
-  // ==================== CATALOG BUILDER EVENT WIRING (ADMIN ONLY) ====================
-  $('catalogSelect').addEventListener('change', async (e) => {
+  // ==================== CATALOG BUILDER MOVED TO ADMIN PORTAL ====================
+  // Note: Studio keeps only the Shared Catalog import modal; pack editing lives in ../admin/.
+  const _catSel = $('catalogSelect');
+  if (_catSel) {
+  _catSel.addEventListener('change', async (e) => {
     await flushPendingCatalogSave();
     const id = parseInt(e.target.value, 10) || null;
     if (id) await loadActiveCatalogPack(id);
@@ -3103,6 +3444,7 @@
     a.download = (pack.slug || 'catalog-pack') + '.csv';
     a.click();
   });
+  } // end if (_catSel)
 
   $('addItemForm').addEventListener('submit', (e) => {
     e.preventDefault();
@@ -3215,6 +3557,11 @@
   function toggleActiveLibFreeSpace(nextChecked) {
     const lib = getActiveLib();
     if (!lib) return;
+    if (!nextChecked && (lib.items || []).length < 25) {
+      $('tplFreeSpace').checked = true;
+      $('libFreeSpaceToggle').checked = true;
+      return;
+    }
     if (!confirmSeedInvalidationIfNeeded('Toggling FREE Center Space')) {
       $('tplFreeSpace').checked = Boolean(lib.hasFreeSpace);
       $('libFreeSpaceToggle').checked = Boolean(lib.hasFreeSpace);
@@ -3244,7 +3591,7 @@
   });
   $('btnDesignerUpgradePro').addEventListener('click', openProUpgradeModal);
   $('btnSettingsUpgradePro').addEventListener('click', openProUpgradeModal);
-  $('btnPricingUpgradePro').addEventListener('click', openProUpgradeModal);
+  if ($('btnPricingUpgradePro')) $('btnPricingUpgradePro').addEventListener('click', openProUpgradeModal);
   $('btnAdUpgradePro').addEventListener('click', openProUpgradeModal);
   $('btnCloseProModal').addEventListener('click', () => { $('proUpgradeModal').style.display = 'none'; });
   $('btnProModalDone').addEventListener('click', () => { $('proUpgradeModal').style.display = 'none'; });
@@ -3283,6 +3630,59 @@
     renderDesignerPreview();
   });
   $('btnGeneratePdf').addEventListener('click', handleGeneratePdf);
+  if ($('pdfIncludeFreeSpace')) {
+    $('pdfIncludeFreeSpace').addEventListener('change', () => {
+      const lib = getActiveLib();
+      const itemCount = lib ? (lib.items || []).length : 0;
+      if (itemCount < 25) {
+        $('pdfIncludeFreeSpace').checked = true;
+        state.pdfIncludeFreeSpace = true;
+        return;
+      }
+      state.pdfIncludeFreeSpace = Boolean($('pdfIncludeFreeSpace').checked);
+      renderPdfFreeSpaceControls(lib);
+    });
+  }
+  if ($('chkCallerFreeSpace')) {
+    $('chkCallerFreeSpace').addEventListener('change', async () => {
+      const lib = getActiveLib();
+      if (!lib) return;
+      const itemCount = (lib.items || []).length;
+      const mobileCount = Number((state.sessionSeedCounts && state.sessionSeedCounts.mobile) || 0);
+      if (itemCount < 25 || state.drawnKeys.length > 0 || mobileCount > 0) {
+        renderCallerTab();
+        return;
+      }
+      const next = Boolean($('chkCallerFreeSpace').checked);
+      state.sessionHasFreeSpace = next;
+      if (state.activeSession && Number(state.activeSession.libraryId) === Number(lib.id)) {
+        state.activeSession.hasFreeSpace = next;
+        try {
+          const pricing = readPricingInputs(true);
+          const res = await Api.request('/sessions/publish', {
+            method: 'POST',
+            body: {
+              libraryId: lib.id,
+              code: state.activeSession.code,
+              forceNewCode: false,
+              hasFreeSpace: next,
+              cardPriceCents: pricing.cardPriceCents,
+              maxCardsPerPlayer: pricing.maxCardsPerPlayer,
+              drawnKeys: [],
+              started: false
+            }
+          });
+          if (res && res.session) {
+            state.activeSession = res.session;
+          }
+        } catch (err) {
+          toast('Could not update FREE space setting: ' + err.message, 'err');
+        }
+      }
+      renderCallerTab();
+      broadcastDisplayState();
+    });
+  }
   $('btnDownloadSeeds').addEventListener('click', () => {
     const lib = getActiveLib();
     const seeds = state.lastGeneratedSeeds.length ? state.lastGeneratedSeeds : ((lib && lib.paperSeeds) || []);
@@ -3403,7 +3803,7 @@
     if (!state.activeSession) return;
     const lib = getActiveLib();
     const w = openQrPopupShell();
-    renderQrIntoPopupOrModal(w, state.activeSession.code, lib ? lib.name : 'Bingo Studio');
+    renderQrIntoPopupOrModal(w, state.activeSession.code, lib ? lib.name : 'Ultimate Bingo Party');
   });
 
   function copyActiveJoinLink() {

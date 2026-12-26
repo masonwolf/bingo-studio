@@ -41,15 +41,18 @@ final class LibraryRepo
         }
 
         $seedsByLib = [];
-        foreach ($pdo->query("SELECT library_id, seed FROM library_paper_seeds WHERE library_id IN ($inClause) ORDER BY id ASC")->fetchAll() as $row) {
+        $seedMetaByLib = [];
+        foreach ($pdo->query("SELECT library_id, seed, has_free_space FROM library_paper_seeds WHERE library_id IN ($inClause) ORDER BY id ASC")->fetchAll() as $row) {
             $lid = (int)$row['library_id'];
-            $seedsByLib[$lid][] = (int)$row['seed'];
+            $seedInt = (int)$row['seed'];
+            $seedsByLib[$lid][] = $seedInt;
+            $seedMetaByLib[$lid][(string)$seedInt] = ['hasFreeSpace' => !isset($row['has_free_space']) || !empty($row['has_free_space'])];
         }
 
         $out = [];
         foreach ($libs as $l) {
             $lid = (int)$l['id'];
-            $out[] = self::formatLibraryRow($l, $itemsByLib[$lid] ?? [], $seedsByLib[$lid] ?? []);
+            $out[] = self::formatLibraryRow($l, $itemsByLib[$lid] ?? [], $seedsByLib[$lid] ?? [], $seedMetaByLib[$lid] ?? []);
         }
         return $out;
     }
@@ -79,20 +82,27 @@ final class LibraryRepo
             ];
         }
 
-        $seedStmt = $pdo->prepare('SELECT seed FROM library_paper_seeds WHERE library_id = :lid ORDER BY id ASC');
+        $seedStmt = $pdo->prepare('SELECT seed, has_free_space FROM library_paper_seeds WHERE library_id = :lid ORDER BY id ASC');
         $seedStmt->execute([':lid' => $libraryId]);
-        $seeds = array_map(static fn (array $r): int => (int)$r['seed'], $seedStmt->fetchAll());
+        $seeds = [];
+        $seedMeta = [];
+        foreach ($seedStmt->fetchAll() as $sr) {
+            $seedInt = (int)$sr['seed'];
+            $seeds[] = $seedInt;
+            $seedMeta[(string)$seedInt] = ['hasFreeSpace' => !isset($sr['has_free_space']) || !empty($sr['has_free_space'])];
+        }
 
-        return self::formatLibraryRow($row, $items, $seeds);
+        return self::formatLibraryRow($row, $items, $seeds, $seedMeta);
     }
 
     /**
      * @param array<string, mixed> $row
      * @param array<int, array<string, mixed>> $items
      * @param array<int, int> $paperSeeds
+     * @param array<string, array{hasFreeSpace: bool}> $paperSeedMeta
      * @return array<string, mixed>
      */
-    private static function formatLibraryRow(array $row, array $items, array $paperSeeds): array
+    private static function formatLibraryRow(array $row, array $items, array $paperSeeds, array $paperSeedMeta = []): array
     {
         $colsRaw = !empty($row['columns_json']) && is_string($row['columns_json'])
             ? json_decode($row['columns_json'], true)
@@ -105,6 +115,7 @@ final class LibraryRepo
             'id' => (int)$row['id'],
             'ownerUserId' => (int)$row['owner_user_id'],
             'sourcePackId' => $row['source_pack_id'] !== null ? (int)$row['source_pack_id'] : null,
+            'sourceCatalogPackId' => $row['source_pack_id'] !== null ? (int)$row['source_pack_id'] : null,
             'slug' => (string)$row['slug'],
             'name' => (string)$row['name'],
             'imageMode' => (string)$row['image_mode'],
@@ -116,6 +127,7 @@ final class LibraryRepo
             'paperSeedCount' => count($paperSeeds),
             'items' => $items,
             'paperSeeds' => $paperSeeds,
+            'paperSeedMeta' => (object)$paperSeedMeta,
             'createdAt' => $row['created_at'],
             'updatedAt' => $row['updated_at'],
         ];
@@ -193,7 +205,28 @@ final class LibraryRepo
             self::assertQuota($pdo, $user);
         }
 
-        $allowCurated = $isOwner || ($existing !== null && $existing['source_pack_id'] !== null);
+        $isAdmin = Auth::isAdmin($user);
+        $isImported = ($existing !== null && $existing['source_pack_id'] !== null);
+
+        // Read-only imported catalog libraries: non-admins may only update Card Designer styling (template) and has_free_space.
+        if ($isImported && !$isAdmin) {
+            $upd = $pdo->prepare(
+                'UPDATE libraries SET template_json = :tpl, has_free_space = :free WHERE id = :id AND owner_user_id = :uid'
+            );
+            $upd->execute([
+                ':tpl' => json_encode($template, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+                ':free' => $hasFreeSpace ? 1 : 0,
+                ':id' => $libraryId,
+                ':uid' => $userId,
+            ]);
+            $saved = self::getForUser($pdo, $userId, $libraryId);
+            if ($saved === null) {
+                throw new \RuntimeException('Failed to reload saved library.');
+            }
+            return $saved;
+        }
+
+        $allowCurated = $isAdmin || $isImported;
         $rawItems = is_array($body['items'] ?? null) ? $body['items'] : [];
         $items = LibraryValidation::normalizeItems($rawItems, $allowCurated);
 
@@ -314,6 +347,9 @@ final class LibraryRepo
         if ($src === null) {
             Http::json(404, ['ok' => false, 'error' => 'Source library not found.']);
         }
+        if ($src['sourcePackId'] !== null && !Auth::isAdmin($user)) {
+            Http::json(403, ['ok' => false, 'error' => 'Imported catalog libraries cannot be duplicated.']);
+        }
 
         $copyName = trim((string)($newName ?? ''));
         if ($copyName === '') {
@@ -383,10 +419,16 @@ final class LibraryRepo
 
     /**
      * @param array<int, mixed> $rawSeeds
-     * @return array{added: int, total: int, paperSeeds: array<int, int>}
+     * @return array{added: int, total: int, paperSeeds: array<int, int>, paperSeedMeta: object}
      */
-    public static function registerPaperSeeds(PDO $pdo, int $userId, int $libraryId, array $rawSeeds, ?string $batchLabel = null): array
-    {
+    public static function registerPaperSeeds(
+        PDO $pdo,
+        int $userId,
+        int $libraryId,
+        array $rawSeeds,
+        ?string $batchLabel = null,
+        bool $hasFreeSpace = true
+    ): array {
         $chk = $pdo->prepare('SELECT id FROM libraries WHERE id = :id AND owner_user_id = :uid LIMIT 1');
         $chk->execute([':id' => $libraryId, ':uid' => $userId]);
         if ($chk->fetch() === false) {
@@ -401,16 +443,17 @@ final class LibraryRepo
             }
         }
         $batch = $batchLabel !== null ? mb_substr(trim($batchLabel), 0, 160) : null;
+        $freeInt = $hasFreeSpace ? 1 : 0;
 
         $added = 0;
         if (!empty($cleanSeeds)) {
             $pdo->beginTransaction();
             try {
                 $ins = $pdo->prepare(
-                    'INSERT IGNORE INTO library_paper_seeds (library_id, seed, batch_label) VALUES (:lid, :seed, :batch)'
+                    'INSERT IGNORE INTO library_paper_seeds (library_id, seed, batch_label, has_free_space) VALUES (:lid, :seed, :batch, :free)'
                 );
                 foreach (array_keys($cleanSeeds) as $seed) {
-                    $ins->execute([':lid' => $libraryId, ':seed' => $seed, ':batch' => $batch]);
+                    $ins->execute([':lid' => $libraryId, ':seed' => $seed, ':batch' => $batch, ':free' => $freeInt]);
                     $added += $ins->rowCount();
                 }
                 $pdo->commit();
@@ -422,11 +465,17 @@ final class LibraryRepo
             }
         }
 
-        $sel = $pdo->prepare('SELECT seed FROM library_paper_seeds WHERE library_id = :lid ORDER BY id ASC');
+        $sel = $pdo->prepare('SELECT seed, has_free_space FROM library_paper_seeds WHERE library_id = :lid ORDER BY id ASC');
         $sel->execute([':lid' => $libraryId]);
-        $all = array_map(static fn (array $r): int => (int)$r['seed'], $sel->fetchAll());
+        $all = [];
+        $meta = [];
+        foreach ($sel->fetchAll() as $r) {
+            $sInt = (int)$r['seed'];
+            $all[] = $sInt;
+            $meta[(string)$sInt] = ['hasFreeSpace' => !isset($r['has_free_space']) || !empty($r['has_free_space'])];
+        }
 
-        return ['added' => $added, 'total' => count($all), 'paperSeeds' => $all];
+        return ['added' => $added, 'total' => count($all), 'paperSeeds' => $all, 'paperSeedMeta' => (object)$meta];
     }
 
     public static function clearPaperSeeds(PDO $pdo, int $userId, int $libraryId): int

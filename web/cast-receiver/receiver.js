@@ -72,7 +72,7 @@
 
   const state = {
     inStandby: true,
-    libraryName: 'Bingo Studio',
+    libraryName: 'Ultimate Bingo Party',
     hasFreeSpace: true,
     columnLabels: ['B', 'I', 'N', 'G', 'O'],
     columnFullNames: ['', '', '', '', ''],
@@ -569,7 +569,7 @@
     const current = drawnItems.length > 0 ? drawnItems[drawnItems.length - 1] : null;
     const currentKey = current ? itemKey(current) : null;
 
-    dom.tvTitle.textContent = state.libraryName || 'BINGO STUDIO';
+    dom.tvTitle.textContent = state.libraryName || 'ULTIMATE BINGO PARTY';
     dom.tvCounter.textContent = state.items.length > 0
       ? (drawnItems.length + ' / ' + state.items.length + ' called')
       : (drawnItems.length + ' called');
@@ -702,7 +702,7 @@
       state.overlayState = null;
       state.roundSummary = null;
       state.pauseState = { paused: false, showOverlay: false };
-      dom.standbyTitle.textContent = p.title || 'Bingo Studio';
+      dom.standbyTitle.textContent = p.title || 'Ultimate Bingo Party';
       dom.standbySub.textContent = p.subtitle || 'Connected to TV · Waiting for the caller to select a game…';
       dom.standbyStatusPill.textContent = p.pill || 'Ready for Next Game';
       renderAll();
@@ -728,7 +728,7 @@
 
     if (msg.type === 'STATE_SYNC') {
       state.inStandby = false;
-      state.libraryName = p.libraryName || 'Bingo Studio';
+      state.libraryName = p.libraryName || 'Ultimate Bingo Party';
       if (typeof p.hasFreeSpace === 'boolean') state.hasFreeSpace = p.hasFreeSpace;
       if (Array.isArray(p.columnLabels)) state.columnLabels = p.columnLabels;
       if (Array.isArray(p.columnFullNames)) state.columnFullNames = p.columnFullNames;

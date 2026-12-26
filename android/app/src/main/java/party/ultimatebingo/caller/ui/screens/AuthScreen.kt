@@ -53,8 +53,11 @@ import party.ultimatebingo.caller.ui.theme.BingoColors
 fun AuthScreen(
     busy: Boolean,
     errorMessage: String?,
+    pending2faChallengeToken: String? = null,
     onSignIn: (String, String) -> Unit,
-    onRegister: (String, String, String) -> Unit
+    onRegister: (String, String, String) -> Unit,
+    onSubmit2fa: (String) -> Unit = {},
+    onCancel2fa: () -> Unit = {}
 ) {
     var isRegister by remember { mutableStateOf(false) }
     var loginId by remember { mutableStateOf("") }
@@ -62,10 +65,12 @@ fun AuthScreen(
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var confirmPassword by remember { mutableStateOf("") }
+    var totpCode by remember { mutableStateOf("") }
     var localError by remember { mutableStateOf<String?>(null) }
     var showPassword by remember { mutableStateOf(false) }
 
     val shownError = localError ?: errorMessage
+    val in2faStep = !pending2faChallengeToken.isNullOrBlank()
 
     Box(
         modifier = Modifier
@@ -98,43 +103,53 @@ fun AuthScreen(
                 }
 
                 Spacer(Modifier.height(12.dp))
-                Text("Ultimate Bingo", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = BingoColors.Text)
+                Text(
+                    if (in2faStep) "Two-Factor Verification" else "Ultimate Bingo",
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = BingoColors.Text
+                )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "Sign in to call live games, cast to Chromecast TVs, and verify player cards.",
+                    if (in2faStep)
+                        "Enter the 6-digit code from your authenticator app or a one-time recovery code."
+                    else
+                        "Sign in to call live games, cast to Chromecast TVs, and verify player cards.",
                     fontSize = 13.sp,
                     color = BingoColors.Muted,
                     textAlign = TextAlign.Center
                 )
 
-                Spacer(Modifier.height(16.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(BingoColors.Bg)
-                        .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Button(
-                        onClick = { isRegister = false; localError = null },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(8.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (!isRegister) BingoColors.Primary else Color.Transparent,
-                            contentColor = if (!isRegister) Color.White else BingoColors.Muted
-                        )
-                    ) { Text("Sign In", fontWeight = FontWeight.Bold) }
+                if (!in2faStep) {
+                    Spacer(Modifier.height(16.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(BingoColors.Bg)
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Button(
+                            onClick = { isRegister = false; localError = null },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(8.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (!isRegister) BingoColors.Primary else Color.Transparent,
+                                contentColor = if (!isRegister) Color.White else BingoColors.Muted
+                            )
+                        ) { Text("Sign In", fontWeight = FontWeight.Bold) }
 
-                    Button(
-                        onClick = { isRegister = true; localError = null },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(8.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (isRegister) BingoColors.Primary else Color.Transparent,
-                            contentColor = if (isRegister) Color.White else BingoColors.Muted
-                        )
-                    ) { Text("Create Account", fontWeight = FontWeight.Bold) }
+                        Button(
+                            onClick = { isRegister = true; localError = null },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(8.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (isRegister) BingoColors.Primary else Color.Transparent,
+                                contentColor = if (isRegister) Color.White else BingoColors.Muted
+                            )
+                        ) { Text("Create Account", fontWeight = FontWeight.Bold) }
+                    }
                 }
 
                 if (!shownError.isNullOrBlank()) {
@@ -151,7 +166,50 @@ fun AuthScreen(
                 }
 
                 Spacer(Modifier.height(14.dp))
-                if (!isRegister) {
+                if (in2faStep) {
+                    OutlinedTextField(
+                        value = totpCode,
+                        onValueChange = { totpCode = it; localError = null },
+                        label = { Text("6-Digit Code or Recovery Code") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    Button(
+                        onClick = {
+                            if (totpCode.isBlank()) {
+                                localError = "Enter your 6-digit authentication code or recovery code."
+                            } else {
+                                onSubmit2fa(totpCode.trim())
+                            }
+                        },
+                        enabled = !busy,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        if (busy) CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
+                        else Text("Verify & Sign In", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Button(
+                        onClick = {
+                            totpCode = ""
+                            localError = null
+                            onCancel2fa()
+                        },
+                        enabled = !busy,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color.Transparent,
+                            contentColor = BingoColors.Muted
+                        )
+                    ) {
+                        Text("\u2190 Back to Sign In", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                } else if (!isRegister) {
                     OutlinedTextField(
                         value = loginId,
                         onValueChange = { loginId = it; localError = null },

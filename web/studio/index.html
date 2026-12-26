@@ -3,15 +3,17 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Bingo Studio</title>
-  <link rel="stylesheet" href="studio.css?v=4" />
+  <title>Ultimate Bingo Party</title>
+  <link rel="icon" type="image/svg+xml" href="../favicon.svg?v=1" />
+  <link rel="stylesheet" href="studio.css?v=6" />
+  <script src="../shared/branding.js?v=3"></script>
 </head>
 <body class="auth-locked">
   <!-- Multi-User Sign In / Create Account Gate -->
   <div id="authGate" class="auth-gate">
     <div class="auth-card">
       <div class="brand-icon lg">B</div>
-      <h1 id="authHeading" class="auth-title">Bingo Studio</h1>
+      <h1 id="authHeading" class="auth-title">Ultimate Bingo Party</h1>
       <p id="authSub" class="auth-sub">Sign in or create an account to build custom bingo libraries, print cards, and host live games.</p>
 
       <div id="authModeTabs" class="seg-tabs">
@@ -20,6 +22,7 @@
       </div>
 
       <div id="authError" class="alert-error" style="display:none;"></div>
+      <div id="authSuccess" class="alert-success" style="display:none; padding:10px 12px; border-radius:8px; background:rgba(16,185,129,0.14); border:1px solid rgba(16,185,129,0.45); color:#a7f3d0; font-size:13px; margin-bottom:10px;"></div>
 
       <form id="loginForm" class="stack-form">
         <div class="field">
@@ -52,6 +55,38 @@
         </div>
         <button id="btnRegister" class="btn btn-primary btn-full" type="submit">Create Account</button>
       </form>
+
+      <form id="studio2faVerifyForm" class="stack-form" style="display:none;">
+        <p class="auth-sub" style="margin:0 0 6px;">Enter the 6-digit code from your authenticator app or a one-time recovery code.</p>
+        <div class="field">
+          <label for="studio2faCodeInput">Authenticator or Recovery Code</label>
+          <input id="studio2faCodeInput" class="input" type="text" autocomplete="one-time-code" maxlength="16" placeholder="123456 or ABCD-EFGH" required />
+        </div>
+        <button id="btnStudio2faVerify" class="btn btn-primary btn-full" type="submit">Verify &amp; Sign In</button>
+        <button id="btnStudio2faBack" class="btn btn-full btn-ghost" type="button">← Back to Sign In</button>
+      </form>
+
+      <div id="studioResetPwCard" style="display:none;">
+        <form id="studioResetPwForm" class="stack-form">
+          <p class="auth-sub" style="margin:0 0 6px;">Set a new password for your account (minimum 8 characters).</p>
+          <div class="field">
+            <label for="resetPwNew">New Password</label>
+            <div style="display:flex; gap:6px; align-items:center;">
+              <input id="resetPwNew" class="input" type="password" autocomplete="new-password" minlength="8" required style="flex:1;" />
+              <button id="btnToggleResetPwNew" class="btn btn-sm btn-ghost" type="button" title="Show/hide password">👁</button>
+            </div>
+          </div>
+          <div class="field">
+            <label for="resetPwConfirm">Confirm New Password</label>
+            <div style="display:flex; gap:6px; align-items:center;">
+              <input id="resetPwConfirm" class="input" type="password" autocomplete="new-password" minlength="8" required style="flex:1;" />
+              <button id="btnToggleResetPwConfirm" class="btn btn-sm btn-ghost" type="button" title="Show/hide password">👁</button>
+            </div>
+          </div>
+          <button id="btnStudioResetPwSubmit" class="btn btn-primary btn-full" type="submit">Save New Password</button>
+          <button id="btnStudioResetPwCancel" class="btn btn-full btn-ghost" type="button">← Back to Sign In</button>
+        </form>
+      </div>
     </div>
   </div>
 
@@ -61,7 +96,7 @@
       <div class="brand">
         <div class="brand-icon">B</div>
         <div>
-          <h1>Bingo Studio</h1>
+          <h1>Ultimate Bingo Party</h1>
           <div class="brand-sub">Custom Card PDFs &amp; Live Caller</div>
         </div>
       </div>
@@ -79,8 +114,8 @@
         <button class="nav-tab" data-tab="settings" role="tab" aria-selected="false">
           ⚙️ Settings
         </button>
-        <button id="navTabCatalog" class="nav-tab nav-tab-owner" data-tab="catalog" role="tab" aria-selected="false" style="display:none;" title="Admin only: build and publish curated Shared Catalog packs">
-          📚 Catalogs <span id="tabCatalogCount" class="tab-badge">0</span>
+        <button id="btnOpenAdminPortal" class="nav-tab nav-tab-owner" type="button" style="display:none;" title="Open Admin Portal (Users, Catalogs, Site Settings)">
+          🛡️ Admin
         </button>
       </nav>
 
@@ -89,13 +124,16 @@
           <span id="topbarLibName"><strong>No Library</strong></span>
         </div>
         <button id="planPill" class="btn btn-sm plan-pill-free" type="button" title="View plan details">Free Plan</button>
-        <a id="linkOwnerAdmin" class="btn btn-sm btn-warn" href="../admin/" style="display:none; text-decoration:none;">👑 Admin</a>
         <span id="userPill" class="user-pill">user</span>
         <button id="btnSignOut" class="btn btn-sm btn-ghost" type="button">Sign Out</button>
       </div>
     </header>
 
     <main class="main">
+      <div id="studio2faSetupBanner" class="status-banner warn" style="display:none; margin-bottom:14px; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+        <span><strong>Action Required:</strong> Your admin account requires Two-Factor Authentication setup before accessing the Admin Portal.</span>
+        <a class="btn btn-sm btn-primary" href="../admin/" style="text-decoration:none;">Set Up 2-Factor Auth →</a>
+      </div>
       <!-- ==================== TAB 1: LIBRARY ==================== -->
       <section id="panel-library" class="tab-panel active" role="tabpanel">
         <div class="card" style="margin-bottom:16px;">
@@ -121,6 +159,7 @@
               <input id="libFreeSpaceToggle" type="checkbox" checked />
               <span><strong>FREE Center Space</strong> (24 labels + FREE; uncheck for all 25 labels)</span>
             </label>
+            <span id="libReadOnlyBadge" class="lib-readonly-pill" style="display:none;">🔒 Official Catalog Pack (Read-Only Items)</span>
           </div>
 
           <div id="libraryResumeBanner" class="active-session-banner" style="display:none; margin-top:10px;">
@@ -227,7 +266,7 @@
 
         <!-- Empty State if User Has 0 Libraries -->
         <div id="noLibsEmptyState" class="card empty-hero" style="display:none;">
-          <h2>Welcome to Bingo Studio!</h2>
+          <h2>Welcome to Ultimate Bingo Party!</h2>
           <p class="card-desc" style="max-width:520px; margin:8px auto 18px;">
             Start immediately by importing a ready-to-play pack from the <strong>Shared Catalog</strong>, or create your own custom library from scratch.
           </p>
@@ -400,12 +439,17 @@
                     <button id="btnPerPage1" class="seg-tab" type="button">1 / Page</button>
                     <button id="btnPerPage2" class="seg-tab active" type="button">2 / Page</button>
                   </div>
+                  <label class="checkbox-row" style="margin:0 0 0 6px; white-space:nowrap;">
+                    <input id="pdfIncludeFreeSpace" type="checkbox" checked />
+                    <span>Include FREE Space</span>
+                  </label>
                 </div>
                 <div class="toolbar-group">
                   <span id="registeredSeedsBadge" class="card-desc" style="margin:0;">0 paper seeds registered</span>
                   <button id="btnClearPaperSeeds" class="btn btn-sm btn-danger" type="button" style="display:none;">🗑 Clear Old Seeds</button>
                 </div>
               </div>
+              <div id="pdfFreeSpaceNote" class="card-desc" style="display:none; margin-top:6px;"></div>
 
               <div id="pdfProgressWrap" class="progress-wrap" style="display:none; margin-top:12px;">
                 <div class="progress-track"><div id="pdfProgressFill" class="progress-fill"></div></div>
@@ -434,6 +478,18 @@
           </div>
         </div>
 
+        <!-- Companion App Store Links (shown only when configured in Admin -> Settings) -->
+        <div id="companionAppLinksCard" class="card" style="display:none; margin-bottom:16px;">
+          <div class="card-header" style="margin-bottom:8px;">
+            <div>
+              <h2 class="card-title">Run your game from the companion app</h2>
+              <p class="card-desc" style="margin:0;">Install the mobile caller app on your phone or tablet.</p>
+            </div>
+          </div>
+          <div id="companionAppLinksRow" class="toolbar-group" style="gap:12px; flex-wrap:wrap; align-items:center;"></div>
+          <div id="companionPlayAttribution" class="play-attribution" style="display:none;">Google Play and the Google Play logo are trademarks of Google LLC.</div>
+        </div>
+
         <!-- Active MySQL Session Resume / Switch Banner -->
         <div id="callerResumeBanner" class="active-session-banner" style="display:none; margin-bottom:16px;">
           <div class="active-session-info">
@@ -456,6 +512,13 @@
               <div class="card-header">
                 <h2 class="card-title">Game Controls</h2>
                 <span id="callerFreeBadge" class="user-pill">FREE Space On</span>
+              </div>
+              <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px; margin-bottom:10px;">
+                <label class="checkbox-row" style="margin:0;">
+                  <input id="chkCallerFreeSpace" type="checkbox" checked />
+                  <span>Include FREE Space</span>
+                </label>
+                <span id="callerFreeSpaceNote" class="card-desc" style="margin:0; font-size:12px;"></span>
               </div>
               <button id="btnDrawNext" class="btn btn-draw-next" type="button">Draw Next</button>
 
@@ -723,12 +786,11 @@
               <span class="user-pill">Stripe: Not Connected</span>
             </div>
 
-            <div id="pricingProGateBanner" class="pro-gate-banner" style="display:none; margin-bottom:12px;">
+            <div id="pricingProGateBanner" class="status-banner info" style="display:none; margin-bottom:12px;">
               <div>
-                <strong>⭐ Pro Required to Sell Digital Cards</strong>
-                <div class="card-desc">Free accounts host free ($0.00) digital games. Upgrade to a one-time Pro license to sell cards ($0 platform fee up to $4.99; 10% at $5.00+).</div>
+                <strong>Free Digital Cards Only</strong>
+                <div class="card-desc">Only authorized card sellers can charge for digital cards. Ask an administrator to authorize your account if you need paid cards.</div>
               </div>
-              <button id="btnPricingUpgradePro" class="btn btn-sm btn-warn" type="button">Upgrade to Pro</button>
             </div>
 
             <div class="form-grid-2" style="margin-bottom:10px;">
@@ -786,153 +848,6 @@
         </div>
       </section>
 
-      <!-- ==================== TAB 5: CATALOG BUILDER (ADMIN / OWNER ONLY) ==================== -->
-      <section id="panel-catalog" class="tab-panel" role="tabpanel">
-        <div class="card" style="margin-bottom:16px;">
-          <div class="toolbar">
-            <div class="toolbar-group">
-              <span class="owner-tab-pill">👑 Admin Only</span>
-              <label for="catalogSelect" class="inline-lbl">Catalog Pack:</label>
-              <select id="catalogSelect" class="input" style="min-width:240px; width:auto;"></select>
-              <button id="btnNewCatalogPack" class="btn btn-primary btn-sm" type="button">+ New Pack</button>
-              <button id="btnSeedStarterPacks" class="btn btn-sm" type="button">🌱 Seed Starter Packs</button>
-              <button id="btnImportActivePack" class="btn btn-sm btn-success" type="button" title="Import this catalog pack into your personal Libraries to print or play">📥 Import to My Libraries</button>
-              <button id="btnDeleteCatalogPack" class="btn btn-sm btn-danger" type="button">Delete</button>
-            </div>
-            <div id="catalogSaveIndicator" class="save-pill">Saved</div>
-          </div>
-
-          <div id="catalogMetaRow" class="catalog-meta-grid" style="display:none; margin-top:14px;">
-            <div class="field">
-              <label for="catPackName">Catalog Pack Name</label>
-              <input id="catPackName" class="input" type="text" maxlength="160" placeholder="e.g. Bike Party 2022–2026" />
-            </div>
-            <div class="field">
-              <label for="catPackDesc">Description (shown in Shared Catalog)</label>
-              <input id="catPackDesc" class="input" type="text" maxlength="1000" placeholder="Short summary for Studio users importing this pack" />
-            </div>
-            <div class="field" style="justify-content:flex-end;">
-              <label>Visibility</label>
-              <label class="checkbox-row catalog-publish-toggle">
-                <input id="catPackPublished" type="checkbox" />
-                <span><strong>Published</strong> (visible to all users)</span>
-              </label>
-            </div>
-          </div>
-
-          <div id="catalogStatusBanner" class="status-banner info" style="margin-top:12px;">
-            <span id="catalogStatusText">Create a curated catalog pack here, then import it into Libraries to choose FREE space, card themes, and print PDFs.</span>
-          </div>
-        </div>
-
-        <!-- 5 Default Columns Customization Bar -->
-        <div id="catColumnsBarCard" class="card" style="margin-bottom:16px; display:none;">
-          <div class="card-header">
-            <div>
-              <h2 class="card-title">5 Default Columns — Short Codes, Optional Full Names &amp; Colors</h2>
-              <p class="card-desc">Copied as starting columns when any user imports this catalog pack into a Library.</p>
-            </div>
-            <button id="btnCatResetAutoCols" class="btn btn-sm" type="button">Reset All to Auto</button>
-          </div>
-          <div id="catQuintileBar" class="quintile-bar"></div>
-        </div>
-
-        <!-- Catalog Item & Curated Media Editor -->
-        <div id="catalogEditorWrap" class="grid-2-uneven" style="display:none;">
-          <div class="card">
-            <h2 class="card-title" style="margin-bottom:10px;">Add Catalog Item</h2>
-            <form id="catAddItemForm" class="stack-form">
-              <div class="form-grid-2">
-                <div class="field">
-                  <label for="catAddNum">Number</label>
-                  <input id="catAddNum" class="input" type="number" required placeholder="1" />
-                </div>
-                <div class="field">
-                  <label for="catAddCol">Column</label>
-                  <select id="catAddCol" class="input">
-                    <option value="">Auto (Quintile)</option>
-                    <option value="1">Col 1</option>
-                    <option value="2">Col 2</option>
-                    <option value="3">Col 3</option>
-                    <option value="4">Col 4</option>
-                    <option value="5">Col 5</option>
-                  </select>
-                </div>
-              </div>
-              <div class="field">
-                <label for="catAddLabel">Label Text</label>
-                <input id="catAddLabel" class="input" type="text" maxlength="200" required placeholder="e.g. Neon Glow Ride" />
-              </div>
-              <div class="field">
-                <label for="catAddImageUrl">Curated Server Image or Public HTTPS URL</label>
-                <div style="display:flex; gap:6px; align-items:center;">
-                  <input id="catAddImageUrl" class="input" type="text" maxlength="512" placeholder="Upload or paste https://… (blank for gradient)" />
-                  <input id="catSingleImgInput" type="file" accept="image/jpeg,image/png,image/webp,image/gif" style="display:none;" />
-                  <button id="btnCatUploadSingleImg" class="btn btn-sm btn-warn" type="button" style="flex-shrink:0;" title="Upload curated image to server">📤 Upload</button>
-                </div>
-                <div id="catAddImgPreviewWrap" class="url-preview" style="display:none;">
-                  <img id="catAddImgPreview" alt="Preview" />
-                  <span id="catAddImgPreviewStatus">Checking image…</span>
-                </div>
-              </div>
-              <button class="btn btn-primary" type="submit">+ Add Catalog Item</button>
-            </form>
-
-            <div class="section-label">Bulk Import (.csv) &amp; Curated Images</div>
-            <p class="card-desc" style="margin-bottom:8px;">CSV columns: <code>number,label,image_file_or_url,column</code>. Batch uploads strictly match exact CSV filenames.</p>
-            <div style="display:flex; gap:8px; flex-wrap:wrap;">
-              <input id="catCsvFileInput" type="file" accept=".csv,text/csv" style="display:none;" />
-              <input id="catBatchImgInput" type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple style="display:none;" />
-              <input id="catRowImgInput" type="file" accept="image/jpeg,image/png,image/webp,image/gif" style="display:none;" />
-              <button id="btnCatImportCsv" class="btn btn-sm" type="button">📄 Import CSV</button>
-              <button id="btnCatBatchUpload" class="btn btn-sm btn-warn" type="button" title="Upload curated images and strictly match exact CSV filenames">📤 Batch Upload Images</button>
-              <button id="btnCatMatchUploaded" class="btn btn-sm btn-warn" type="button" title="Strictly match items against curated images already uploaded to this pack folder">🔗 Match Uploaded Images</button>
-              <button id="btnCatExportCsv" class="btn btn-sm" type="button">⬇ Export CSV</button>
-              <button id="btnCatClearItems" class="btn btn-sm btn-danger" type="button">Clear All Items</button>
-            </div>
-          </div>
-
-          <!-- Catalog Items Table -->
-          <div class="card">
-            <div class="card-header">
-              <div>
-                <h2 class="card-title">Catalog Items (<span id="catItemsCountLbl">0</span>)</h2>
-                <p id="catPackSlugNote" class="card-desc">Catalog blueprint — no card template or paper seeds until imported as a Library.</p>
-              </div>
-              <input id="catItemSearchInput" class="input" type="search" placeholder="Filter items…" style="width:200px;" />
-            </div>
-            <div class="table-wrap">
-              <table class="data-table">
-                <thead>
-                  <tr>
-                    <th style="width:74px;">#</th>
-                    <th>Label</th>
-                    <th style="width:110px;">Column</th>
-                    <th>Image (Curated Upload or https://)</th>
-                    <th style="width:54px;"></th>
-                  </tr>
-                </thead>
-                <tbody id="catItemsTableBody">
-                  <tr><td colspan="5" class="empty-cell">No items yet.</td></tr>
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-
-        <!-- Empty State if 0 Catalog Packs -->
-        <div id="noCatalogPacksEmptyState" class="card empty-hero" style="display:none;">
-          <h2>Build Curated Shared Catalog Packs</h2>
-          <p class="card-desc" style="max-width:540px; margin:8px auto 18px;">
-            Catalog packs are reusable blueprints with curated server images and default columns. Build packs here as Drafts, publish them to the Shared Catalog, and import any pack into your Libraries when ready to design cards or host a game.
-          </p>
-          <div style="display:flex; gap:10px; justify-content:center; flex-wrap:wrap;">
-            <button id="btnEmptyNewPack" class="btn btn-primary btn-lg" type="button">+ Create Blank Catalog Pack</button>
-            <button id="btnEmptySeedStarters" class="btn btn-lg" type="button">🌱 Seed Starter Packs</button>
-          </div>
-        </div>
-      </section>
-
       <!-- Studio-only Ad Slot (Rendered ONLY for Free accounts; NEVER shown in Player View, Audience Display, or Cast TV) -->
       <aside id="studioAdBanner" class="studio-ad-banner" style="display:none;" aria-label="Advertisement">
         <div class="studio-ad-meta">
@@ -949,7 +864,7 @@
     <div class="modal-card">
       <div class="card-header">
         <div>
-          <h2 id="proUpgradeTitle" class="card-title">⭐ Upgrade to Bingo Studio Pro</h2>
+          <h2 id="proUpgradeTitle" class="card-title">⭐ Upgrade to Ultimate Bingo Party Pro</h2>
           <p class="card-desc">One-time lifetime business license — no monthly subscription.</p>
         </div>
         <button id="btnCloseProModal" class="btn btn-sm btn-ghost" type="button">✕</button>
@@ -1001,10 +916,6 @@
           <label for="importPackName">Your Library Name</label>
           <input id="importPackName" class="input" type="text" maxlength="160" required />
         </div>
-        <label class="checkbox-row">
-          <input id="importPackFree" type="checkbox" checked />
-          <span><strong>Include FREE Center Space</strong> (24 labels + FREE; uncheck for all 25 labels)</span>
-        </label>
         <div class="field">
           <label for="importPackTheme">Starting Card Theme</label>
           <select id="importPackTheme" class="input"></select>
@@ -1041,11 +952,11 @@
   <script src="../shared/api-client.js?v=2"></script>
   <script src="../shared/prng.js?v=1"></script>
   <script src="../shared/themes.js?v=2"></script>
-  <script src="../shared/card-renderer.js?v=1"></script>
+  <script src="../shared/card-renderer.js?v=3"></script>
   <script src="../shared/pdf-builder.js?v=1"></script>
   <script src="../shared/qr.js?v=1"></script>
   <script src="../shared/sync.js?v=2"></script>
   <script src="../shared/cast-sender.js?v=2"></script>
-  <script src="studio.js?v=24"></script>
+  <script src="studio.js?v=33"></script>
 </body>
 </html>

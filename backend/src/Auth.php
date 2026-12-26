@@ -178,6 +178,186 @@ final class Auth
     }
 
     /**
+     * Returns true if the user has role='owner' or role='admin'.
+     *
+     * @param array<string, mixed>|null $user
+     */
+    public static function isAdmin(?array $user): bool
+    {
+        return is_array($user) && in_array((string)($user['role'] ?? ''), ['owner', 'admin'], true);
+    }
+
+    /**
+     * Requires an authenticated user with role='owner' or role='admin' AND TOTP 2FA enabled.
+     *
+     * @return array<string, mixed>
+     */
+    public static function requireAdmin(PDO $pdo, bool $requireCsrf = false): array
+    {
+        $user = self::requireUser($pdo, $requireCsrf);
+        if (!self::isAdmin($user)) {
+            Http::json(403, ['ok' => false, 'error' => 'Administrator access required.']);
+        }
+        if (empty($user['totpEnabled'])) {
+            Http::json(403, [
+                'ok' => false,
+                'requires2faSetup' => true,
+                'error' => 'Two-factor authentication setup is required for admin accounts.',
+            ]);
+        }
+        return $user;
+    }
+
+    /**
+     * Encrypts a TOTP secret using AES-256-GCM when app_encryption_key is configured,
+     * otherwise returns the raw Base32 secret so self-hosted installs without a key keep working.
+     */
+    public static function encryptSecretIfPossible(string $plain): string
+    {
+        if (Crypto::hasEncryptionKey()) {
+            return Crypto::encrypt($plain);
+        }
+        return $plain;
+    }
+
+    /**
+     * Transparently decrypts enc:v1:... TOTP secrets or returns raw Base32 values.
+     */
+    public static function decryptSecretIfNeeded(?string $stored): ?string
+    {
+        if ($stored === null || $stored === '') {
+            return null;
+        }
+        if (str_starts_with($stored, 'enc:v1:')) {
+            return Crypto::decrypt($stored);
+        }
+        return $stored;
+    }
+
+    /**
+     * Creates a 10-minute single-use 2FA challenge token and returns the raw token.
+     */
+    public static function createTwoFactorChallenge(
+        PDO $pdo,
+        int $userId,
+        string $channel = 'web',
+        ?string $deviceName = null
+    ): string {
+        $pdo->exec('DELETE FROM auth_2fa_challenges WHERE expires_at <= UTC_TIMESTAMP()');
+        $raw = '2fa_' . bin2hex(random_bytes(32));
+        $hash = hash('sha256', $raw);
+        $cleanChannel = ($channel === 'api') ? 'api' : 'web';
+        $cleanDevice = ($deviceName !== null && trim($deviceName) !== '')
+            ? mb_substr(trim($deviceName), 0, 120)
+            : null;
+        $stmt = $pdo->prepare(
+            'INSERT INTO auth_2fa_challenges (token_hash, user_id, channel, device_name, expires_at)
+             VALUES (:hash, :uid, :channel, :dev, UTC_TIMESTAMP() + INTERVAL 10 MINUTE)'
+        );
+        $stmt->execute([
+            ':hash' => $hash,
+            ':uid' => $userId,
+            ':channel' => $cleanChannel,
+            ':dev' => $cleanDevice,
+        ]);
+        return $raw;
+    }
+
+    /**
+     * Validates a 2FA challenge token + TOTP or recovery code, deletes the challenge on success,
+     * and returns the verified channel, deviceName, and raw user row.
+     *
+     * @return array{channel: string, deviceName: string|null, user: array<string, mixed>, usedRecoveryCode: bool}
+     */
+    public static function verifyAndConsumeTwoFactorChallenge(
+        PDO $pdo,
+        string $challengeToken,
+        string $code
+    ): array {
+        self::checkRateLimit($pdo);
+
+        $challengeToken = trim($challengeToken);
+        $code = trim($code);
+        if ($challengeToken === '' || $code === '') {
+            Http::json(400, ['ok' => false, 'error' => 'Verification challenge and code are required.']);
+        }
+
+        $pdo->exec('DELETE FROM auth_2fa_challenges WHERE expires_at <= UTC_TIMESTAMP()');
+
+        $hash = hash('sha256', $challengeToken);
+        $stmt = $pdo->prepare(
+            'SELECT c.token_hash, c.channel, c.device_name, u.*
+             FROM auth_2fa_challenges c
+             INNER JOIN users u ON u.id = c.user_id
+             WHERE c.token_hash = :hash AND c.expires_at > UTC_TIMESTAMP()
+             LIMIT 1'
+        );
+        $stmt->execute([':hash' => $hash]);
+        $row = $stmt->fetch();
+
+        if (!is_array($row)) {
+            Http::json(401, ['ok' => false, 'error' => 'Verification session expired. Please sign in again.']);
+        }
+        if (($row['status'] ?? '') !== 'active') {
+            $del = $pdo->prepare('DELETE FROM auth_2fa_challenges WHERE token_hash = :hash');
+            $del->execute([':hash' => $hash]);
+            Http::json(403, ['ok' => false, 'error' => 'This account has been suspended. Please contact the administrator.']);
+        }
+
+        $secret = self::decryptSecretIfNeeded(isset($row['totp_secret']) ? (string)$row['totp_secret'] : null);
+        $verified = false;
+        $usedRecoveryCode = false;
+
+        if ($secret !== null && $secret !== '' && Totp::verifyCode($secret, $code, 1)) {
+            $verified = true;
+        } else {
+            // Try one-time recovery codes
+            $hashesJson = isset($row['totp_recovery_hashes_json']) ? (string)$row['totp_recovery_hashes_json'] : '';
+            $hashes = $hashesJson !== '' ? json_decode($hashesJson, true) : null;
+            if (is_array($hashes) && count($hashes) > 0) {
+                $candidate = Totp::hashRecoveryCode($code);
+                $remaining = [];
+                foreach ($hashes as $h) {
+                    if (!$verified && is_string($h) && hash_equals($h, $candidate)) {
+                        $verified = true;
+                        $usedRecoveryCode = true;
+                        continue;
+                    }
+                    $remaining[] = $h;
+                }
+                if ($usedRecoveryCode) {
+                    $updRec = $pdo->prepare('UPDATE users SET totp_recovery_hashes_json = :json WHERE id = :id');
+                    $updRec->execute([
+                        ':json' => json_encode(array_values($remaining)),
+                        ':id' => (int)$row['id'],
+                    ]);
+                    $row['totp_recovery_hashes_json'] = json_encode(array_values($remaining));
+                }
+            }
+        }
+
+        if (!$verified) {
+            self::recordFailedAttempt($pdo);
+            Http::json(401, ['ok' => false, 'error' => 'Invalid authentication or recovery code.']);
+        }
+
+        self::clearFailedAttempts($pdo);
+        $del = $pdo->prepare('DELETE FROM auth_2fa_challenges WHERE token_hash = :hash');
+        $del->execute([':hash' => $hash]);
+
+        $updLogin = $pdo->prepare('UPDATE users SET last_login_at = UTC_TIMESTAMP() WHERE id = :id');
+        $updLogin->execute([':id' => (int)$row['id']]);
+        $row['last_login_at'] = gmdate('Y-m-d H:i:s');
+
+        return [
+            'channel' => (string)$row['channel'],
+            'deviceName' => $row['device_name'] !== null ? (string)$row['device_name'] : null,
+            'user' => $row,
+            'usedRecoveryCode' => $usedRecoveryCode,
+        ];
+    }
+
+    /**
      * Requires an authenticated user with role='owner'.
      *
      * @return array<string, mixed>
@@ -192,16 +372,45 @@ final class Auth
     }
 
     /**
-     * Returns true if the user has Pro entitlements (Owner accounts are always Pro).
+     * Returns true when the private bingo-studio-pro plugin is installed.
+     * In production, backend/src deploys to src/, so dirname(__DIR__) resolves to
+     * public_html/website_ac9e75bb/ (and bingo-studio/backend/ locally).
+     */
+    public static function proTiersEnabled(): bool
+    {
+        return is_file(dirname(__DIR__) . '/plugins/pro/bootstrap.php');
+    }
+
+    /**
+     * Returns true if the user has Pro entitlements (always true when Pro plugin is absent;
+     * Owner accounts are always Pro).
      *
      * @param array<string, mixed> $user
      */
     public static function isProUser(array $user): bool
     {
+        if (!self::proTiersEnabled()) {
+            return true;
+        }
         if (($user['role'] ?? 'user') === 'owner') {
             return true;
         }
         return ($user['plan'] ?? 'free') === 'pro';
+    }
+
+    /**
+     * Returns true if the user is authorized to charge for digital bingo cards
+     * (always true for owner/admin accounts; otherwise requires users.can_sell_cards = 1).
+     * Independent of Free/Pro tiers.
+     *
+     * @param array<string, mixed>|null $user
+     */
+    public static function canSellCards(?array $user): bool
+    {
+        if (!is_array($user)) {
+            return false;
+        }
+        return self::isAdmin($user) || !empty($user['can_sell_cards']) || !empty($user['canSellCards']);
     }
 
     /**
@@ -210,9 +419,11 @@ final class Auth
      */
     public static function publicUser(array $row): array
     {
+        $proTiersEnabled = self::proTiersEnabled();
         $role = (string)($row['role'] ?? 'user');
         $plan = ($role === 'owner') ? 'pro' : ((($row['plan'] ?? 'free') === 'pro') ? 'pro' : 'free');
-        $isPro = ($plan === 'pro');
+        $isPro = !$proTiersEnabled || ($plan === 'pro');
+        $canSellCards = self::canSellCards($row);
 
         $disp = null;
         if (!empty($row['display_settings_json']) && is_string($row['display_settings_json'])) {
@@ -226,18 +437,25 @@ final class Auth
             'email' => (string)$row['email'],
             'username' => (string)$row['username'],
             'role' => $role,
+            'isAdmin' => self::isAdmin($row),
+            'canSellCards' => $canSellCards,
+            'totpEnabled' => !empty($row['totp_enabled']),
+            'requires2faSetup' => self::isAdmin($row) && empty($row['totp_enabled']),
             'plan' => $plan,
             'planPurchasedAt' => $row['plan_purchased_at'] ?? null,
+            'proTiersEnabled' => $proTiersEnabled,
+            'isPro' => $isPro,
             'entitlements' => [
                 'isPro' => $isPro,
-                'showStudioAds' => !$isPro,
+                'showStudioAds' => $proTiersEnabled && !$isPro,
                 'canPrintPaperCards' => $isPro,
-                'canSellDigitalCards' => $isPro,
+                'canSellDigitalCards' => $canSellCards,
             ],
             'status' => (string)$row['status'],
             'maxLibraries' => (int)$row['max_libraries'],
-            'displaySettings' => self::normalizeDisplaySettings($disp, $isPro),
+            'displaySettings' => self::normalizeDisplaySettings($disp, $canSellCards),
             'stripeOnboardingComplete' => !empty($row['stripe_onboarding_complete']),
+            'emailVerifiedAt' => $row['email_verified_at'] ?? null,
             'lastLoginAt' => $row['last_login_at'] ?? null,
             'createdAt' => $row['created_at'] ?? null,
         ];
@@ -348,12 +566,128 @@ final class Auth
         $stmt->execute([':ip' => Http::clientIpHash()]);
     }
 
+    public static function shouldRequireEmailConfirmation(PDO $pdo): bool
+    {
+        $branding = SettingsRepo::getPublicBranding($pdo);
+        return !empty($branding['requireEmailConfirmation']) && Mailer::isConfigured($pdo);
+    }
+
+    public static function createPasswordResetToken(PDO $pdo, int $userId): string
+    {
+        $pdo->exec('DELETE FROM password_reset_tokens WHERE expires_at <= UTC_TIMESTAMP()');
+        $raw = 'pw_' . bin2hex(random_bytes(32));
+        $hash = hash('sha256', $raw);
+        $stmt = $pdo->prepare(
+            'INSERT INTO password_reset_tokens (token_hash, user_id, expires_at)
+             VALUES (:hash, :uid, UTC_TIMESTAMP() + INTERVAL 30 MINUTE)'
+        );
+        $stmt->execute([':hash' => $hash, ':uid' => $userId]);
+        return $raw;
+    }
+
+    public static function resetPasswordWithToken(PDO $pdo, string $rawToken, string $newPassword): void
+    {
+        $rawToken = trim($rawToken);
+        if ($rawToken === '') {
+            Http::json(400, ['ok' => false, 'error' => 'Reset token is required.']);
+        }
+        if (strlen($newPassword) < 8 || strlen($newPassword) > 128) {
+            Http::json(400, ['ok' => false, 'error' => 'New password must be at least 8 characters long.']);
+        }
+        $hash = hash('sha256', $rawToken);
+        $pdo->beginTransaction();
+        try {
+            $stmt = $pdo->prepare(
+                'SELECT token_hash, user_id FROM password_reset_tokens
+                 WHERE token_hash = :hash AND used_at IS NULL AND expires_at > UTC_TIMESTAMP()
+                 LIMIT 1 FOR UPDATE'
+            );
+            $stmt->execute([':hash' => $hash]);
+            $row = $stmt->fetch();
+            if (!is_array($row)) {
+                $pdo->rollBack();
+                Http::json(400, ['ok' => false, 'error' => 'This password reset link is invalid or has expired.']);
+            }
+            $uid = (int)$row['user_id'];
+            $updPw = $pdo->prepare('UPDATE users SET password_hash = :pw WHERE id = :uid');
+            $updPw->execute([':pw' => self::hashPassword($newPassword), ':uid' => $uid]);
+
+            $mark = $pdo->prepare('UPDATE password_reset_tokens SET used_at = UTC_TIMESTAMP() WHERE token_hash = :hash');
+            $mark->execute([':hash' => $hash]);
+
+            $rev = $pdo->prepare('DELETE FROM user_api_tokens WHERE user_id = :uid');
+            $rev->execute([':uid' => $uid]);
+
+            $pdo->commit();
+
+            // Destroy current web session if it belongs to this user
+            self::startSession();
+            if (isset($_SESSION['user_id']) && (int)$_SESSION['user_id'] === $uid) {
+                self::destroySession();
+            }
+        } catch (\Throwable $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            throw $e;
+        }
+    }
+
+    public static function createEmailVerificationToken(PDO $pdo, int $userId): string
+    {
+        $pdo->exec('DELETE FROM email_verification_tokens WHERE expires_at <= UTC_TIMESTAMP()');
+        $raw = 'ev_' . bin2hex(random_bytes(32));
+        $hash = hash('sha256', $raw);
+        $stmt = $pdo->prepare(
+            'INSERT INTO email_verification_tokens (token_hash, user_id, expires_at)
+             VALUES (:hash, :uid, UTC_TIMESTAMP() + INTERVAL 24 HOUR)'
+        );
+        $stmt->execute([':hash' => $hash, ':uid' => $userId]);
+        return $raw;
+    }
+
+    public static function verifyEmailWithToken(PDO $pdo, string $rawToken): void
+    {
+        $rawToken = trim($rawToken);
+        if ($rawToken === '') {
+            Http::json(400, ['ok' => false, 'error' => 'Verification token is required.']);
+        }
+        $hash = hash('sha256', $rawToken);
+        $pdo->beginTransaction();
+        try {
+            $stmt = $pdo->prepare(
+                'SELECT token_hash, user_id FROM email_verification_tokens
+                 WHERE token_hash = :hash AND used_at IS NULL AND expires_at > UTC_TIMESTAMP()
+                 LIMIT 1 FOR UPDATE'
+            );
+            $stmt->execute([':hash' => $hash]);
+            $row = $stmt->fetch();
+            if (!is_array($row)) {
+                $pdo->rollBack();
+                Http::json(400, ['ok' => false, 'error' => 'This email confirmation link is invalid or has expired.']);
+            }
+            $uid = (int)$row['user_id'];
+            $upd = $pdo->prepare('UPDATE users SET email_verified_at = COALESCE(email_verified_at, UTC_TIMESTAMP()) WHERE id = :uid');
+            $upd->execute([':uid' => $uid]);
+
+            $mark = $pdo->prepare('UPDATE email_verification_tokens SET used_at = UTC_TIMESTAMP() WHERE token_hash = :hash');
+            $mark->execute([':hash' => $hash]);
+
+            $pdo->commit();
+        } catch (\Throwable $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            throw $e;
+        }
+    }
+
     /**
      * Creates a new user account. The very first user in an empty database is promoted to role='owner'.
      *
      * @return array<string, mixed> Raw DB row of created user
      */
-    public static function registerUser(PDO $pdo, string $email, string $username, string $password): array
+    public static function registerUser(PDO $pdo, string $email, string $username, string $password, bool $markUnverified = false): array
     {
         $email = strtolower(trim($email));
         $username = trim($username);
@@ -388,9 +722,10 @@ final class Auth
             $plan = ($role === 'owner') ? 'pro' : 'free';
             $maxLibs = ($role === 'owner') ? 500 : 25;
 
+            $emailVerifiedSql = ($markUnverified && $role !== 'owner') ? 'NULL' : 'UTC_TIMESTAMP()';
             $ins = $pdo->prepare(
-                'INSERT INTO users (email, username, password_hash, role, plan, status, max_libraries, display_settings_json, last_login_at)
-                 VALUES (:email, :username, :hash, :role, :plan, \'active\', :max_libs, :disp, UTC_TIMESTAMP())'
+                "INSERT INTO users (email, username, password_hash, role, plan, status, max_libraries, display_settings_json, email_verified_at, last_login_at)
+                 VALUES (:email, :username, :hash, :role, :plan, 'active', :max_libs, :disp, {$emailVerifiedSql}, UTC_TIMESTAMP())"
             );
             $ins->execute([
                 ':email' => $email,
@@ -448,6 +783,10 @@ final class Auth
             Http::json(403, ['ok' => false, 'error' => 'This account has been suspended. Please contact the administrator.']);
         }
 
+        if (($row['role'] ?? 'user') !== 'owner' && empty($row['email_verified_at']) && self::shouldRequireEmailConfirmation($pdo)) {
+            Http::json(403, ['ok' => false, 'error' => 'Please confirm your email address using the link we sent before signing in.']);
+        }
+
         self::clearFailedAttempts($pdo);
         $upd = $pdo->prepare('UPDATE users SET last_login_at = UTC_TIMESTAMP() WHERE id = :id');
         $upd->execute([':id' => (int)$row['id']]);
@@ -498,6 +837,16 @@ final class Auth
             $cleanDevice = 'Android Caller';
         }
         $cleanDevice = mb_substr($cleanDevice, 0, 120);
+
+        $revokeStmt = $pdo->prepare(
+            'UPDATE user_api_tokens
+             SET revoked_at = UTC_TIMESTAMP()
+             WHERE user_id = :uid AND device_name = :dev AND revoked_at IS NULL'
+        );
+        $revokeStmt->execute([
+            ':uid' => $userId,
+            ':dev' => $cleanDevice,
+        ]);
 
         $rawToken = 'bs_' . bin2hex(random_bytes(32));
         $hash = self::hashToken($rawToken);

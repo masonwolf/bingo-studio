@@ -25,6 +25,9 @@ return [
     // 256-bit random hex signing/pepper key: php -r "echo bin2hex(random_bytes(32));"
     'app_secret' => 'REPLACE_WITH_64_HEX_CHARACTER_RANDOM_SECRET',
 
+    // 64-char hex (32 bytes) for AES-256-GCM secret storage in site_settings
+    'app_encryption_key' => '',
+
     // Optional Google Cast Custom Web Receiver Application ID (from cast.google.com/publish)
     'cast_app_id' => '',
 

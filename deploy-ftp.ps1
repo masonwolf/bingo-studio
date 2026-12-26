@@ -28,11 +28,13 @@ $mappings = @(
     @{ Local = 'web\display'; Remote = 'display' },
     @{ Local = 'web\cast-receiver'; Remote = 'cast-receiver' },
     @{ Local = 'web\admin'; Remote = 'admin' },
+    @{ Local = 'web\assets\badges'; Remote = 'assets/badges' },
     @{ Local = 'web\assets\curated'; Remote = 'assets/curated' }
 )
 $singleFiles = @(
     @{ Local = 'web\.htaccess'; Remote = '.htaccess' },
     @{ Local = 'web\.well-known\assetlinks.json'; Remote = '.well-known/assetlinks.json' },
+    @{ Local = 'web\favicon.svg'; Remote = 'favicon.svg' },
     @{ Local = 'web\play\play.html'; Remote = 'play.html' },
     @{ Local = 'web\play\play.css'; Remote = 'play/play.css' },
     @{ Local = 'web\play\play.js'; Remote = 'play/play.js' }

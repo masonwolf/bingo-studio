@@ -117,8 +117,11 @@ class MainActivity : AppCompatActivity() {
                     AppScreen.AUTH -> AuthScreen(
                         busy = ui.busy,
                         errorMessage = ui.errorMessage,
+                        pending2faChallengeToken = ui.pending2faChallengeToken,
                         onSignIn = vm::signIn,
-                        onRegister = vm::register
+                        onRegister = vm::register,
+                        onSubmit2fa = vm::submitTwoFactorCode,
+                        onCancel2fa = vm::cancelTwoFactor
                     )
 
                     AppScreen.LIBRARIES -> LibraryPickerScreen(
@@ -155,6 +158,7 @@ class MainActivity : AppCompatActivity() {
                         onUpdateDisplaySettings = vm::updateDisplaySettings,
                         onUpdateGamePricing = vm::updateGamePricing,
                         onSetPlayAlongEnabled = vm::setPlayAlongEnabled,
+                        onSetSessionHasFreeSpace = vm::setSessionHasFreeSpace,
                         onSetTimedDrawsEnabled = vm::setTimedDrawsEnabled,
                         onSetHostPlayerName = vm::setHostPlayerName,
                         onSetAutoDrawSeconds = vm::setAutoDrawSeconds,

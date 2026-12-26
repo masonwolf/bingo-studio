@@ -63,8 +63,18 @@ class BingoApiClient(private val tokenStore: TokenStore) {
     private data class TokenLoginEnvelope(
         val ok: Boolean = false,
         val token: String = "",
-        val user: UserProfile? = null
+        val user: UserProfile? = null,
+        val requires2fa: Boolean = false,
+        val requires2faSetup: Boolean = false,
+        val challengeToken: String? = null,
+        val error: String? = null
     )
+
+    sealed class LoginResult {
+        data class Authenticated(val token: String, val user: UserProfile) : LoginResult()
+        data class RequiresTwoFactor(val challengeToken: String) : LoginResult()
+        data class RequiresTwoFactorSetup(val message: String) : LoginResult()
+    }
 
     @Serializable
     private data class LibrariesEnvelope(val ok: Boolean = false, val libraries: List<BingoLibrary> = emptyList())
@@ -124,7 +134,7 @@ class BingoApiClient(private val tokenStore: TokenStore) {
             } catch (e: ApiException) {
                 throw e
             } catch (e: IOException) {
-                throw ApiException(0, "Network error: ${e.message ?: "Unable to reach Bingo Studio server"}")
+                throw ApiException(0, "Network error: ${e.message ?: "Unable to reach Ultimate Bingo Party server"}")
             }
         }
 
@@ -134,7 +144,7 @@ class BingoApiClient(private val tokenStore: TokenStore) {
         return AuthMeResult(env.authenticated, env.user, env.defaultCastAppId)
     }
 
-    suspend fun login(login: String, password: String): UserProfile {
+    suspend fun login(login: String, password: String): LoginResult {
         val body = buildJsonObject {
             put("login", login.trim())
             put("password", password)
@@ -142,11 +152,34 @@ class BingoApiClient(private val tokenStore: TokenStore) {
         }.toString()
         val text = rawRequest("POST", "/auth/token-login", body)
         val env = json.decodeFromString<TokenLoginEnvelope>(text)
+        if (env.requires2fa && !env.challengeToken.isNullOrBlank()) {
+            return LoginResult.RequiresTwoFactor(env.challengeToken)
+        }
+        if (env.requires2faSetup) {
+            return LoginResult.RequiresTwoFactorSetup(
+                env.error?.takeIf { it.isNotBlank() }
+                    ?: "Your admin account requires 2-Factor Authentication setup. Please sign in on the web portal first."
+            )
+        }
         if (env.token.isBlank() || env.user == null) {
             throw ApiException(500, "Invalid login response from server.")
         }
         tokenStore.saveToken(env.token)
-        return env.user
+        return LoginResult.Authenticated(env.token, env.user)
+    }
+
+    suspend fun verifyTwoFactor(challengeToken: String, code: String): Pair<String, UserProfile> {
+        val body = buildJsonObject {
+            put("challengeToken", challengeToken.trim())
+            put("code", code.trim())
+        }.toString()
+        val text = rawRequest("POST", "/auth/2fa/verify", body)
+        val env = json.decodeFromString<TokenLoginEnvelope>(text)
+        if (env.token.isBlank() || env.user == null) {
+            throw ApiException(500, "Invalid verification response from server.")
+        }
+        tokenStore.saveToken(env.token)
+        return env.token to env.user
     }
 
     suspend fun register(email: String, username: String, password: String): UserProfile {
@@ -207,7 +240,8 @@ class BingoApiClient(private val tokenStore: TokenStore) {
         drawnKeys: List<String>,
         showQrLobby: Boolean = true,
         playAlongEnabled: Boolean = false,
-        autoDrawSeconds: Int? = null
+        autoDrawSeconds: Int? = null,
+        hasFreeSpace: Boolean? = null
     ): GameSession {
         val body = buildJsonObject {
             put("libraryId", libraryId)
@@ -219,6 +253,7 @@ class BingoApiClient(private val tokenStore: TokenStore) {
             put("showQrLobby", showQrLobby)
             put("playAlongEnabled", playAlongEnabled)
             if (autoDrawSeconds != null) put("autoDrawSeconds", autoDrawSeconds)
+            if (hasFreeSpace != null) put("hasFreeSpace", hasFreeSpace)
             put("started", !forceNewCode && drawnKeys.isNotEmpty())
             put("drawnKeys", buildJsonArray {
                 if (!forceNewCode) drawnKeys.forEach { add(JsonPrimitive(it)) }

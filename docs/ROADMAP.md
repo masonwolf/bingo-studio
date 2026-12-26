@@ -1,4 +1,4 @@
-# Bingo Studio — Project Roadmap
+# Ultimate Bingo Party — Project Roadmap
 
 ## Locked-In Product Decisions
 

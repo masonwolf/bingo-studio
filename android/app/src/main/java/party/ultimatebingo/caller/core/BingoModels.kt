@@ -63,6 +63,11 @@ data class BingoItem(
 )
 
 @Serializable
+data class PaperSeedMeta(
+    val hasFreeSpace: Boolean = true
+)
+
+@Serializable
 data class BingoLibrary(
     val id: Int,
     val name: String,
@@ -71,14 +76,19 @@ data class BingoLibrary(
     val columns: LibraryColumns = LibraryColumns(),
     val items: List<BingoItem> = emptyList(),
     val paperSeeds: List<Long> = emptyList(),
+    val paperSeedMeta: Map<String, PaperSeedMeta> = emptyMap(),
     val paperSeedCount: Int = 0
-)
+) {
+    fun paperSeedHasFreeSpace(seed: Long): Boolean? = paperSeedMeta[seed.toString()]?.hasFreeSpace
+}
 
 @Serializable
 data class CatalogPackSummary(
     val id: Int,
     val name: String,
     val description: String = "",
+    val accessTier: String = "published",
+    val canImport: Boolean = true,
     val isPublished: Boolean = true,
     val itemCount: Int = 0,
     val defaultColumns: LibraryColumns = LibraryColumns()
@@ -103,6 +113,7 @@ data class GameSession(
     val code: String,
     val libraryId: Int,
     val libraryName: String = "",
+    val hasFreeSpace: Boolean = true,
     val started: Boolean = false,
     val roundNumber: Int = 1,
     val drawnKeys: List<String> = emptyList(),
