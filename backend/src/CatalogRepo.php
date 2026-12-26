@@ -203,11 +203,17 @@ final class CatalogRepo
         $isAdmin = is_array($userOrIncludeDrafts)
             ? Auth::isAdmin($userOrIncludeDrafts)
             : $userOrIncludeDrafts;
+        $userId = is_array($userOrIncludeDrafts) ? (int)($userOrIncludeDrafts['id'] ?? 0) : 0;
         $isPro = !Auth::proTiersEnabled() || (is_array($userOrIncludeDrafts)
             ? Auth::isProUser($userOrIncludeDrafts)
             : $isAdmin);
+        $hasStore = class_exists('\\BingoStudioPro\\ProStoreRepo');
 
-        $where = $isAdmin ? '' : "WHERE cp.access_tier IN ('published', 'pro')";
+        $where = $isAdmin
+            ? ''
+            : ($hasStore
+                ? "WHERE cp.access_tier IN ('published', 'pro', 'licensed')"
+                : "WHERE cp.access_tier IN ('published', 'pro')");
         $sql = "
             SELECT
                 cp.*,
@@ -226,10 +232,14 @@ final class CatalogRepo
             $colsRaw = !empty($r['default_columns_json']) && is_string($r['default_columns_json'])
                 ? json_decode($r['default_columns_json'], true)
                 : null;
+            $packId = (int)$r['id'];
             $tier = self::normalizeTier((string)($r['access_tier'] ?? ''), !empty($r['is_published']));
-            $canImport = $isAdmin || $tier === 'published' || ($tier === 'pro' && $isPro);
+            $isOwned = ($tier === 'licensed' && $hasStore && $userId > 0)
+                ? (bool)\BingoStudioPro\ProStoreRepo::userOwnsPack($pdo, $userId, $packId)
+                : false;
+            $canImport = $isAdmin || $tier === 'published' || ($tier === 'pro' && $isPro) || ($tier === 'licensed' && $isOwned);
             $out[] = [
-                'id' => (int)$r['id'],
+                'id' => $packId,
                 'slug' => (string)$r['slug'],
                 'name' => (string)$r['name'],
                 'description' => (string)($r['description'] ?? ''),
@@ -243,6 +253,7 @@ final class CatalogRepo
                 'importCount' => (int)$r['library_count'],
                 'uniqueUserCount' => (int)$r['unique_user_count'],
                 'activeSessionCount' => (int)$r['active_session_count'],
+                'owned' => $isOwned,
                 'canImport' => $canImport,
                 'updatedAt' => $r['updated_at'],
             ];
@@ -256,8 +267,13 @@ final class CatalogRepo
      */
     public static function getPack(PDO $pdo, int $packId, bool $includeDrafts = false, ?array $user = null): ?array
     {
+        $hasStore = class_exists('\\BingoStudioPro\\ProStoreRepo');
         $sql = 'SELECT * FROM catalog_packs WHERE id = :id'
-            . ($includeDrafts ? '' : " AND access_tier IN ('published', 'pro')")
+            . ($includeDrafts
+                ? ''
+                : ($hasStore
+                    ? " AND access_tier IN ('published', 'pro', 'licensed')"
+                    : " AND access_tier IN ('published', 'pro')"))
             . ' LIMIT 1';
         $stmt = $pdo->prepare($sql);
         $stmt->execute([':id' => $packId]);
@@ -297,6 +313,10 @@ final class CatalogRepo
         $tier = self::normalizeTier((string)($row['access_tier'] ?? ''), !empty($row['is_published']));
         $isAdmin = $includeDrafts || ($user !== null && Auth::isAdmin($user));
         $isPro = !Auth::proTiersEnabled() || ($user !== null && Auth::isProUser($user));
+        $userId = $user !== null ? (int)($user['id'] ?? 0) : 0;
+        $isOwned = ($tier === 'licensed' && $hasStore && $userId > 0)
+            ? (bool)\BingoStudioPro\ProStoreRepo::userOwnsPack($pdo, $userId, $packId)
+            : false;
 
         return [
             'id' => (int)$row['id'],
@@ -313,7 +333,8 @@ final class CatalogRepo
             'importCount' => (int)($imp['libs'] ?? 0),
             'uniqueUserCount' => (int)($imp['users'] ?? 0),
             'activeSessionCount' => $activeCount,
-            'canImport' => $isAdmin || $tier === 'published' || ($tier === 'pro' && $isPro),
+            'owned' => $isOwned,
+            'canImport' => $isAdmin || $tier === 'published' || ($tier === 'pro' && $isPro) || ($tier === 'licensed' && $isOwned),
             'items' => $items,
             'updatedAt' => $row['updated_at'],
         ];
@@ -676,8 +697,15 @@ final class CatalogRepo
 
         $tier = (string)($pack['accessTier'] ?? 'published');
         if (!$isAdmin) {
-            if ($tier === 'draft' || $tier === 'licensed') {
+            if ($tier === 'draft') {
                 Http::json(403, ['ok' => false, 'error' => 'This catalog pack is not available for import.']);
+            }
+            if ($tier === 'licensed') {
+                $ownsLicensed = class_exists('\\BingoStudioPro\\ProStoreRepo')
+                    && (bool)\BingoStudioPro\ProStoreRepo::userOwnsPack($pdo, $userId, $packId);
+                if (!$ownsLicensed) {
+                    Http::json(403, ['ok' => false, 'error' => 'Purchase this licensed pack in the Store to import it.']);
+                }
             }
             if ($tier === 'pro' && !$isPro) {
                 Http::json(403, ['ok' => false, 'error' => 'This is a Pro pack. Upgrade to Pro to import it.']);

@@ -196,8 +196,33 @@
     return Boolean((state.actor && state.actor.proTiersEnabled) || (state.settings && state.settings.proTiersEnabled));
   }
 
+  let proPluginLoaded = false;
+
+  function loadProAdminPlugin() {
+    if (proPluginLoaded) return;
+    proPluginLoaded = true;
+    window.__UBP_ADMIN_HOOK__ = {
+      api: api,
+      showToast: toast,
+      esc: esc,
+      state: state,
+      reloadSettings: loadSettings,
+      reloadCatalogs: loadCatalogs
+    };
+    const link = document.createElement('link');
+    link.rel = 'stylesheet';
+    link.href = '../plugins/pro/pro.css?v=1';
+    document.head.appendChild(link);
+    const script = document.createElement('script');
+    script.src = '../plugins/pro/admin-pro.js?v=1';
+    document.body.appendChild(script);
+  }
+
   function syncProTiersUi() {
     const enabled = proTiersEnabled();
+    if (enabled) {
+      loadProAdminPlugin();
+    }
     const statProEl = $('statPro');
     if (statProEl && statProEl.closest('.stat-card')) {
       statProEl.closest('.stat-card').style.display = enabled ? '' : 'none';

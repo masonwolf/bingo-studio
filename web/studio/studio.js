@@ -177,8 +177,44 @@
     return chk ? Boolean(chk.checked) : Boolean(state.showQrLobby !== false);
   }
 
+  let proPluginLoaded = false;
+
+  function loadProStudioPlugin() {
+    if (proPluginLoaded) return;
+    proPluginLoaded = true;
+    window.__UBP_STUDIO_HOOK__ = {
+      api: (route, opts) => Api.request(route, opts),
+      showToast: toast,
+      esc: esc,
+      getCurrentUser: () => state.user,
+      refreshAuthAndLibraries: async () => {
+        const me = await Api.request('/auth/me');
+        if (me.authenticated && me.user) {
+          state.user = me.user;
+          syncPlanUi();
+        }
+        const res = await Api.request('/libraries');
+        state.libraries = res.libraries || [];
+        renderLibraryTab();
+        syncDesignerControls();
+        return state.libraries;
+      },
+      openCatalogModal: openCatalogModal
+    };
+    const link = document.createElement('link');
+    link.rel = 'stylesheet';
+    link.href = '../plugins/pro/pro.css?v=1';
+    document.head.appendChild(link);
+    const script = document.createElement('script');
+    script.src = '../plugins/pro/studio-pro.js?v=1';
+    document.body.appendChild(script);
+  }
+
   function syncPlanUi() {
     const tiersOn = proTiersEnabled();
+    if (tiersOn) {
+      loadProStudioPlugin();
+    }
     const pro = isProUser();
     const owner = isOwnerUser();
 

@@ -372,13 +372,23 @@ final class Auth
     }
 
     /**
-     * Returns true when the private bingo-studio-pro plugin is installed.
+     * Returns the absolute path to the private bingo-studio-pro plugin bootstrap file
+     * when installed, or null otherwise.
      * In production, backend/src deploys to src/, so dirname(__DIR__) resolves to
      * public_html/website_ac9e75bb/ (and bingo-studio/backend/ locally).
      */
+    public static function proPluginBootstrapPath(): ?string
+    {
+        $path = dirname(__DIR__) . '/plugins/pro/bootstrap.php';
+        return is_file($path) ? $path : null;
+    }
+
+    /**
+     * Returns true when the private bingo-studio-pro plugin is installed.
+     */
     public static function proTiersEnabled(): bool
     {
-        return is_file(dirname(__DIR__) . '/plugins/pro/bootstrap.php');
+        return self::proPluginBootstrapPath() !== null;
     }
 
     /**

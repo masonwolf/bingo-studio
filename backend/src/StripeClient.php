@@ -21,11 +21,16 @@ final class StripeClient
 
     /**
      * Creates a Stripe Checkout Session in mode=payment.
+     * Supports either single-item params (productName, unitAmountCents, quantity)
+     * or multi-item params (lineItems array).
      *
      * @param array{
-     *   productName: string,
-     *   unitAmountCents: int,
-     *   quantity: int,
+     *   productName?: string,
+     *   unitAmountCents?: int,
+     *   quantity?: int,
+     *   lineItems?: array<int, array{name: string, description?: ?string, unitAmountCents: int, quantity: int, currency?: ?string}>,
+     *   automaticTax?: bool,
+     *   customerEmail?: string,
      *   successUrl: string,
      *   cancelUrl: string,
      *   metadata?: array<string, string>,
@@ -44,15 +49,52 @@ final class StripeClient
         $cfg = SettingsRepo::getDecryptedStripeConfig($pdo);
         $secretKey = trim((string)$cfg['stripeSecretKey']);
 
+        $defaultCurrency = strtolower((string)($params['currency'] ?? 'usd'));
         $fields = [
             'mode' => 'payment',
             'success_url' => (string)$params['successUrl'],
             'cancel_url' => (string)$params['cancelUrl'],
-            'line_items[0][price_data][currency]' => strtolower((string)($params['currency'] ?? 'usd')),
-            'line_items[0][price_data][unit_amount]' => (string)max(50, (int)$params['unitAmountCents']),
-            'line_items[0][price_data][product_data][name]' => mb_substr((string)$params['productName'], 0, 120),
-            'line_items[0][quantity]' => (string)max(1, (int)$params['quantity']),
         ];
+
+        if (!empty($params['lineItems']) && is_array($params['lineItems'])) {
+            $idx = 0;
+            foreach ($params['lineItems'] as $item) {
+                if (!is_array($item)) {
+                    continue;
+                }
+                $curr = strtolower(trim((string)($item['currency'] ?? $defaultCurrency)));
+                if ($curr === '') {
+                    $curr = $defaultCurrency;
+                }
+                $fields["line_items[{$idx}][price_data][currency]"] = $curr;
+                $fields["line_items[{$idx}][price_data][unit_amount]"] = (string)max(50, (int)($item['unitAmountCents'] ?? 0));
+                $fields["line_items[{$idx}][price_data][product_data][name]"] = mb_substr((string)($item['name'] ?? 'Item'), 0, 120);
+                $desc = isset($item['description']) && is_string($item['description']) ? trim($item['description']) : '';
+                if ($desc !== '') {
+                    $fields["line_items[{$idx}][price_data][product_data][description]"] = mb_substr($desc, 0, 300);
+                }
+                $fields["line_items[{$idx}][quantity]"] = (string)max(1, (int)($item['quantity'] ?? 1));
+                $idx++;
+            }
+            if ($idx === 0) {
+                throw new \RuntimeException('At least one checkout line item is required.');
+            }
+        } else {
+            $fields['line_items[0][price_data][currency]'] = $defaultCurrency;
+            $fields['line_items[0][price_data][unit_amount]'] = (string)max(50, (int)$params['unitAmountCents']);
+            $fields['line_items[0][price_data][product_data][name]'] = mb_substr((string)$params['productName'], 0, 120);
+            $fields['line_items[0][quantity]'] = (string)max(1, (int)$params['quantity']);
+        }
+
+        if (!empty($params['automaticTax'])) {
+            $fields['automatic_tax[enabled]'] = 'true';
+        }
+        $customerEmail = isset($params['customerEmail']) && is_string($params['customerEmail'])
+            ? trim($params['customerEmail'])
+            : '';
+        if ($customerEmail !== '') {
+            $fields['customer_email'] = $customerEmail;
+        }
 
         if (!empty($params['metadata']) && is_array($params['metadata'])) {
             foreach ($params['metadata'] as $mk => $mv) {

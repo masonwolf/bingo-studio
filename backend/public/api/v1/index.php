@@ -33,6 +33,15 @@ try {
     $pdo = Database::connection();
     Database::ensureAllSchemas($pdo);
 
+    // Load Pro plugin classes early (without executing routes) so CatalogRepo & webhooks can use them
+    $proPlugin = Auth::proPluginBootstrapPath();
+    if ($proPlugin !== null) {
+        $proLib = dirname($proPlugin) . '/lib.php';
+        if (is_file($proLib)) {
+            require_once $proLib;
+        }
+    }
+
     // ==================== HEALTH ====================
     if ($route === '/health' && $method === 'GET') {
         $row = $pdo->query('SELECT 1 AS alive')->fetch();
@@ -722,6 +731,14 @@ try {
         }
         if (($event['type'] ?? '') === 'checkout.session.completed') {
             $obj = $event['data']['object'] ?? [];
+            $meta = is_array($obj['metadata'] ?? null) ? $obj['metadata'] : [];
+            if ((string)($meta['order_type'] ?? '') === 'pro_store') {
+                if (class_exists('\\BingoStudioPro\\ProStoreRepo')) {
+                    $res = \BingoStudioPro\ProStoreRepo::fulfillStripeCheckout($pdo, is_array($obj) ? $obj : []);
+                    Http::json(200, $res);
+                }
+                Http::json(503, ['ok' => false, 'error' => 'Pro store plugin is not loaded.']);
+            }
             $stripeSessionId = is_array($obj) ? (string)($obj['id'] ?? '') : '';
             $res = SessionRepo::fulfillStripeOrder($pdo, $stripeSessionId);
             Http::json(200, $res);
@@ -909,8 +926,7 @@ try {
     }
 
     // Open-core commercial plugin hook (gitignored plugins/pro/bootstrap.php)
-    $proPlugin = dirname(__DIR__, 3) . '/plugins/pro/bootstrap.php';
-    if (is_file($proPlugin)) {
+    if ($proPlugin !== null) {
         require_once $proPlugin;
     }
 
