@@ -252,12 +252,25 @@
         '<td>' + liveHtml + '</td>' +
         '<td>' + String(u.gamesPlayed || 0) + '</td>' +
         '<td><div class="row-actions">' +
-          '<button class="btn btn-sm" type="button" disabled title="Configure Email Gateway in Settings">🔑 Reset PW</button>' +
+          '<button class="btn btn-sm btn-send-reset" type="button"' + (state.settings && state.settings.emailConfigured ? '' : ' disabled') + ' title="' + (state.settings && state.settings.emailConfigured ? 'Send password reset link' : 'Configure Email Gateway in Settings') + '">🔑 Send Reset</button>' +
           '<button class="btn btn-sm btn-primary btn-details" type="button">Details →</button>' +
         '</div></td>';
 
       tr.querySelector('.user-link').addEventListener('click', () => openUserDetail(u.id));
       tr.querySelector('.btn-details').addEventListener('click', () => openUserDetail(u.id));
+      const resetBtn = tr.querySelector('.btn-send-reset');
+      resetBtn.addEventListener('click', () => {
+        openConfirm(
+          'Send Password Reset Link?',
+          'Email a 30-minute single-use password reset link to ' + u.username + ' (' + u.email + ')?',
+          'Send Reset Email',
+          async () => {
+            const res = await api('/admin/users/' + u.id + '/send-reset', { method: 'POST', body: {} });
+            toast('Password reset link sent to ' + (res.sentTo || u.email), 'ok');
+          },
+          false
+        );
+      });
       const toggle = tr.querySelector('.plan-toggle');
       toggle.addEventListener('change', async () => {
         const nextPlan = toggle.checked ? 'pro' : 'free';
@@ -326,6 +339,13 @@
       suspBtn.style.display = 'inline-flex';
       suspBtn.textContent = u.status === 'active' ? 'Suspend' : 'Unsuspend';
       suspBtn.className = 'btn btn-sm ' + (u.status === 'active' ? 'btn-danger' : 'btn-success');
+    }
+
+    const detailResetBtn = $('btnDetailResetPw');
+    if (detailResetBtn) {
+      const canEmail = Boolean(state.settings && state.settings.emailConfigured);
+      detailResetBtn.disabled = !canEmail;
+      detailResetBtn.title = canEmail ? 'Send password reset link' : 'Configure Email Gateway in Settings';
     }
 
     // Active Session Card
@@ -421,6 +441,21 @@
         await openUserDetail(d.user.id);
       },
       suspending
+    );
+  });
+
+  $('btnDetailResetPw').addEventListener('click', () => {
+    const d = state.selectedUserDetail;
+    if (!d) return;
+    openConfirm(
+      'Send Password Reset Link?',
+      'Email a 30-minute single-use password reset link to ' + d.user.username + ' (' + d.user.email + ')?',
+      'Send Reset Email',
+      async () => {
+        const res = await api('/admin/users/' + d.user.id + '/send-reset', { method: 'POST', body: {} });
+        toast('Password reset link sent to ' + (res.sentTo || d.user.email), 'ok');
+      },
+      false
     );
   });
 
@@ -1281,13 +1316,19 @@
 
     $('setAllowSignups').checked = s.allowPublicSignups !== false;
     $('setRequireEmailConfirm').checked = Boolean(s.requireEmailConfirmation);
-    const emailConfigured = Boolean(s.emailHost && s.emailFromAddress);
+    const emailConfigured = Boolean(s.emailConfigured);
     $('setRequireEmailConfirmNote').style.display = emailConfigured ? 'none' : 'block';
+    const whEl = $('stripeWebhookEndpointUrl');
+    if (whEl) {
+      const dom = String(s.primaryDomain || 'ultimatebingo.party').replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+      whEl.textContent = 'https://' + (dom || 'ultimatebingo.party') + '/api/v1/webhooks/stripe';
+    }
     $('setGooglePlayUrl').value = s.googlePlayUrl || '';
     $('setAppleAppStoreUrl').value = s.appleAppStoreUrl || '';
     $('setAndroidPackage').value = s.androidPackageName || 'party.ultimatebingo.caller';
 
     applyBrandEmblems(s);
+    renderUsersTable();
   }
 
   async function loadSettings() {
@@ -1387,8 +1428,22 @@
     }
   });
 
-  $('btnTestEmail').addEventListener('click', () => {
-    toast('Email delivery activates in Milestone OS-5.', 'ok');
+  $('btnTestEmail').addEventListener('click', async () => {
+    const defaultAddr = (state.actor && state.actor.email) ? state.actor.email : '';
+    const toEmail = window.prompt('Send test email to:', defaultAddr);
+    if (!toEmail || !toEmail.trim()) return;
+    $('btnTestEmail').disabled = true;
+    try {
+      const res = await api('/admin/settings/test-email', {
+        method: 'POST',
+        body: { toEmail: toEmail.trim() }
+      });
+      toast('Test email sent to ' + (res.sentTo || toEmail.trim()), 'ok');
+    } catch (err) {
+      toast(err.message, 'err');
+    } finally {
+      $('btnTestEmail').disabled = false;
+    }
   });
 
   $('btnSaveEmail').addEventListener('click', () => {

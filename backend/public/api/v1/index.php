@@ -18,8 +18,10 @@ use BingoStudio\CuratedMedia;
 use BingoStudio\Database;
 use BingoStudio\Http;
 use BingoStudio\LibraryRepo;
+use BingoStudio\Mailer;
 use BingoStudio\SessionRepo;
 use BingoStudio\SettingsRepo;
+use BingoStudio\StripeClient;
 use BingoStudio\Totp;
 
 Http::sendSecurityHeaders();
@@ -73,13 +75,38 @@ try {
 
     if ($route === '/auth/register' && $method === 'POST') {
         $body = Http::readJsonBody();
+        $requireVerify = Auth::shouldRequireEmailConfirmation($pdo);
         $row = Auth::registerUser(
             $pdo,
             (string)($body['email'] ?? ''),
             (string)($body['username'] ?? ''),
-            (string)($body['password'] ?? '')
+            (string)($body['password'] ?? ''),
+            $requireVerify
         );
         $user = Auth::publicUser($row);
+
+        if ($requireVerify && ($row['role'] ?? 'user') !== 'owner') {
+            $branding = SettingsRepo::getPublicBranding($pdo);
+            $siteName = (string)($branding['siteName'] ?: 'Ultimate Bingo Party');
+            $domain = preg_replace('/^https?:\/\//i', '', rtrim((string)($branding['primaryDomain'] ?: 'ultimatebingo.party'), '/')) ?? 'ultimatebingo.party';
+            $rawToken = Auth::createEmailVerificationToken($pdo, (int)$row['id']);
+            $verifyUrl = 'https://' . $domain . '/studio/?verifyEmailToken=' . rawurlencode($rawToken);
+            $safeName = htmlspecialchars((string)$row['username'], ENT_QUOTES, 'UTF-8');
+            $safeSite = htmlspecialchars($siteName, ENT_QUOTES, 'UTF-8');
+            $safeUrl = htmlspecialchars($verifyUrl, ENT_QUOTES, 'UTF-8');
+            try {
+                Mailer::send(
+                    $pdo,
+                    (string)$row['email'],
+                    "Confirm your email — {$siteName}",
+                    "<p>Hi {$safeName},</p><p>Please confirm your email address to activate your {$safeSite} account:</p><p><a href=\"{$safeUrl}\">Confirm Email Address</a></p><p>This link expires in 24 hours.</p>",
+                    "Hi {$row['username']},\n\nConfirm your {$siteName} email address:\n{$verifyUrl}\n\nThis link expires in 24 hours."
+                );
+            } catch (\Throwable $e) {
+                error_log('[bingo-studio mail] verify send failed: ' . $e->getMessage());
+            }
+            Http::json(201, ['ok' => true, 'requiresEmailVerification' => true, 'email' => (string)$row['email']]);
+        }
 
         $resp = ['ok' => true, 'user' => $user];
         if (!empty($body['issueToken'])) {
@@ -90,6 +117,18 @@ try {
             $resp['csrfToken'] = Auth::establishWebSession((int)$row['id']);
         }
         Http::json(201, $resp);
+    }
+
+    if ($route === '/auth/verify-email' && $method === 'POST') {
+        $body = Http::readJsonBody();
+        Auth::verifyEmailWithToken($pdo, (string)($body['token'] ?? ''));
+        Http::json(200, ['ok' => true]);
+    }
+
+    if ($route === '/auth/reset-password' && $method === 'POST') {
+        $body = Http::readJsonBody();
+        Auth::resetPasswordWithToken($pdo, (string)($body['token'] ?? ''), (string)($body['newPassword'] ?? ''));
+        Http::json(200, ['ok' => true]);
     }
 
     if ($route === '/auth/login' && $method === 'POST') {
@@ -655,6 +694,41 @@ try {
         Http::json(200, $res);
     }
 
+    if ($route === '/play/checkout' && $method === 'POST') {
+        $body = Http::readJsonBody();
+        $res = SessionRepo::publicCreateCheckout($pdo, $body);
+        Http::json(200, $res);
+    }
+
+    if ($route === '/play/order-status' && $method === 'GET') {
+        $code = (string)($_GET['code'] ?? '');
+        $orderId = isset($_GET['orderId']) ? (int)$_GET['orderId'] : 0;
+        $tok = (string)($_GET['playerToken'] ?? '');
+        $res = SessionRepo::publicOrderStatus($pdo, $code, $orderId, $tok);
+        Http::json(200, $res);
+    }
+
+    if ($route === '/webhooks/stripe' && $method === 'POST') {
+        $rawBody = (string)file_get_contents('php://input');
+        $sigHeader = Http::header('Stripe-Signature');
+        $stripeCfg = SettingsRepo::getDecryptedStripeConfig($pdo);
+        $webhookSecret = trim((string)($stripeCfg['stripeWebhookSecret'] ?? ''));
+        if ($webhookSecret === '' || !StripeClient::verifyWebhookSignature($rawBody, $sigHeader, $webhookSecret)) {
+            Http::json(400, ['ok' => false, 'error' => 'Invalid Stripe webhook signature.']);
+        }
+        $event = json_decode($rawBody, true);
+        if (!is_array($event)) {
+            Http::json(400, ['ok' => false, 'error' => 'Invalid webhook JSON payload.']);
+        }
+        if (($event['type'] ?? '') === 'checkout.session.completed') {
+            $obj = $event['data']['object'] ?? [];
+            $stripeSessionId = is_array($obj) ? (string)($obj['id'] ?? '') : '';
+            $res = SessionRepo::fulfillStripeOrder($pdo, $stripeSessionId);
+            Http::json(200, $res);
+        }
+        Http::json(200, ['ok' => true, 'ignored' => true]);
+    }
+
     // ==================== ADMIN ENDPOINTS (role === 'owner' | 'admin') ====================
     if ($route === '/admin/overview' && $method === 'GET') {
         Auth::requireAdmin($pdo, false);
@@ -698,6 +772,65 @@ try {
             'snippet' => $snippet,
             'alreadyConfigured' => Crypto::hasEncryptionKey(),
         ]);
+    }
+
+    if ($route === '/admin/settings/test-email' && $method === 'POST') {
+        $admin = Auth::requireAdmin($pdo, true);
+        $body = Http::readJsonBody();
+        $toEmail = trim((string)($body['toEmail'] ?? ($admin['email'] ?? '')));
+        if ($toEmail === '' || !filter_var($toEmail, FILTER_VALIDATE_EMAIL)) {
+            Http::json(400, ['ok' => false, 'error' => 'Please enter a valid recipient email address.']);
+        }
+        $branding = SettingsRepo::getPublicBranding($pdo);
+        $siteName = (string)($branding['siteName'] ?: 'Ultimate Bingo Party');
+        try {
+            Mailer::send(
+                $pdo,
+                $toEmail,
+                "Test email from {$siteName}",
+                '<p>Your email gateway is configured and working properly.</p>',
+                'Your email gateway is configured and working properly.'
+            );
+            AdminRepo::logAction($pdo, (int)$admin['id'], 'settings_test_email', null, ['toEmail' => $toEmail]);
+            Http::json(200, ['ok' => true, 'sentTo' => $toEmail]);
+        } catch (\Throwable $e) {
+            Http::json(400, ['ok' => false, 'error' => $e->getMessage()]);
+        }
+    }
+
+    if (preg_match('#^/admin/users/(\d+)/send-reset$#', $route, $m) && $method === 'POST') {
+        $admin = Auth::requireAdmin($pdo, true);
+        $targetId = (int)$m[1];
+        if (!Mailer::isConfigured($pdo)) {
+            Http::json(400, ['ok' => false, 'error' => 'Configure the Email Gateway in Settings before sending password resets.']);
+        }
+        $sel = $pdo->prepare('SELECT id, email, username FROM users WHERE id = :id LIMIT 1');
+        $sel->execute([':id' => $targetId]);
+        $target = $sel->fetch();
+        if (!is_array($target)) {
+            Http::json(404, ['ok' => false, 'error' => 'User not found.']);
+        }
+        $rawToken = Auth::createPasswordResetToken($pdo, $targetId);
+        $branding = SettingsRepo::getPublicBranding($pdo);
+        $siteName = (string)($branding['siteName'] ?: 'Ultimate Bingo Party');
+        $domain = preg_replace('/^https?:\/\//i', '', rtrim((string)($branding['primaryDomain'] ?: 'ultimatebingo.party'), '/')) ?? 'ultimatebingo.party';
+        $resetUrl = 'https://' . $domain . '/studio/?resetToken=' . rawurlencode($rawToken);
+        $safeUser = htmlspecialchars((string)$target['username'], ENT_QUOTES, 'UTF-8');
+        $safeSite = htmlspecialchars($siteName, ENT_QUOTES, 'UTF-8');
+        $safeUrl = htmlspecialchars($resetUrl, ENT_QUOTES, 'UTF-8');
+        try {
+            Mailer::send(
+                $pdo,
+                (string)$target['email'],
+                "Reset your {$siteName} password",
+                "<p>Hi {$safeUser},</p><p>An administrator sent you a password reset link for {$safeSite}:</p><p><a href=\"{$safeUrl}\">Reset Password</a></p><p>This link expires in 30 minutes and can only be used once.</p>",
+                "Hi {$target['username']},\n\nReset your {$siteName} password:\n{$resetUrl}\n\nThis link expires in 30 minutes and can only be used once."
+            );
+            AdminRepo::logAction($pdo, (int)$admin['id'], 'user_send_reset', $targetId, ['sentTo' => (string)$target['email']]);
+            Http::json(200, ['ok' => true, 'sentTo' => (string)$target['email']]);
+        } catch (\Throwable $e) {
+            Http::json(400, ['ok' => false, 'error' => $e->getMessage()]);
+        }
     }
 
     if ($route === '/admin/users' && $method === 'GET') {

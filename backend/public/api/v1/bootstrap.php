@@ -19,6 +19,8 @@ require_once $srcDir . '/Database.php';
 require_once $srcDir . '/Http.php';
 require_once $srcDir . '/Auth.php';
 require_once $srcDir . '/SettingsRepo.php';
+require_once $srcDir . '/Mailer.php';
+require_once $srcDir . '/StripeClient.php';
 require_once $srcDir . '/AdminRepo.php';
 require_once $srcDir . '/LibraryValidation.php';
 require_once $srcDir . '/LibraryRepo.php';

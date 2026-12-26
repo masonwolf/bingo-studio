@@ -2589,6 +2589,96 @@
   function showAuthErr(msg) {
     $('authError').style.display = msg ? 'block' : 'none';
     $('authError').textContent = msg || '';
+    if (msg && $('authSuccess')) $('authSuccess').style.display = 'none';
+  }
+  function showAuthSuccess(msg) {
+    if (!$('authSuccess')) return;
+    $('authSuccess').style.display = msg ? 'block' : 'none';
+    $('authSuccess').textContent = msg || '';
+    if (msg) $('authError').style.display = 'none';
+  }
+
+  // Handle ?resetToken=... and ?verifyEmailToken=... on boot
+  const resetTokenParam = (urlParams.get('resetToken') || '').trim();
+  const verifyEmailTokenParam = (urlParams.get('verifyEmailToken') || '').trim();
+
+  function cleanAuthQueryParams() {
+    try {
+      const u = new URL(window.location.href);
+      u.searchParams.delete('resetToken');
+      u.searchParams.delete('verifyEmailToken');
+      window.history.replaceState({}, '', u.toString());
+    } catch (e) {}
+  }
+
+  if (resetTokenParam && $('studioResetPwCard')) {
+    $('authModeTabs').style.display = 'none';
+    $('loginForm').style.display = 'none';
+    $('registerForm').style.display = 'none';
+    $('studio2faVerifyForm').style.display = 'none';
+    $('studioResetPwCard').style.display = 'block';
+  }
+
+  if (verifyEmailTokenParam) {
+    Api.request('/auth/verify-email', { method: 'POST', body: { token: verifyEmailTokenParam } })
+      .then(() => {
+        showAuthSuccess('Email address confirmed! You can now sign in.');
+        cleanAuthQueryParams();
+      })
+      .catch((err) => {
+        showAuthErr(err.message || 'Could not verify email address.');
+      });
+  }
+
+  if ($('btnToggleResetPwNew')) {
+    $('btnToggleResetPwNew').addEventListener('click', () => {
+      const inp = $('resetPwNew');
+      inp.type = inp.type === 'password' ? 'text' : 'password';
+    });
+  }
+  if ($('btnToggleResetPwConfirm')) {
+    $('btnToggleResetPwConfirm').addEventListener('click', () => {
+      const inp = $('resetPwConfirm');
+      inp.type = inp.type === 'password' ? 'text' : 'password';
+    });
+  }
+  if ($('btnStudioResetPwCancel')) {
+    $('btnStudioResetPwCancel').addEventListener('click', () => {
+      $('studioResetPwCard').style.display = 'none';
+      $('authModeTabs').style.display = 'flex';
+      $('loginForm').style.display = 'flex';
+      cleanAuthQueryParams();
+      showAuthErr('');
+    });
+  }
+  if ($('studioResetPwForm')) {
+    $('studioResetPwForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      showAuthErr('');
+      const pw1 = $('resetPwNew').value;
+      const pw2 = $('resetPwConfirm').value;
+      if (pw1.length < 8) return showAuthErr('New password must be at least 8 characters.');
+      if (pw1 !== pw2) return showAuthErr('Passwords do not match.');
+      $('btnStudioResetPwSubmit').disabled = true;
+      try {
+        await Api.request('/auth/reset-password', {
+          method: 'POST',
+          body: { token: resetTokenParam, newPassword: pw1 }
+        });
+        $('resetPwNew').value = '';
+        $('resetPwConfirm').value = '';
+        $('studioResetPwCard').style.display = 'none';
+        $('authModeTabs').style.display = 'flex';
+        $('loginForm').style.display = 'flex';
+        cleanAuthQueryParams();
+        showAuthSuccess('Password updated! Please sign in with your new password.');
+        toast('Password reset successfully!', 'ok');
+      } catch (err) {
+        showAuthErr(err.message);
+      } finally {
+        $('btnStudioResetPwSubmit').disabled = false;
+      }
+    });
   }
 
   $('tabAuthLogin').addEventListener('click', () => {
@@ -2682,9 +2772,17 @@
         method: 'POST',
         body: { email: $('regEmail').value.trim(), username: $('regUser').value.trim(), password: $('regPw').value }
       });
-      state.user = res.user;
       $('regPw').value = '';
       $('regPw2').value = '';
+      if (res.requiresEmailVerification) {
+        $('registerForm').style.display = 'none';
+        $('loginForm').style.display = 'flex';
+        $('tabAuthLogin').classList.add('active');
+        $('tabAuthRegister').classList.remove('active');
+        showAuthSuccess('Account created! Check your email (' + (res.email || 'inbox') + ') to confirm your address before signing in.');
+        return;
+      }
+      state.user = res.user;
       toast('Account created! Welcome to Bingo Studio.', 'ok');
       await enterStudio();
     } catch (err) {

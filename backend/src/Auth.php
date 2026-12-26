@@ -421,6 +421,7 @@ final class Auth
             'maxLibraries' => (int)$row['max_libraries'],
             'displaySettings' => self::normalizeDisplaySettings($disp, $isPro),
             'stripeOnboardingComplete' => !empty($row['stripe_onboarding_complete']),
+            'emailVerifiedAt' => $row['email_verified_at'] ?? null,
             'lastLoginAt' => $row['last_login_at'] ?? null,
             'createdAt' => $row['created_at'] ?? null,
         ];
@@ -531,12 +532,128 @@ final class Auth
         $stmt->execute([':ip' => Http::clientIpHash()]);
     }
 
+    public static function shouldRequireEmailConfirmation(PDO $pdo): bool
+    {
+        $branding = SettingsRepo::getPublicBranding($pdo);
+        return !empty($branding['requireEmailConfirmation']) && Mailer::isConfigured($pdo);
+    }
+
+    public static function createPasswordResetToken(PDO $pdo, int $userId): string
+    {
+        $pdo->exec('DELETE FROM password_reset_tokens WHERE expires_at <= UTC_TIMESTAMP()');
+        $raw = 'pw_' . bin2hex(random_bytes(32));
+        $hash = hash('sha256', $raw);
+        $stmt = $pdo->prepare(
+            'INSERT INTO password_reset_tokens (token_hash, user_id, expires_at)
+             VALUES (:hash, :uid, UTC_TIMESTAMP() + INTERVAL 30 MINUTE)'
+        );
+        $stmt->execute([':hash' => $hash, ':uid' => $userId]);
+        return $raw;
+    }
+
+    public static function resetPasswordWithToken(PDO $pdo, string $rawToken, string $newPassword): void
+    {
+        $rawToken = trim($rawToken);
+        if ($rawToken === '') {
+            Http::json(400, ['ok' => false, 'error' => 'Reset token is required.']);
+        }
+        if (strlen($newPassword) < 8 || strlen($newPassword) > 128) {
+            Http::json(400, ['ok' => false, 'error' => 'New password must be at least 8 characters long.']);
+        }
+        $hash = hash('sha256', $rawToken);
+        $pdo->beginTransaction();
+        try {
+            $stmt = $pdo->prepare(
+                'SELECT token_hash, user_id FROM password_reset_tokens
+                 WHERE token_hash = :hash AND used_at IS NULL AND expires_at > UTC_TIMESTAMP()
+                 LIMIT 1 FOR UPDATE'
+            );
+            $stmt->execute([':hash' => $hash]);
+            $row = $stmt->fetch();
+            if (!is_array($row)) {
+                $pdo->rollBack();
+                Http::json(400, ['ok' => false, 'error' => 'This password reset link is invalid or has expired.']);
+            }
+            $uid = (int)$row['user_id'];
+            $updPw = $pdo->prepare('UPDATE users SET password_hash = :pw WHERE id = :uid');
+            $updPw->execute([':pw' => self::hashPassword($newPassword), ':uid' => $uid]);
+
+            $mark = $pdo->prepare('UPDATE password_reset_tokens SET used_at = UTC_TIMESTAMP() WHERE token_hash = :hash');
+            $mark->execute([':hash' => $hash]);
+
+            $rev = $pdo->prepare('DELETE FROM user_api_tokens WHERE user_id = :uid');
+            $rev->execute([':uid' => $uid]);
+
+            $pdo->commit();
+
+            // Destroy current web session if it belongs to this user
+            self::startSession();
+            if (isset($_SESSION['user_id']) && (int)$_SESSION['user_id'] === $uid) {
+                self::destroySession();
+            }
+        } catch (\Throwable $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            throw $e;
+        }
+    }
+
+    public static function createEmailVerificationToken(PDO $pdo, int $userId): string
+    {
+        $pdo->exec('DELETE FROM email_verification_tokens WHERE expires_at <= UTC_TIMESTAMP()');
+        $raw = 'ev_' . bin2hex(random_bytes(32));
+        $hash = hash('sha256', $raw);
+        $stmt = $pdo->prepare(
+            'INSERT INTO email_verification_tokens (token_hash, user_id, expires_at)
+             VALUES (:hash, :uid, UTC_TIMESTAMP() + INTERVAL 24 HOUR)'
+        );
+        $stmt->execute([':hash' => $hash, ':uid' => $userId]);
+        return $raw;
+    }
+
+    public static function verifyEmailWithToken(PDO $pdo, string $rawToken): void
+    {
+        $rawToken = trim($rawToken);
+        if ($rawToken === '') {
+            Http::json(400, ['ok' => false, 'error' => 'Verification token is required.']);
+        }
+        $hash = hash('sha256', $rawToken);
+        $pdo->beginTransaction();
+        try {
+            $stmt = $pdo->prepare(
+                'SELECT token_hash, user_id FROM email_verification_tokens
+                 WHERE token_hash = :hash AND used_at IS NULL AND expires_at > UTC_TIMESTAMP()
+                 LIMIT 1 FOR UPDATE'
+            );
+            $stmt->execute([':hash' => $hash]);
+            $row = $stmt->fetch();
+            if (!is_array($row)) {
+                $pdo->rollBack();
+                Http::json(400, ['ok' => false, 'error' => 'This email confirmation link is invalid or has expired.']);
+            }
+            $uid = (int)$row['user_id'];
+            $upd = $pdo->prepare('UPDATE users SET email_verified_at = COALESCE(email_verified_at, UTC_TIMESTAMP()) WHERE id = :uid');
+            $upd->execute([':uid' => $uid]);
+
+            $mark = $pdo->prepare('UPDATE email_verification_tokens SET used_at = UTC_TIMESTAMP() WHERE token_hash = :hash');
+            $mark->execute([':hash' => $hash]);
+
+            $pdo->commit();
+        } catch (\Throwable $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            throw $e;
+        }
+    }
+
     /**
      * Creates a new user account. The very first user in an empty database is promoted to role='owner'.
      *
      * @return array<string, mixed> Raw DB row of created user
      */
-    public static function registerUser(PDO $pdo, string $email, string $username, string $password): array
+    public static function registerUser(PDO $pdo, string $email, string $username, string $password, bool $markUnverified = false): array
     {
         $email = strtolower(trim($email));
         $username = trim($username);
@@ -571,9 +688,10 @@ final class Auth
             $plan = ($role === 'owner') ? 'pro' : 'free';
             $maxLibs = ($role === 'owner') ? 500 : 25;
 
+            $emailVerifiedSql = ($markUnverified && $role !== 'owner') ? 'NULL' : 'UTC_TIMESTAMP()';
             $ins = $pdo->prepare(
-                'INSERT INTO users (email, username, password_hash, role, plan, status, max_libraries, display_settings_json, last_login_at)
-                 VALUES (:email, :username, :hash, :role, :plan, \'active\', :max_libs, :disp, UTC_TIMESTAMP())'
+                "INSERT INTO users (email, username, password_hash, role, plan, status, max_libraries, display_settings_json, email_verified_at, last_login_at)
+                 VALUES (:email, :username, :hash, :role, :plan, 'active', :max_libs, :disp, {$emailVerifiedSql}, UTC_TIMESTAMP())"
             );
             $ins->execute([
                 ':email' => $email,
@@ -629,6 +747,10 @@ final class Auth
 
         if ($row['status'] !== 'active') {
             Http::json(403, ['ok' => false, 'error' => 'This account has been suspended. Please contact the administrator.']);
+        }
+
+        if (($row['role'] ?? 'user') !== 'owner' && empty($row['email_verified_at']) && self::shouldRequireEmailConfirmation($pdo)) {
+            Http::json(403, ['ok' => false, 'error' => 'Please confirm your email address using the link we sent before signing in.']);
         }
 
         self::clearFailedAttempts($pdo);

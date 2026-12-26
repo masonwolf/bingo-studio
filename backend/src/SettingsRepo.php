@@ -299,6 +299,56 @@ final class SettingsRepo
     }
 
     /**
+     * Internal server-only helper returning decrypted email gateway config.
+     * NEVER return this array directly in any HTTP response!
+     *
+     * @return array<string, mixed>
+     */
+    public static function getDecryptedEmailConfig(PDO $pdo): array
+    {
+        $raw = self::loadRaw($pdo);
+        $h = self::hydrate($raw);
+        $encPass = $raw['emailPassword']['value'] ?? '';
+        $plainPass = ($encPass !== '' && $encPass !== null) ? (Crypto::decrypt($encPass) ?? '') : '';
+        return [
+            'emailProvider' => $h['emailProvider'],
+            'emailHost' => $h['emailHost'],
+            'emailPort' => $h['emailPort'],
+            'emailEncryption' => $h['emailEncryption'],
+            'emailFromName' => $h['emailFromName'],
+            'emailFromAddress' => $h['emailFromAddress'],
+            'emailUsername' => $h['emailUsername'],
+            'emailPassword' => $plainPass,
+            'primaryDomain' => $h['primaryDomain'],
+            'siteName' => $h['siteName'],
+        ];
+    }
+
+    /**
+     * Internal server-only helper returning decrypted Stripe gateway config.
+     * NEVER return this array directly in any HTTP response!
+     *
+     * @return array<string, mixed>
+     */
+    public static function getDecryptedStripeConfig(PDO $pdo): array
+    {
+        $raw = self::loadRaw($pdo);
+        $h = self::hydrate($raw);
+        $encSk = $raw['stripeSecretKey']['value'] ?? '';
+        $encWh = $raw['stripeWebhookSecret']['value'] ?? '';
+        return [
+            'stripeMode' => $h['stripeMode'],
+            'stripePublishableKey' => $h['stripePublishableKey'],
+            'stripeSecretKey' => ($encSk !== '' && $encSk !== null) ? (Crypto::decrypt($encSk) ?? '') : '',
+            'stripeWebhookSecret' => ($encWh !== '' && $encWh !== null) ? (Crypto::decrypt($encWh) ?? '') : '',
+            'minCardPriceCents' => $h['minCardPriceCents'],
+            'priceIncrementCents' => $h['priceIncrementCents'],
+            'primaryDomain' => $h['primaryDomain'],
+            'siteName' => $h['siteName'],
+        ];
+    }
+
+    /**
      * Admin endpoint payload — all non-secret settings + boolean secret flags.
      * Never returns plaintext secret values.
      *
@@ -315,6 +365,8 @@ final class SettingsRepo
         $h['emailPasswordConfigured'] = !empty($raw['emailPassword']['value']);
         $h['stripeSecretKeyConfigured'] = !empty($raw['stripeSecretKey']['value']);
         $h['stripeWebhookSecretConfigured'] = !empty($raw['stripeWebhookSecret']['value']);
+        $h['emailConfigured'] = Mailer::isConfigured($pdo);
+        $h['stripeConfigured'] = StripeClient::isConfigured($pdo);
         return $h;
     }
 

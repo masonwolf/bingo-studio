@@ -22,6 +22,7 @@
       </div>
 
       <div id="authError" class="alert-error" style="display:none;"></div>
+      <div id="authSuccess" class="alert-success" style="display:none; padding:10px 12px; border-radius:8px; background:rgba(16,185,129,0.14); border:1px solid rgba(16,185,129,0.45); color:#a7f3d0; font-size:13px; margin-bottom:10px;"></div>
 
       <form id="loginForm" class="stack-form">
         <div class="field">
@@ -64,6 +65,28 @@
         <button id="btnStudio2faVerify" class="btn btn-primary btn-full" type="submit">Verify &amp; Sign In</button>
         <button id="btnStudio2faBack" class="btn btn-full btn-ghost" type="button">← Back to Sign In</button>
       </form>
+
+      <div id="studioResetPwCard" style="display:none;">
+        <form id="studioResetPwForm" class="stack-form">
+          <p class="auth-sub" style="margin:0 0 6px;">Set a new password for your account (minimum 8 characters).</p>
+          <div class="field">
+            <label for="resetPwNew">New Password</label>
+            <div style="display:flex; gap:6px; align-items:center;">
+              <input id="resetPwNew" class="input" type="password" autocomplete="new-password" minlength="8" required style="flex:1;" />
+              <button id="btnToggleResetPwNew" class="btn btn-sm btn-ghost" type="button" title="Show/hide password">👁</button>
+            </div>
+          </div>
+          <div class="field">
+            <label for="resetPwConfirm">Confirm New Password</label>
+            <div style="display:flex; gap:6px; align-items:center;">
+              <input id="resetPwConfirm" class="input" type="password" autocomplete="new-password" minlength="8" required style="flex:1;" />
+              <button id="btnToggleResetPwConfirm" class="btn btn-sm btn-ghost" type="button" title="Show/hide password">👁</button>
+            </div>
+          </div>
+          <button id="btnStudioResetPwSubmit" class="btn btn-primary btn-full" type="submit">Save New Password</button>
+          <button id="btnStudioResetPwCancel" class="btn btn-full btn-ghost" type="button">← Back to Sign In</button>
+        </form>
+      </div>
     </div>
   </div>
 
@@ -935,6 +958,6 @@
   <script src="../shared/qr.js?v=1"></script>
   <script src="../shared/sync.js?v=2"></script>
   <script src="../shared/cast-sender.js?v=2"></script>
-  <script src="studio.js?v=28"></script>
+  <script src="studio.js?v=29"></script>
 </body>
 </html>

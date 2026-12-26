@@ -1497,10 +1497,40 @@
     updateBuyViewSummary();
   });
 
-  dom.btnPayCheckout.addEventListener('click', function () {
+  dom.btnPayCheckout.addEventListener('click', async function () {
     if (!buyContext) return;
-    dom.buyPaymentNotice.classList.add('highlighted');
-    dom.buyPaymentNotice.textContent = 'Payment processing is not connected yet — no charge was made.';
+    dom.btnPayCheckout.disabled = true;
+    dom.buyPaymentNotice.classList.remove('highlighted');
+    dom.buyPaymentNotice.textContent = 'Starting secure checkout…';
+    try {
+      const resp = await fetch(API_BASE + '/play/checkout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          code: buyContext.code,
+          playerToken: currentPlayerToken,
+          displayName: currentPlayerName || (dom.playerNameInput ? dom.playerNameInput.value.trim() : '') || 'Player',
+          quantity: buyContext.qty
+        })
+      });
+      const data = await resp.json().catch(function () { return {}; });
+      if (data && data.checkoutUrl) {
+        window.location.href = data.checkoutUrl;
+        return;
+      }
+      if (data && data.stripeNotConfigured) {
+        dom.buyPaymentNotice.classList.add('highlighted');
+        dom.buyPaymentNotice.textContent = data.error || 'Payment processing is not configured on this server yet.';
+        return;
+      }
+      dom.buyPaymentNotice.classList.add('highlighted');
+      dom.buyPaymentNotice.textContent = (data && data.error) || 'Could not start checkout.';
+    } catch (err) {
+      dom.buyPaymentNotice.classList.add('highlighted');
+      dom.buyPaymentNotice.textContent = 'Network error starting checkout. Please try again.';
+    } finally {
+      dom.btnPayCheckout.disabled = false;
+    }
   });
 
   dom.btnBuyBack.addEventListener('click', function () {
@@ -1665,7 +1695,39 @@
     dom.joinCodeInput.value = urlCode;
   }
 
-  if (isEmbeddedHost && urlCode.length >= 3 && hostTokenParam) {
+  const checkoutSuccess = params.get('checkoutSuccess') === '1';
+  const checkoutOrderId = parseInt(params.get('orderId') || '0', 10);
+
+  if (checkoutSuccess && checkoutOrderId > 0 && urlCode.length >= 3) {
+    showJoinView();
+    showJoinError('');
+    (async function pollOrder() {
+      const deadline = Date.now() + 10000;
+      while (Date.now() < deadline) {
+        try {
+          const resp = await fetch(
+            API_BASE + '/play/order-status?code=' + encodeURIComponent(urlCode) +
+            '&orderId=' + encodeURIComponent(String(checkoutOrderId)) +
+            '&playerToken=' + encodeURIComponent(currentPlayerToken)
+          );
+          const data = await resp.json().catch(function () { return {}; });
+          if (resp.ok && data.status === 'paid' && Array.isArray(data.seeds) && data.seeds.length > 0) {
+            try {
+              const u = new URL(window.location.href);
+              u.searchParams.delete('checkoutSuccess');
+              u.searchParams.delete('orderId');
+              u.searchParams.delete('checkoutCanceled');
+              window.history.replaceState({}, '', u.toString());
+            } catch (e) {}
+            await issueCardsAndOpen(urlCode, data.seeds, null);
+            return;
+          }
+        } catch (e) {}
+        await new Promise(function (r) { setTimeout(r, 1200); });
+      }
+      showJoinError('Payment received — confirming your card(s). Tap Join Game in a moment to open them.');
+    })();
+  } else if (isEmbeddedHost && urlCode.length >= 3 && hostTokenParam) {
     const saved = loadSavedPlayerSession(urlCode);
     issueCardsAndOpen(urlCode, [], saved ? saved.viewMode : null).catch(function (err) {
       showJoinError((err && err.message) || 'Could not load your bingo card.');

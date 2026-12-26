@@ -593,11 +593,17 @@ final class SessionRepo
                 'error' => 'Selling digital cards requires a one-time Pro license. Free accounts can host unlimited free digital games.',
             ]);
         }
-        if ($priceCents > 0 && $priceCents < self::MIN_PAID_CARD_PRICE_CENTS) {
-            Http::json(400, [
-                'ok' => false,
-                'error' => 'Paid cards require a minimum price of $1.00 per card (or $0.00 for free games).',
-            ]);
+        if ($priceCents > 0) {
+            $branding = SettingsRepo::getPublicBranding($pdo);
+            $minPrice = max(self::MIN_PAID_CARD_PRICE_CENTS, (int)($branding['minCardPriceCents'] ?? self::MIN_PAID_CARD_PRICE_CENTS));
+            // Enforce $0.25 (25 cent) price increments
+            $priceCents = (int)(round($priceCents / 25) * 25);
+            if ($priceCents < $minPrice) {
+                Http::json(400, [
+                    'ok' => false,
+                    'error' => 'Paid cards require a minimum price of $' . number_format($minPrice / 100, 2) . ' per card (in $0.25 increments, or $0.00 for free games).',
+                ]);
+            }
         }
         $maxCards = max(1, min(20, (int)($body['maxCardsPerPlayer'] ?? 1)));
 
@@ -1205,6 +1211,283 @@ final class SessionRepo
             }
             throw $e;
         }
+    }
+
+    /**
+     * Public: creates a pending stripe_card_orders row and a Stripe Checkout Session
+     * for a paid digital bingo game.
+     *
+     * @param array<string, mixed> $body
+     * @return array<string, mixed>
+     */
+    public static function publicCreateCheckout(PDO $pdo, array $body): array
+    {
+        $code = self::sanitizeCode((string)($body['code'] ?? ''));
+        if ($code === null) {
+            Http::json(400, ['ok' => false, 'error' => 'Please enter a valid 3-letter game code.']);
+        }
+        $playerToken = self::normalizePlayerToken(isset($body['playerToken']) ? (string)$body['playerToken'] : null);
+        $displayName = self::sanitizeDisplayName(isset($body['displayName']) ? (string)$body['displayName'] : null);
+        if ($displayName === '') {
+            $displayName = 'Player';
+        }
+        $quantity = max(1, (int)($body['quantity'] ?? 1));
+
+        $sel = $pdo->prepare(
+            "SELECT gs.id, gs.code, gs.round_number, gs.started, gs.drawn_keys_json,
+                    gs.card_price_cents, gs.max_cards_per_player, l.name AS library_name
+             FROM game_sessions gs
+             INNER JOIN libraries l ON l.id = gs.library_id
+             WHERE gs.code = :c AND gs.status = 'active' AND gs.expires_at > UTC_TIMESTAMP()
+             LIMIT 1"
+        );
+        $sel->execute([':c' => $code]);
+        $sess = $sel->fetch();
+        if (!is_array($sess)) {
+            Http::json(404, ['ok' => false, 'error' => 'Game code "' . $code . '" was not found or has ended.']);
+        }
+
+        $sid = (int)$sess['id'];
+        $roundNumber = max(1, (int)($sess['round_number'] ?? 1));
+        $unitPrice = (int)$sess['card_price_cents'];
+        $maxCards = max(1, min(20, (int)$sess['max_cards_per_player']));
+        $drawnCount = self::countDrawnKeys(is_string($sess['drawn_keys_json'] ?? null) ? $sess['drawn_keys_json'] : null);
+        $started = !empty($sess['started']) || $drawnCount > 0;
+
+        if ($unitPrice <= 0) {
+            Http::json(400, ['ok' => false, 'error' => 'This is a free game — no payment is required.']);
+        }
+        if ($started) {
+            Http::json(409, ['ok' => false, 'started' => true, 'error' => 'This game has already started. Please wait for the next round.']);
+        }
+
+        // Check existing cards for this player in the current round
+        $existingCount = 0;
+        $pSel = $pdo->prepare('SELECT id FROM session_players WHERE session_id = :sid AND player_token = :tok LIMIT 1');
+        $pSel->execute([':sid' => $sid, ':tok' => $playerToken]);
+        $pRow = $pSel->fetch();
+        if (is_array($pRow)) {
+            $cSel = $pdo->prepare(
+                'SELECT COUNT(*) FROM session_issued_seeds WHERE session_id = :sid AND round_number = :rnd AND player_id = :pid'
+            );
+            $cSel->execute([':sid' => $sid, ':rnd' => $roundNumber, ':pid' => (int)$pRow['id']]);
+            $existingCount = (int)$cSel->fetchColumn();
+        }
+        if ($existingCount + $quantity > $maxCards) {
+            $remaining = max(0, $maxCards - $existingCount);
+            Http::json(400, [
+                'ok' => false,
+                'error' => "You can purchase up to {$remaining} more card(s) for this round (limit: {$maxCards}).",
+            ]);
+        }
+
+        if (!StripeClient::isConfigured($pdo)) {
+            Http::json(503, [
+                'ok' => false,
+                'stripeNotConfigured' => true,
+                'error' => 'Payment processing is not configured on this server yet.',
+            ]);
+        }
+
+        $totalCents = $unitPrice * $quantity;
+        $ins = $pdo->prepare(
+            "INSERT INTO stripe_card_orders
+                (game_session_id, round_number, player_token, display_name, card_count, unit_price_cents, total_cents, status)
+             VALUES (:sid, :rnd, :tok, :name, :cnt, :unit, :total, 'pending')"
+        );
+        $ins->execute([
+            ':sid' => $sid,
+            ':rnd' => $roundNumber,
+            ':tok' => $playerToken,
+            ':name' => $displayName,
+            ':cnt' => $quantity,
+            ':unit' => $unitPrice,
+            ':total' => $totalCents,
+        ]);
+        $orderId = (int)$pdo->lastInsertId();
+
+        $branding = SettingsRepo::getPublicBranding($pdo);
+        $domain = trim((string)($branding['primaryDomain'] ?? 'ultimatebingo.party'));
+        if ($domain === '') {
+            $domain = 'ultimatebingo.party';
+        }
+        $domain = preg_replace('/^https?:\/\//i', '', rtrim($domain, '/')) ?? $domain;
+
+        $successUrl = 'https://' . $domain . '/?code=' . rawurlencode($code) . '&checkoutSuccess=1&orderId=' . $orderId;
+        $cancelUrl = 'https://' . $domain . '/?code=' . rawurlencode($code) . '&checkoutCanceled=1';
+
+        try {
+            $stripeSess = StripeClient::createCheckoutSession($pdo, [
+                'productName' => (string)$sess['library_name'] . ' — Bingo Card (' . $code . ')',
+                'unitAmountCents' => $unitPrice,
+                'quantity' => $quantity,
+                'successUrl' => $successUrl,
+                'cancelUrl' => $cancelUrl,
+                'metadata' => [
+                    'order_id' => (string)$orderId,
+                    'game_code' => $code,
+                    'round_number' => (string)$roundNumber,
+                ],
+            ]);
+        } catch (\Throwable $e) {
+            $pdo->prepare("UPDATE stripe_card_orders SET status = 'expired' WHERE id = :id")->execute([':id' => $orderId]);
+            throw $e;
+        }
+
+        $stripeSessionId = (string)($stripeSess['id'] ?? '');
+        $checkoutUrl = (string)($stripeSess['url'] ?? '');
+        if ($stripeSessionId === '' || $checkoutUrl === '') {
+            Http::json(502, ['ok' => false, 'error' => 'Stripe did not return a valid Checkout URL.']);
+        }
+
+        $upd = $pdo->prepare('UPDATE stripe_card_orders SET stripe_session_id = :ssid WHERE id = :id');
+        $upd->execute([':ssid' => $stripeSessionId, ':id' => $orderId]);
+
+        return [
+            'ok' => true,
+            'orderId' => $orderId,
+            'checkoutUrl' => $checkoutUrl,
+            'playerToken' => $playerToken,
+        ];
+    }
+
+    /**
+     * Webhook handler: idempotently fulfills a paid stripe_card_orders row and issues card seeds.
+     *
+     * @return array<string, mixed>
+     */
+    public static function fulfillStripeOrder(PDO $pdo, string $stripeSessionId): array
+    {
+        $stripeSessionId = trim($stripeSessionId);
+        if ($stripeSessionId === '') {
+            return ['ok' => false, 'error' => 'Missing Stripe session ID.'];
+        }
+
+        $pdo->beginTransaction();
+        try {
+            $sel = $pdo->prepare('SELECT * FROM stripe_card_orders WHERE stripe_session_id = :ssid LIMIT 1 FOR UPDATE');
+            $sel->execute([':ssid' => $stripeSessionId]);
+            $order = $sel->fetch();
+            if (!is_array($order)) {
+                $pdo->rollBack();
+                return ['ok' => true, 'ignored' => true];
+            }
+            if ((string)$order['status'] === 'paid') {
+                $pdo->commit();
+                return ['ok' => true, 'duplicate' => true];
+            }
+
+            $sid = (int)$order['game_session_id'];
+            $roundNumber = max(1, (int)$order['round_number']);
+            $playerToken = (string)$order['player_token'];
+            $displayName = (string)$order['display_name'];
+            $cardCount = max(1, (int)$order['card_count']);
+
+            // Upsert session_players
+            $pSel = $pdo->prepare(
+                'SELECT id FROM session_players WHERE session_id = :sid AND player_token = :tok LIMIT 1 FOR UPDATE'
+            );
+            $pSel->execute([':sid' => $sid, ':tok' => $playerToken]);
+            $pRow = $pSel->fetch();
+            if (is_array($pRow)) {
+                $playerId = (int)$pRow['id'];
+                $pUpd = $pdo->prepare(
+                    'UPDATE session_players SET display_name = :name, round_number = :rnd, left_at = NULL, away_since = NULL WHERE id = :id'
+                );
+                $pUpd->execute([':name' => $displayName, ':rnd' => $roundNumber, ':id' => $playerId]);
+            } else {
+                $pIns = $pdo->prepare(
+                    'INSERT INTO session_players (session_id, player_token, display_name, is_host, round_number, away_since)
+                     VALUES (:sid, :tok, :name, 0, :rnd, NULL)'
+                );
+                $pIns->execute([':sid' => $sid, ':tok' => $playerToken, ':name' => $displayName, ':rnd' => $roundNumber]);
+                $playerId = (int)$pdo->lastInsertId();
+            }
+
+            // Issue card_count unique seeds
+            $chkSeed = $pdo->prepare('SELECT id FROM session_issued_seeds WHERE session_id = :sid AND seed = :seed LIMIT 1');
+            $insSeed = $pdo->prepare(
+                "INSERT INTO session_issued_seeds (session_id, seed, source, player_id, round_number)
+                 VALUES (:sid, :seed, 'mobile', :pid, :rnd)"
+            );
+            $issuedSeeds = [];
+            while (count($issuedSeeds) < $cardCount) {
+                $seed = null;
+                for ($attempt = 0; $attempt < 200; $attempt++) {
+                    $cand = random_int(100000, 999999);
+                    $chkSeed->execute([':sid' => $sid, ':seed' => $cand]);
+                    if ($chkSeed->fetch() === false) {
+                        $seed = $cand;
+                        break;
+                    }
+                }
+                if ($seed === null) {
+                    $seed = random_int(1000000, 9999999);
+                }
+                $insSeed->execute([':sid' => $sid, ':seed' => $seed, ':pid' => $playerId, ':rnd' => $roundNumber]);
+                $issuedSeeds[] = $seed;
+            }
+
+            $upd = $pdo->prepare(
+                "UPDATE stripe_card_orders
+                 SET status = 'paid', issued_seeds_json = :seeds, paid_at = UTC_TIMESTAMP()
+                 WHERE id = :id"
+            );
+            $upd->execute([
+                ':seeds' => json_encode($issuedSeeds),
+                ':id' => (int)$order['id'],
+            ]);
+
+            $pdo->commit();
+            return ['ok' => true, 'orderId' => (int)$order['id'], 'seeds' => $issuedSeeds];
+        } catch (\Throwable $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * Public: returns order fulfillment status & issued seeds for the owning playerToken.
+     *
+     * @return array<string, mixed>
+     */
+    public static function publicOrderStatus(PDO $pdo, string $rawCode, int $orderId, string $rawPlayerToken): array
+    {
+        $code = self::sanitizeCode($rawCode);
+        $tok = trim($rawPlayerToken);
+        if ($code === null || $orderId <= 0 || $tok === '') {
+            Http::json(400, ['ok' => false, 'error' => 'Valid code, orderId, and playerToken are required.']);
+        }
+        $stmt = $pdo->prepare(
+            'SELECT o.id, o.status, o.issued_seeds_json, o.player_token
+             FROM stripe_card_orders o
+             INNER JOIN game_sessions gs ON gs.id = o.game_session_id
+             WHERE o.id = :oid AND gs.code = :c
+             LIMIT 1'
+        );
+        $stmt->execute([':oid' => $orderId, ':c' => $code]);
+        $row = $stmt->fetch();
+        if (!is_array($row)) {
+            Http::json(404, ['ok' => false, 'error' => 'Order not found.']);
+        }
+        if (!hash_equals((string)$row['player_token'], $tok)) {
+            Http::json(403, ['ok' => false, 'error' => 'Order does not belong to this player.']);
+        }
+        $seeds = [];
+        if (!empty($row['issued_seeds_json']) && is_string($row['issued_seeds_json'])) {
+            $parsed = json_decode($row['issued_seeds_json'], true);
+            if (is_array($parsed)) {
+                $seeds = array_values(array_map('intval', $parsed));
+            }
+        }
+        return [
+            'ok' => true,
+            'orderId' => (int)$row['id'],
+            'status' => (string)$row['status'],
+            'seeds' => $seeds,
+        ];
     }
 
     /**
