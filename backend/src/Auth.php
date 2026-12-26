@@ -838,6 +838,16 @@ final class Auth
         }
         $cleanDevice = mb_substr($cleanDevice, 0, 120);
 
+        $revokeStmt = $pdo->prepare(
+            'UPDATE user_api_tokens
+             SET revoked_at = UTC_TIMESTAMP()
+             WHERE user_id = :uid AND device_name = :dev AND revoked_at IS NULL'
+        );
+        $revokeStmt->execute([
+            ':uid' => $userId,
+            ':dev' => $cleanDevice,
+        ]);
+
         $rawToken = 'bs_' . bin2hex(random_bytes(32));
         $hash = self::hashToken($rawToken);
 
