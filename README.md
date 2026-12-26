@@ -9,7 +9,7 @@ Single organizations, hobbyists, charities, and venues running their own events 
 
 ### Attribution
 
-See [`NOTICE`](NOTICE). Deployments and distributions must keep the `"Powered by UltimateBingo.party"` footer on printed cards and the `"Powered by UltimateBingo.party"` link on electronic player cards intact.
+See [`NOTICE`](NOTICE). Deployments and distributions must keep the `"Powered by Ultimate Bingo Party"` footer on printed cards and the `"Powered by Ultimate Bingo Party"` link on electronic player cards intact.
 
 ## Key Features
 
