@@ -1,4 +1,4 @@
-# Bingo Studio
+# Ultimate Bingo Party
 
 A multi-user custom bingo platform for in-person events—combining a web-based Library & Printable PDF Studio, dedicated Admin Portal, stateless mobile player cards, a 2-screen Audience Display / Google Cast Web Receiver, and a native Android Caller companion app.
 
@@ -27,7 +27,7 @@ See [`NOTICE`](NOTICE). Deployments and distributions must keep the `"Powered by
 ## Architecture Overview
 
 ```text
-bingo-studio/
+ultimate-bingo-party/
 ├── LICENSE.md                # PolyForm Shield 1.0.0
 ├── docs/
 │   ├── ROADMAP.md            # Delivery checklist

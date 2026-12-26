@@ -457,7 +457,7 @@
     return {
       // Title ALWAYS equals active library name!
       displayConfig: Object.assign({}, state.displayConfig, {
-        title: lib ? lib.name : 'BINGO STUDIO'
+        title: lib ? lib.name : 'ULTIMATE BINGO PARTY'
       }),
       overlayState: state.overlayState ? Object.assign({}, state.overlayState) : null,
       columnLabels: getResolvedColLabels(lib),
@@ -521,7 +521,7 @@
       : null;
 
     return {
-      libraryName: lib ? lib.name : 'BINGO STUDIO',
+      libraryName: lib ? lib.name : 'ULTIMATE BINGO PARTY',
       hasFreeSpace: getEffectiveSessionFreeSpace(lib),
       columnLabels: getResolvedColLabels(lib),
       columnFullNames: getResolvedColFullNames(lib),
@@ -1661,7 +1661,7 @@
       '.code{font-family:ui-monospace,Consolas,monospace;font-size:44px;font-weight:900;letter-spacing:.2em;color:#fbbf24;margin:4px 0;}' +
       '.url{font-family:ui-monospace,Consolas,monospace;font-size:13px;color:#94a3b8;word-break:break-all;}' +
       '</style></head><body><div class="card">' +
-      '<div class="lib">' + esc(libName || 'Bingo Studio') + '</div>' +
+      '<div class="lib">' + esc(libName || 'Ultimate Bingo Party') + '</div>' +
       '<h1>Scan to Get Your Bingo Card</h1>' +
       '<div class="qr">' + svgStr + '</div>' +
       '<div class="code">' + esc(code) + '</div>' +
@@ -1671,7 +1671,7 @@
 
   function showQrFallbackModal(code, joinUrl, libName) {
     if (!QR) return;
-    $('qrFallbackLibName').textContent = libName || 'Bingo Studio';
+    $('qrFallbackLibName').textContent = libName || 'Ultimate Bingo Party';
     $('qrFallbackSvgBox').innerHTML = QR.toSvgString(joinUrl, { quietZone: 4 });
     $('qrFallbackCode').textContent = code;
     $('qrFallbackUrl').textContent = joinUrl;
@@ -2802,7 +2802,7 @@
         return;
       }
       state.user = res.user;
-      toast('Account created! Welcome to Bingo Studio.', 'ok');
+      toast('Account created! Welcome to Ultimate Bingo Party.', 'ok');
       await enterStudio();
     } catch (err) {
       showAuthErr(err.message);
@@ -3797,7 +3797,7 @@
     if (!state.activeSession) return;
     const lib = getActiveLib();
     const w = openQrPopupShell();
-    renderQrIntoPopupOrModal(w, state.activeSession.code, lib ? lib.name : 'Bingo Studio');
+    renderQrIntoPopupOrModal(w, state.activeSession.code, lib ? lib.name : 'Ultimate Bingo Party');
   });
 
   function copyActiveJoinLink() {

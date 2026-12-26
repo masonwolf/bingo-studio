@@ -783,7 +783,7 @@
 
     dom.buyCodeBadge.textContent = 'GAME ' + info.code;
     dom.buyPricePill.textContent = formatUsdCents(info.cardPriceCents) + ' / card';
-    dom.buyGameTitle.textContent = info.gameTitle || info.libraryName || 'Bingo Studio';
+    dom.buyGameTitle.textContent = info.gameTitle || info.libraryName || 'Ultimate Bingo Party';
 
     if (existingCount > 0) {
       dom.buySubtitle.textContent = 'Add additional digital bingo cards to your hand before the round begins.';
@@ -1587,8 +1587,8 @@
     if (!activeGame) return;
     showBuyView({
       code: activeGame.code,
-      gameTitle: activeGame.gameTitle || activeGame.libraryName || 'Bingo Studio',
-      libraryName: activeGame.libraryName || 'Bingo Studio',
+      gameTitle: activeGame.gameTitle || activeGame.libraryName || 'Ultimate Bingo Party',
+      libraryName: activeGame.libraryName || 'Ultimate Bingo Party',
       started: Boolean(activeGame.started),
       cardPriceCents: Number(activeGame.cardPriceCents) || 0,
       maxCardsPerPlayer: Number(activeGame.maxCardsPerPlayer) || 1

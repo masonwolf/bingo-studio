@@ -134,7 +134,7 @@ class BingoApiClient(private val tokenStore: TokenStore) {
             } catch (e: ApiException) {
                 throw e
             } catch (e: IOException) {
-                throw ApiException(0, "Network error: ${e.message ?: "Unable to reach Bingo Studio server"}")
+                throw ApiException(0, "Network error: ${e.message ?: "Unable to reach Ultimate Bingo Party server"}")
             }
         }
 

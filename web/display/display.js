@@ -1286,7 +1286,7 @@
   let remoteInfoChecked = false;
   const remoteState = {
     inStandby: false,
-    libraryName: 'Bingo Studio',
+    libraryName: 'Ultimate Bingo Party',
     hasFreeSpace: true,
     columnLabels: ['B', 'I', 'N', 'G', 'O'],
     columnFullNames: ['', '', '', '', ''],
@@ -1382,7 +1382,7 @@
     const ds = remoteState.displaySettings || {};
     return {
       displayConfig: Object.assign({}, ds, {
-        title: remoteState.libraryName || ds.title || 'BINGO STUDIO',
+        title: remoteState.libraryName || ds.title || 'ULTIMATE BINGO PARTY',
         showGameCode: true
       }),
       freeSpace: remoteState.hasFreeSpace,
@@ -1408,7 +1408,7 @@
   function hydrateRemoteState(p) {
     if (!p || typeof p !== 'object') return;
     remoteState.inStandby = Boolean(p.inStandby);
-    if (p.libraryName !== undefined) remoteState.libraryName = String(p.libraryName || 'Bingo Studio');
+    if (p.libraryName !== undefined) remoteState.libraryName = String(p.libraryName || 'Ultimate Bingo Party');
     if (typeof p.hasFreeSpace === 'boolean') remoteState.hasFreeSpace = p.hasFreeSpace;
     if (Array.isArray(p.columnLabels)) remoteState.columnLabels = p.columnLabels;
     if (Array.isArray(p.columnFullNames)) remoteState.columnFullNames = p.columnFullNames;
@@ -1564,7 +1564,7 @@
             const infoData = await infoResp.json().catch(function () { return null; });
             if (infoData && infoData.ok && infoData.info) {
               hydrateRemoteState({
-                libraryName: infoData.info.libraryName || infoData.info.gameTitle || 'Bingo Studio',
+                libraryName: infoData.info.libraryName || infoData.info.gameTitle || 'Ultimate Bingo Party',
                 gameCode: code,
                 joinUrl: buildFallbackJoinUrl(code),
                 joinUrlShort: 'ultimatebingo.party',

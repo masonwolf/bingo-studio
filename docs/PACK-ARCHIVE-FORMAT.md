@@ -1,4 +1,4 @@
-# Bingo Studio Pack Archive Format (`.zip`)
+# Ultimate Bingo Party Pack Archive Format (`.zip`)
 
 Official Catalog Packs can be imported and exported from **Admin → Catalogs** as `.zip` archives.
 
