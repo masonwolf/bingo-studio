@@ -552,6 +552,7 @@ final class AdminRepo
         $del = $pdo->prepare('DELETE FROM game_sessions WHERE id = :id');
         $del->execute([':id' => (int)$row['id']]);
         SessionRepo::deleteLiveHeartbeat($clean);
+        SessionRepo::markDisplayEnded($clean);
 
         self::logAction($pdo, $adminId, 'session_force_end', (int)$row['host_user_id'], ['code' => $clean]);
     }

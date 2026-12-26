@@ -58,6 +58,11 @@
     btnNewRoundBuy: document.getElementById('btnNewRoundBuy'),
     btnNewRoundExit: document.getElementById('btnNewRoundExit'),
 
+    sessionEndedView: document.getElementById('sessionEndedView'),
+    sessionEndedTitle: document.getElementById('sessionEndedTitle'),
+    sessionEndedSub: document.getElementById('sessionEndedSub'),
+    btnJoinAnotherGame: document.getElementById('btnJoinAnotherGame'),
+
     playView: document.getElementById('playView'),
     playCodePill: document.getElementById('playCodePill'),
     playNamePill: document.getElementById('playNamePill'),
@@ -421,24 +426,64 @@
     }
   }
 
+  function showSessionEndedView(endedCode) {
+    stopLivePolling();
+    stopClaimPolling();
+    if (endedCode) {
+      removeSavedPlayerSession(endedCode);
+    } else if (activeGame && activeGame.code) {
+      removeSavedPlayerSession(activeGame.code);
+    }
+    try { localStorage.removeItem(LAST_CODE_KEY); } catch (e) {}
+    activeGame = null;
+    activeCards = [];
+    activeClaimId = null;
+    claimSubmitting = false;
+    lastClaimedDraw = -1;
+    wonSeeds = new Set();
+    setClaimStatusBanner('', '');
+    exitLandscapeFullscreen();
+    try {
+      const u = new URL(window.location.href);
+      u.searchParams.delete('code');
+      window.history.replaceState({}, '', u.toString());
+    } catch (e) {}
+    if (dom.sessionEndedTitle) {
+      dom.sessionEndedTitle.textContent = 'This game session has ended';
+    }
+    if (dom.sessionEndedSub) {
+      dom.sessionEndedSub.textContent = endedCode
+        ? ('Game ' + endedCode + ' has ended or was replaced by a new session. Enter a new Game Code to join another game.')
+        : 'The host started a new game or closed this session. Enter a new Game Code to join another game.';
+    }
+    dom.joinView.style.display = 'none';
+    dom.buyView.style.display = 'none';
+    dom.playView.style.display = 'none';
+    if (dom.newRoundView) dom.newRoundView.style.display = 'none';
+    if (dom.sessionEndedView) dom.sessionEndedView.style.display = 'flex';
+  }
+
+  function isSessionEndedPayload(obj) {
+    if (!obj || typeof obj !== 'object') return false;
+    return obj.ended === true || obj.st === 'ended' || obj.status === 'ended';
+  }
+
   function pollLiveHeartbeatOnce() {
     if (!activeGame || !activeGame.code || dom.playView.style.display === 'none') return;
     const code = activeGame.code;
     fetch(liveHeartbeatUrl(code) + '?t=' + Date.now(), { cache: 'no-store' })
       .then(function (r) {
+        if (r.status === 404 || r.status === 410) {
+          return { ended: true };
+        }
         if (!r.ok) return null;
         return r.json();
       })
       .then(function (hb) {
         if (!hb || typeof hb !== 'object') return;
-        if (hb.st === 'ended') {
-          stopLivePolling();
-          stopClaimPolling();
-          setClaimStatusBanner('This game session has ended.', 'no-bingo');
-          if (dom.btnClaimBingo) {
-            dom.btnClaimBingo.disabled = true;
-            dom.btnClaimBingo.textContent = 'Game Ended';
-          }
+        if (!activeGame || activeGame.code !== code) return;
+        if (isSessionEndedPayload(hb)) {
+          showSessionEndedView(code);
           return;
         }
         const newDraw = Number.isFinite(Number(hb.d)) ? Number(hb.d) : liveDrawnCount;
@@ -728,6 +773,7 @@
     dom.buyView.style.display = 'none';
     dom.playView.style.display = 'none';
     if (dom.newRoundView) dom.newRoundView.style.display = 'none';
+    if (dom.sessionEndedView) dom.sessionEndedView.style.display = 'none';
     dom.joinView.style.display = 'flex';
     if (dom.playerNameInput && !dom.playerNameInput.value) {
       dom.playerNameInput.value = loadStoredPlayerName();
@@ -746,6 +792,7 @@
     dom.joinView.style.display = 'none';
     dom.buyView.style.display = 'none';
     if (dom.newRoundView) dom.newRoundView.style.display = 'none';
+    if (dom.sessionEndedView) dom.sessionEndedView.style.display = 'none';
     dom.playView.style.display = 'grid';
   }
 
@@ -825,10 +872,41 @@
     if (!saved || !saved.cards || saved.cards.length === 0) return;
 
     try {
-      await fetchGameInfo(lastCode);
-    } catch (e) {
-      if (checkId === resumePromptCheckId && e.gameNotFound) {
+      const info = await fetchGameInfo(lastCode);
+      if (isSessionEndedPayload(info)) {
         removeSavedPlayerSession(lastCode);
+        if (sanitizeCode(new URLSearchParams(window.location.search).get('code') || '') === lastCode) {
+          showSessionEndedView(lastCode);
+        }
+        return;
+      }
+      // Cross-check live heartbeat JSON in case the session was just superseded
+      try {
+        const hbResp = await fetch(liveHeartbeatUrl(lastCode) + '?t=' + Date.now(), { cache: 'no-store' });
+        if (hbResp.status === 404 || hbResp.status === 410) {
+          removeSavedPlayerSession(lastCode);
+          if (sanitizeCode(new URLSearchParams(window.location.search).get('code') || '') === lastCode) {
+            showSessionEndedView(lastCode);
+          }
+          return;
+        }
+        if (hbResp.ok) {
+          const hb = await hbResp.json().catch(function () { return null; });
+          if (isSessionEndedPayload(hb)) {
+            removeSavedPlayerSession(lastCode);
+            if (sanitizeCode(new URLSearchParams(window.location.search).get('code') || '') === lastCode) {
+              showSessionEndedView(lastCode);
+            }
+            return;
+          }
+        }
+      } catch (hbErr) {}
+    } catch (e) {
+      if (checkId === resumePromptCheckId && (e.gameNotFound || e.sessionEnded)) {
+        removeSavedPlayerSession(lastCode);
+        if (sanitizeCode(new URLSearchParams(window.location.search).get('code') || '') === lastCode) {
+          showSessionEndedView(lastCode);
+        }
       }
       return;
     }
@@ -1214,9 +1292,10 @@
   async function fetchGameInfo(code) {
     const resp = await fetch(apiUrl('/play/info?code=' + encodeURIComponent(code)), { cache: 'no-store' });
     const data = await resp.json().catch(function () { return {}; });
-    if (!resp.ok || !data.ok || !data.info) {
+    if (!resp.ok || !data.ok || !data.info || isSessionEndedPayload(data) || isSessionEndedPayload(data.info)) {
       const error = new Error((data && data.error) || 'Could not find that game code.');
-      error.gameNotFound = resp.status === 404 && /^Game code\b.*\bwas not found\./i.test(String(data && data.error));
+      error.sessionEnded = resp.status === 404 || resp.status === 410 || isSessionEndedPayload(data) || isSessionEndedPayload(data && data.info);
+      error.gameNotFound = error.sessionEnded;
       throw error;
     }
     return data.info;
@@ -1256,6 +1335,11 @@
     if (data && data.paymentRequired) {
       const info = await fetchGameInfo(code);
       showBuyView(info, false);
+      return;
+    }
+
+    if (resp.status === 404 || resp.status === 410 || isSessionEndedPayload(data)) {
+      showSessionEndedView(code);
       return;
     }
 
@@ -1342,6 +1426,10 @@
 
       await issueCardsAndOpen(code, [], preferredViewMode);
     } catch (err) {
+      if (err && err.sessionEnded) {
+        showSessionEndedView(code);
+        return;
+      }
       exitLandscapeFullscreen();
       showJoinError(err.message);
       showJoinView();
@@ -1375,6 +1463,14 @@
   if (dom.btnNewRoundExit) {
     dom.btnNewRoundExit.addEventListener('click', function () {
       handleExplicitExit(true);
+    });
+  }
+
+  if (dom.btnJoinAnotherGame) {
+    dom.btnJoinAnotherGame.addEventListener('click', function () {
+      dom.joinCodeInput.value = '';
+      showJoinError('');
+      showJoinView();
     });
   }
 

@@ -1550,12 +1550,26 @@
       const resp = await fetch('../assets/live/display_' + encodeURIComponent(code) + '.json?_t=' + Date.now(), {
         cache: 'no-store'
       });
-      if (resp.status === 404) {
-        if (!remoteHydrated && !remoteInfoChecked) {
+      if (resp.status === 404 || resp.status === 410) {
+        if (remoteHydrated) {
+          stopRemotePolling();
+          clearOverlayTimers();
+          applyAutoDrawTimer(null);
+          currentCustomOverlay = null;
+          currentRoundSummary = null;
+          renderResultOverlay(null, remoteState.displaySettings);
+          renderRoundSummaryOverlay(null);
+          activeRemoteCode = null;
+          remoteHydrated = false;
+          lastRemoteEventSeq = 0;
+          showDisplayJoinOverlay('Game ' + code + ' has ended. Enter a new Game Code to connect.');
+          return;
+        }
+        if (!remoteInfoChecked) {
           remoteInfoChecked = true;
           try {
             const infoResp = await fetch('../api/v1/play/info?code=' + encodeURIComponent(code), { cache: 'no-store' });
-            if (infoResp.status === 404) {
+            if (infoResp.status === 404 || infoResp.status === 410) {
               stopRemotePolling();
               activeRemoteCode = null;
               showDisplayJoinOverlay('Game code ' + code + ' not found or has ended.');
@@ -1582,7 +1596,7 @@
       if (!data || typeof data !== 'object') return;
       if (activeRemoteCode !== code) return;
 
-      if (data.ended === true) {
+      if (data.ended === true || data.status === 'ended' || data.st === 'ended') {
         stopRemotePolling();
         clearOverlayTimers();
         applyAutoDrawTimer(null);

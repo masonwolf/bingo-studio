@@ -132,6 +132,21 @@
     </div>
   </main>
 
+  <!-- ==================== VIEW 1D: SESSION ENDED ==================== -->
+  <main id="sessionEndedView" class="join-view" style="display:none;">
+    <div class="join-card">
+      <div class="join-emblem">🏁</div>
+      <h1 id="sessionEndedTitle" class="join-title">This game session has ended</h1>
+      <p id="sessionEndedSub" class="join-sub">The host started a new game or closed this session. Enter a new Game Code to join another game.</p>
+      <div class="new-round-actions">
+        <button id="btnJoinAnotherGame" class="btn-join" type="button">Join Another Game</button>
+      </div>
+      <div class="powered-by-footer powered-by-join">
+        <a class="powered-by-link" href="https://ultimatebingoparty.com/" target="_blank" rel="noopener noreferrer">Powered by <strong>Ultimate Bingo Party</strong></a>
+      </div>
+    </div>
+  </main>
+
   <!-- ==================== VIEW 2: INTERACTIVE MOBILE BINGO CARD(S) ==================== -->
   <div id="playView" class="play-view" style="display:none;">
     <header class="play-topbar">
@@ -171,6 +186,6 @@
   <script src="shared/prng.js?v=1"></script>
   <script src="shared/themes.js?v=2"></script>
   <script src="shared/card-renderer.js?v=3"></script>
-  <script src="play/play.js?v=13"></script>
+  <script src="play/play.js?v=14"></script>
 </body>
 </html>

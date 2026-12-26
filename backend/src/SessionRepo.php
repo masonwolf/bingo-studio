@@ -151,13 +151,16 @@ final class SessionRepo
         if (!is_dir($dir)) {
             return;
         }
-        $payload = json_encode([
+        $payloadData = [
             'd' => max(0, $drawnCount),
             'min' => max(1, $minDraws),
             'r' => max(1, $roundNumber),
             'p' => max(0, $cardPriceCents),
             'st' => $status,
-        ], JSON_UNESCAPED_SLASHES);
+            'status' => $status,
+            'ended' => ($status === 'ended'),
+        ];
+        $payload = json_encode($payloadData, JSON_UNESCAPED_SLASHES);
         if (!is_string($payload)) {
             return;
         }
@@ -181,7 +184,11 @@ final class SessionRepo
         }
         $dir = self::liveHeartbeatDir();
         $target = $dir . DIRECTORY_SEPARATOR . $clean . '.json';
-        $payload = json_encode(['st' => 'ended'], JSON_UNESCAPED_SLASHES);
+        $payload = json_encode([
+            'st' => 'ended',
+            'status' => 'ended',
+            'ended' => true,
+        ], JSON_UNESCAPED_SLASHES);
         if (is_dir($dir) && is_string($payload)) {
             $tmp = $target . '.tmp.' . bin2hex(random_bytes(4));
             if (@file_put_contents($tmp, $payload, LOCK_EX) !== false) {
@@ -427,6 +434,8 @@ final class SessionRepo
         $payload = json_encode([
             'code' => $clean,
             'ended' => true,
+            'status' => 'ended',
+            'st' => 'ended',
             'eventSeq' => $seq + 1,
             'updatedAt' => gmdate('c'),
         ], JSON_UNESCAPED_SLASHES);
@@ -614,15 +623,9 @@ final class SessionRepo
         $started = !$forceNew && (!empty($body['started']) || count($drawnKeys) > 0);
         $drawnJson = json_encode($drawnKeys, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
 
+        $supersededCodes = [];
         $pdo->beginTransaction();
         try {
-            // If rolling over via New Code, delete old session (cascades & invalidates all old phone seeds)
-            if ($forceNew && $oldCode !== null) {
-                $delOld = $pdo->prepare('DELETE FROM game_sessions WHERE code = :c AND host_user_id = :uid');
-                $delOld->execute([':c' => $oldCode, ':uid' => $hostUserId]);
-                self::deleteLiveHeartbeat($oldCode);
-            }
-
             $existing = null;
             if ($requestedCode !== null) {
                 $sel = $pdo->prepare('SELECT * FROM game_sessions WHERE code = :c AND host_user_id = :uid LIMIT 1 FOR UPDATE');
@@ -631,6 +634,51 @@ final class SessionRepo
                 if (is_array($row)) {
                     $existing = $row;
                 }
+            }
+
+            // Collect any previous active sessions for this host that are being superseded
+            // (all active sessions except the one being updated in-place via $existing).
+            $prevSql = "SELECT id, code FROM game_sessions WHERE host_user_id = :uid AND status = 'active'";
+            $prevParams = [':uid' => $hostUserId];
+            if ($existing !== null) {
+                $prevSql .= ' AND id <> :keepId';
+                $prevParams[':keepId'] = (int)$existing['id'];
+            }
+            $prevStmt = $pdo->prepare($prevSql);
+            $prevStmt->execute($prevParams);
+            $prevIds = [];
+            foreach ($prevStmt->fetchAll() as $prevRow) {
+                $prevIds[] = (int)$prevRow['id'];
+                $prevCode = self::sanitizeCode((string)($prevRow['code'] ?? ''));
+                if ($prevCode !== null && !in_array($prevCode, $supersededCodes, true)) {
+                    $supersededCodes[] = $prevCode;
+                }
+            }
+
+            if ($forceNew && $oldCode !== null && !in_array($oldCode, $supersededCodes, true)) {
+                $supersededCodes[] = $oldCode;
+            }
+
+            // Mark superseded sessions as ended and supersede any open bingo claims
+            if (!empty($prevIds)) {
+                $placeholders = implode(',', array_fill(0, count($prevIds), '?'));
+                $updClaims = $pdo->prepare(
+                    "UPDATE session_bingo_claims
+                     SET status = 'superseded', resolved_at = UTC_TIMESTAMP()
+                     WHERE session_id IN ({$placeholders}) AND status IN ('pending', 'verifying')"
+                );
+                $updClaims->execute($prevIds);
+
+                $endPrev = $pdo->prepare(
+                    "UPDATE game_sessions SET status = 'ended' WHERE id IN ({$placeholders})"
+                );
+                $endPrev->execute($prevIds);
+            }
+
+            // If rolling over via New Code, also ensure oldCode is marked ended in case it wasn't status='active'
+            if ($forceNew && $oldCode !== null) {
+                $endOld = $pdo->prepare("UPDATE game_sessions SET status = 'ended' WHERE code = :c AND host_user_id = :uid");
+                $endOld->execute([':c' => $oldCode, ':uid' => $hostUserId]);
             }
 
             if ($existing !== null) {
@@ -716,8 +764,18 @@ final class SessionRepo
         $selFinal->execute([':id' => $sessionId]);
         $finalRow = $selFinal->fetch();
         $summary = self::formatSessionSummary($pdo, $finalRow);
+        $newCode = (string)$summary['code'];
+
+        // Notify every connected player phone and audience display that superseded session(s) ended
+        foreach ($supersededCodes as $supCode) {
+            if ($supCode !== $newCode) {
+                self::deleteLiveHeartbeat($supCode);
+                self::markDisplayEnded($supCode);
+            }
+        }
+
         self::writeLiveHeartbeat(
-            (string)$summary['code'],
+            $newCode,
             (int)$summary['drawnCount'],
             (int)$summary['minDrawsForBingo'],
             (int)$summary['roundNumber'],
