@@ -274,14 +274,12 @@
     pdfBtn.className = pro ? 'btn btn-primary' : 'btn btn-warn';
     $('pdfCardCount').disabled = !pro;
 
-    // Tab 4 Settings Plan Card & Pricing gate
+    // Tab 4 Settings Plan Card & Pricing gate (Free accounts only when Pro tiers enabled)
     const planCard = $('settingsPlanCard');
-    if (planCard) planCard.style.display = tiersOn ? '' : 'none';
-    $('settingsPlanBadge').textContent = owner ? '⭐ Pro (Owner)' : (pro ? '⭐ Lifetime Pro' : 'Free Plan');
-    $('settingsPlanDesc').textContent = pro
-      ? 'Lifetime Pro license active — zero ads, unlimited printable paper card PDFs, and digital card sales ($0.00 fee up to $4.99; 10% at $5.00+).'
-      : 'Free plan for personal parties & events — ad-supported in Studio (zero ads in Player View, Audience Display, or Cast TV).';
-    $('settingsUpgradeRow').style.display = (!tiersOn || pro) ? 'none' : 'flex';
+    if (planCard) planCard.style.display = (tiersOn && !pro) ? '' : 'none';
+    $('settingsPlanBadge').textContent = 'Free Plan';
+    $('settingsPlanDesc').textContent = 'Free plan for personal parties & events — ad-supported in Studio (zero ads in Player View, Audience Display, or Cast TV).';
+    $('settingsUpgradeRow').style.display = (tiersOn && !pro) ? 'flex' : 'none';
 
     const canSell = canSellCards();
     $('pricingProGateBanner').style.display = canSell ? 'none' : 'flex';
