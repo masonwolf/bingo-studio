@@ -521,6 +521,16 @@
                 </label>
                 <span id="callerFreeSpaceNote" class="card-desc" style="margin:0; font-size:12px;"></span>
               </div>
+              <div style="display:flex; align-items:center; flex-wrap:wrap; gap:14px; margin-bottom:10px;">
+                <label class="checkbox-row" style="margin:0;">
+                  <input id="chkShowCallLabel" type="checkbox" checked />
+                  <span>Show label</span>
+                </label>
+                <label class="checkbox-row" style="margin:0;" title="With Timed Draws active, reveals the label and flashboard tile in the last 3 seconds. For manual draws, reveals after 5 seconds.">
+                  <input id="chkWaitShowCallLabel" type="checkbox" />
+                  <span>Wait to show label</span>
+                </label>
+              </div>
               <button id="btnDrawNext" class="btn btn-draw-next" type="button">Draw Next</button>
 
               <div class="caller-stats">
@@ -958,6 +968,6 @@
   <script src="../shared/qr.js?v=1"></script>
   <script src="../shared/sync.js?v=2"></script>
   <script src="../shared/cast-sender.js?v=2"></script>
-  <script src="studio.js?v=36"></script>
+  <script src="studio.js?v=37"></script>
 </body>
 </html>

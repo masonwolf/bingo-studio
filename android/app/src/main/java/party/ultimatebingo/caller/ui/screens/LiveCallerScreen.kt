@@ -39,6 +39,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -138,6 +139,8 @@ fun LiveCallerScreen(
     onSetHostPlayerName: (String) -> Unit,
     onSetAutoDrawSeconds: (Int) -> Unit,
     onSetShowQrLobby: (Boolean) -> Unit,
+    onSetShowCallLabel: (Boolean) -> Unit = {},
+    onSetWaitToShowCallLabel: (Boolean) -> Unit = {},
     onToggleAutoDrawPlayPause: () -> Unit,
     onToggleHostPause: () -> Unit,
     onDismissPauseOverlay: () -> Unit,
@@ -429,6 +432,51 @@ fun LiveCallerScreen(
                                 checked = ui.showQrLobby,
                                 onCheckedChange = onSetShowQrLobby
                             )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .clickable { onSetShowCallLabel(!ui.showCallLabel) }
+                                    .padding(end = 4.dp)
+                            ) {
+                                Checkbox(
+                                    checked = ui.showCallLabel,
+                                    onCheckedChange = onSetShowCallLabel
+                                )
+                                Text(
+                                    "Show label",
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 13.sp,
+                                    color = BingoColors.Text
+                                )
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .alpha(if (ui.showCallLabel) 1f else 0.5f)
+                                    .clickable(enabled = ui.showCallLabel) {
+                                        onSetWaitToShowCallLabel(!ui.waitToShowCallLabel)
+                                    }
+                                    .padding(end = 4.dp)
+                            ) {
+                                Checkbox(
+                                    checked = ui.waitToShowCallLabel,
+                                    onCheckedChange = onSetWaitToShowCallLabel,
+                                    enabled = ui.showCallLabel
+                                )
+                                Text(
+                                    "Wait to show label",
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 13.sp,
+                                    color = BingoColors.Text
+                                )
+                            }
                         }
 
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

@@ -90,6 +90,12 @@
     sessionHasFreeSpace: true,
     pdfIncludeFreeSpace: true,
     showQrLobby: true,
+    showLabel: (function () {
+      try { return localStorage.getItem('bingo_show_call_label') !== 'false'; } catch (e) { return true; }
+    })(),
+    waitToShowLabel: (function () {
+      try { return localStorage.getItem('bingo_wait_show_call_label') === 'true'; } catch (e) { return false; }
+    })(),
     lobbyPlayers: [],
     lastLobbyPlayersSig: '',
     pricingRepublishTimer: null,
@@ -493,7 +499,9 @@
     return {
       // Title ALWAYS equals active library name!
       displayConfig: Object.assign({}, state.displayConfig, {
-        title: lib ? lib.name : 'ULTIMATE BINGO PARTY'
+        title: lib ? lib.name : 'ULTIMATE BINGO PARTY',
+        showLabel: state.showLabel !== false,
+        waitToShowLabel: Boolean(state.waitToShowLabel)
       }),
       overlayState: state.overlayState ? Object.assign({}, state.overlayState) : null,
       columnLabels: getResolvedColLabels(lib),
@@ -503,6 +511,8 @@
       joinUrlFull: activeCode ? buildJoinUrlFull(activeCode) : null,
       joinUrlShort: activeCode ? buildJoinUrlShort() : null,
       showQrLobby: effectiveShowQrLobby(),
+      showLabel: state.showLabel !== false,
+      waitToShowLabel: Boolean(state.waitToShowLabel),
       players: Array.isArray(state.lobbyPlayers) ? state.lobbyPlayers : [],
       freeSpace: getEffectiveSessionFreeSpace(lib),
       currentItem: current ? {
@@ -578,8 +588,13 @@
       joinUrl: activeCode ? buildJoinUrlFull(activeCode) : null,
       joinUrlShort: activeCode ? buildJoinUrlShort() : null,
       showQrLobby: effectiveShowQrLobby(),
+      showLabel: state.showLabel !== false,
+      waitToShowLabel: Boolean(state.waitToShowLabel),
       players: Array.isArray(state.lobbyPlayers) ? state.lobbyPlayers : [],
-      displaySettings: Object.assign({}, state.displayConfig),
+      displaySettings: Object.assign({}, state.displayConfig, {
+        showLabel: state.showLabel !== false,
+        waitToShowLabel: Boolean(state.waitToShowLabel)
+      }),
       overlayState: state.overlayState ? {
         status: state.overlayState.type,
         seed: state.overlayState.seed,
@@ -3799,6 +3814,33 @@
   if (chkShowQr) {
     chkShowQr.addEventListener('change', () => {
       state.showQrLobby = effectiveShowQrLobby();
+      broadcastDisplayState();
+    });
+  }
+  const chkShowCallLabel = $('chkShowCallLabel');
+  const chkWaitShowCallLabel = $('chkWaitShowCallLabel');
+  function syncLabelRevealControls() {
+    const show = state.showLabel !== false;
+    if (chkShowCallLabel) chkShowCallLabel.checked = show;
+    if (chkWaitShowCallLabel) {
+      chkWaitShowCallLabel.checked = Boolean(state.waitToShowLabel);
+      chkWaitShowCallLabel.disabled = !show;
+    }
+  }
+  syncLabelRevealControls();
+  if (chkShowCallLabel) {
+    chkShowCallLabel.addEventListener('change', () => {
+      state.showLabel = Boolean(chkShowCallLabel.checked);
+      try { localStorage.setItem('bingo_show_call_label', String(state.showLabel)); } catch (e) {}
+      syncLabelRevealControls();
+      broadcastDisplayState();
+    });
+  }
+  if (chkWaitShowCallLabel) {
+    chkWaitShowCallLabel.addEventListener('change', () => {
+      state.waitToShowLabel = Boolean(chkWaitShowCallLabel.checked);
+      try { localStorage.setItem('bingo_wait_show_call_label', String(state.waitToShowLabel)); } catch (e) {}
+      syncLabelRevealControls();
       broadcastDisplayState();
     });
   }

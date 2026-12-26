@@ -43,10 +43,24 @@ class TokenStore(context: Context) {
         prefs.edit().putString(KEY_HOST_PLAYER_NAME, name).apply()
     }
 
+    fun getShowCallLabel(): Boolean = prefs.getBoolean(KEY_SHOW_CALL_LABEL, true)
+
+    fun saveShowCallLabel(show: Boolean) {
+        prefs.edit().putBoolean(KEY_SHOW_CALL_LABEL, show).apply()
+    }
+
+    fun getWaitToShowCallLabel(): Boolean = prefs.getBoolean(KEY_WAIT_SHOW_CALL_LABEL, false)
+
+    fun saveWaitToShowCallLabel(wait: Boolean) {
+        prefs.edit().putBoolean(KEY_WAIT_SHOW_CALL_LABEL, wait).apply()
+    }
+
     companion object {
         private const val KEY_TOKEN = "bearer_api_token"
         private const val KEY_DRAWS_PREFIX = "local_draws_"
         private const val KEY_LAST_CRASH = "last_uncaught_crash"
         private const val KEY_HOST_PLAYER_NAME = "host_player_name"
+        private const val KEY_SHOW_CALL_LABEL = "show_call_label"
+        private const val KEY_WAIT_SHOW_CALL_LABEL = "wait_show_call_label"
     }
 }

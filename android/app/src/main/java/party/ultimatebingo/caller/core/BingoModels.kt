@@ -29,7 +29,9 @@ data class DisplaySettings(
     val noBingoColor: String = "#f87171",
     val cardPriceCents: Int = 0,
     val maxCardsPerPlayer: Int = 1,
-    val castAppId: String = ""
+    val castAppId: String = "",
+    val showCallLabel: Boolean = true,
+    val waitToShowCallLabel: Boolean = false
 )
 
 @Serializable

@@ -73,6 +73,8 @@ data class CallerUiState(
     val roundNumber: Int = 1,
     val roundWinners: List<RoundWinner> = emptyList(),
     val showQrLobby: Boolean = true,
+    val showCallLabel: Boolean = true,
+    val waitToShowCallLabel: Boolean = false,
     val timedDrawsEnabled: Boolean = false,
     val playAlongEnabled: Boolean = false,
     val gamePaused: Boolean = false,
@@ -98,7 +100,13 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
     private val tokenStore = TokenStore(application)
     val api = BingoApiClient(tokenStore)
 
-    private val _ui = MutableStateFlow(CallerUiState(hostPlayerName = tokenStore.getHostPlayerName()))
+    private val _ui = MutableStateFlow(
+        CallerUiState(
+            hostPlayerName = tokenStore.getHostPlayerName(),
+            showCallLabel = tokenStore.getShowCallLabel(),
+            waitToShowCallLabel = tokenStore.getWaitToShowCallLabel()
+        )
+    )
     val ui: StateFlow<CallerUiState> = _ui.asStateFlow()
 
     val castManager = BingoCastManager(
@@ -629,7 +637,9 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
             gameCode = sess?.code,
             showQrLobby = _ui.value.showQrLobby,
             players = _ui.value.lobbyPlayers,
-            autoDrawTimer = currentAutoDrawTimerPayload()
+            autoDrawTimer = currentAutoDrawTimerPayload(),
+            showLabel = _ui.value.showCallLabel,
+            waitToShowLabel = _ui.value.waitToShowCallLabel
         )
 
         if (sess != null) {
@@ -919,6 +929,18 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
         if (_ui.value.drawnKeys.isEmpty()) {
             pushFullCastSync()
         }
+    }
+
+    fun setShowCallLabel(show: Boolean) {
+        tokenStore.saveShowCallLabel(show)
+        _ui.update { it.copy(showCallLabel = show) }
+        pushFullCastSync()
+    }
+
+    fun setWaitToShowCallLabel(wait: Boolean) {
+        tokenStore.saveWaitToShowCallLabel(wait)
+        _ui.update { it.copy(waitToShowCallLabel = wait) }
+        pushFullCastSync()
     }
 
     private fun syncSessionFlagsToServer(
@@ -1846,7 +1868,11 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
     fun updateDisplaySettings(transform: (DisplaySettings) -> DisplaySettings) {
         val next = transform(_ui.value.displaySettings)
         _ui.update { it.copy(displaySettings = next) }
-        castManager.sendDisplaySettings(next)
+        castManager.sendDisplaySettings(
+            next,
+            showLabel = _ui.value.showCallLabel,
+            waitToShowLabel = _ui.value.waitToShowCallLabel
+        )
 
         settingsSaveJob?.cancel()
         settingsSaveJob = viewModelScope.launch {
@@ -1871,7 +1897,9 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                 roundSummary = summary,
                 autoDrawTimer = currentAutoDrawTimerPayload(),
                 pauseState = PauseStatePayload(paused = s.gamePaused, showOverlay = s.pauseOverlayVisible),
-                hasFreeSpace = s.sessionHasFreeSpace
+                hasFreeSpace = s.sessionHasFreeSpace,
+                showLabel = s.showCallLabel,
+                waitToShowLabel = s.waitToShowCallLabel
             )
         } else {
             castManager.sendStandby()

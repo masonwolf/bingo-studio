@@ -85,6 +85,8 @@
     joinUrl: null,
     joinUrlShort: null,
     showQrLobby: true,
+    showLabel: true,
+    waitToShowLabel: false,
     players: [],
     roundSummary: null,
     overlayState: null,
@@ -105,6 +107,10 @@
   };
 
   let lastRenderedDrawKey = null;
+  let lastSeenCallKey = null;
+  let currentCallShownAtMs = 0;
+  let labelRevealCheckTimer = null;
+  let autoDrawTimerMeta = { active: false, paused: false, durationMs: 0, remainingMs: 0, startPerfMs: 0, nextAtMs: 0 };
   let lastRenderedQrUrl = null;
   let castContext = null;
   let overlayTimerA = null;
@@ -147,10 +153,69 @@
     }
   }
 
+  function stopLabelRevealTimer() {
+    if (labelRevealCheckTimer !== null) {
+      clearInterval(labelRevealCheckTimer);
+      labelRevealCheckTimer = null;
+    }
+  }
+
+  function resolveLabelRevealFlags() {
+    const cfg = state.displaySettings || {};
+    const showLabel = typeof state.showLabel === 'boolean'
+      ? state.showLabel
+      : (typeof cfg.showLabel === 'boolean' ? cfg.showLabel : true);
+    const waitToShowLabel = typeof state.waitToShowLabel === 'boolean'
+      ? state.waitToShowLabel
+      : (typeof cfg.waitToShowLabel === 'boolean' ? cfg.waitToShowLabel : false);
+    return { showLabel: showLabel, waitToShowLabel: waitToShowLabel };
+  }
+
+  function shouldHideCurrentLabel(currentItem, hasImage) {
+    if (!currentItem || !hasImage) return false;
+    const flags = resolveLabelRevealFlags();
+    if (!flags.showLabel) return true;
+    if (!flags.waitToShowLabel) return false;
+
+    const explicitNextAt = Number(autoDrawTimerMeta.nextAtMs || 0);
+    if (autoDrawTimerMeta.active || explicitNextAt > 0) {
+      if (autoDrawTimerMeta.paused || (state.pauseState && state.pauseState.paused)) return true;
+      const remainingMs = explicitNextAt > 0
+        ? (explicitNextAt - Date.now())
+        : (autoDrawTimerMeta.remainingMs - (performance.now() - autoDrawTimerMeta.startPerfMs));
+      return remainingMs > 3000;
+    }
+    if (state.pauseState && state.pauseState.paused) return true;
+    if (currentCallShownAtMs <= 0) return false;
+    return (Date.now() - currentCallShownAtMs) < 5000;
+  }
+
+  function ensureLabelRevealTimer(shouldWait) {
+    if (!shouldWait) {
+      stopLabelRevealTimer();
+      return;
+    }
+    if (labelRevealCheckTimer !== null) return;
+    labelRevealCheckTimer = setInterval(() => {
+      if (state.inStandby || state.drawnKeys.length === 0) {
+        stopLabelRevealTimer();
+        return;
+      }
+      const cur = state.itemByKey.get(state.drawnKeys[state.drawnKeys.length - 1]);
+      const rawImg = state.currentImageUrlOverride || (cur && (cur.imageUrl || cur.imageDataUrl)) || '';
+      const hasImg = Boolean(resolveImageUrl(rawImg));
+      if (!shouldHideCurrentLabel(cur, hasImg)) {
+        stopLabelRevealTimer();
+        renderAll();
+      }
+    }, 250);
+  }
+
   function applyAutoDrawTimer(timer) {
     if (!dom.autoDrawTimerWrap || !dom.autoDrawTimerFill) return;
     stopAutoDrawRaf();
     if (!timer || !timer.active || !(Number(timer.durationSec) > 0)) {
+      autoDrawTimerMeta = { active: false, paused: false, durationMs: 0, remainingMs: 0, startPerfMs: 0, nextAtMs: 0 };
       dom.autoDrawTimerWrap.style.display = 'none';
       dom.autoDrawTimerFill.classList.remove('is-paused');
       dom.autoDrawTimerFill.style.width = '0%';
@@ -159,6 +224,15 @@
     const durationMs = Number(timer.durationSec) * 1000;
     const remainingMs = Math.max(0, (Number(timer.remainingSec) || 0) * 1000);
     const startFrac = Math.max(0, Math.min(1, remainingMs / durationMs));
+    const startedAt = performance.now();
+    autoDrawTimerMeta = {
+      active: true,
+      paused: Boolean(timer.paused),
+      durationMs: durationMs,
+      remainingMs: remainingMs,
+      startPerfMs: startedAt,
+      nextAtMs: Number(timer.nextAtMs) || 0
+    };
     dom.autoDrawTimerWrap.style.display = 'block';
     dom.autoDrawTimerFill.style.width = (startFrac * 100).toFixed(3) + '%';
 
@@ -168,7 +242,6 @@
     }
 
     dom.autoDrawTimerFill.classList.remove('is-paused');
-    const startedAt = performance.now();
     function tick(now) {
       const elapsed = now - startedAt;
       const leftMs = Math.max(0, remainingMs - elapsed);
@@ -583,10 +656,15 @@
       dom.tvGameCodeBadge.style.display = 'none';
     }
 
+    let hideCurrentLabel = false;
     if (!current) {
       lastRenderedDrawKey = null;
+      lastSeenCallKey = null;
+      currentCallShownAtMs = 0;
+      stopLabelRevealTimer();
       dom.stageBox.classList.remove('text-only-draw');
       dom.stageBox.style.background = '';
+      dom.stageLabel.style.display = '';
       dom.stageLabel.style.color = '';
       dom.stageLabel.style.textShadow = '';
       dom.stageWaiting.style.display = 'flex';
@@ -599,6 +677,10 @@
       dom.stageOverlay.style.display = 'flex';
 
       const drawKey = currentKey + ':' + drawnItems.length;
+      if (drawKey !== lastSeenCallKey) {
+        lastSeenCallKey = drawKey;
+        currentCallShownAtMs = Date.now();
+      }
       if (drawKey !== lastRenderedDrawKey) {
         lastRenderedDrawKey = drawKey;
         dom.stageBox.classList.remove('animate-draw');
@@ -623,6 +705,10 @@
 
       const rawImg = state.currentImageUrlOverride || current.imageUrl || current.imageDataUrl || '';
       const imgUrl = resolveImageUrl(rawImg);
+      hideCurrentLabel = shouldHideCurrentLabel(current, Boolean(imgUrl));
+      const revealFlags = resolveLabelRevealFlags();
+      ensureLabelRevealTimer(hideCurrentLabel && revealFlags.showLabel && revealFlags.waitToShowLabel);
+
       if (imgUrl) {
         dom.stageBox.classList.remove('text-only-draw');
         dom.stageBox.style.background = '';
@@ -650,9 +736,18 @@
         dom.stageNumberBadge.style.display = 'inline-flex';
         dom.stageNumberBadge.textContent = '#' + current.number;
       }
-      dom.stageLabel.textContent = current.label || '';
+      if (hideCurrentLabel) {
+        dom.stageLabel.textContent = '';
+        dom.stageLabel.style.display = 'none';
+      } else {
+        dom.stageLabel.textContent = current.label || '';
+        dom.stageLabel.style.display = '';
+      }
     }
 
+    const visibleDrawnItems = hideCurrentLabel ? drawnItems.slice(0, -1) : drawnItems;
+    const visibleDrawnKeys = hideCurrentLabel ? state.drawnKeys.slice(0, -1) : state.drawnKeys;
+    const visibleCurrentKey = hideCurrentLabel ? null : currentKey;
     const showingQrLobby = (drawnItems.length === 0) && (state.showQrLobby !== false) && Boolean(state.gameCode);
     if (showingQrLobby) {
       if (dom.boardColumns) dom.boardColumns.style.display = 'none';
@@ -661,9 +756,9 @@
     } else {
       if (dom.boardPlayersPanel) dom.boardPlayersPanel.style.display = 'none';
       if (dom.boardColumns) dom.boardColumns.style.display = '';
-      renderBoard(state.items, new Set(state.drawnKeys), currentKey, colNames);
+      renderBoard(state.items, new Set(visibleDrawnKeys), visibleCurrentKey, colNames);
     }
-    renderRecentCallsBar(drawnItems, cfg.includeCurrentInHistory !== false, colNames);
+    renderRecentCallsBar(visibleDrawnItems, cfg.includeCurrentInHistory !== false, colNames);
     renderRoundSummaryOverlay();
     renderResultOverlay();
     renderPauseOverlay();
@@ -744,10 +839,14 @@
       state.joinUrl = p.joinUrl || null;
       state.joinUrlShort = p.joinUrlShort || null;
       if (typeof p.showQrLobby === 'boolean') state.showQrLobby = p.showQrLobby;
+      if (typeof p.showLabel === 'boolean') state.showLabel = p.showLabel;
+      if (typeof p.waitToShowLabel === 'boolean') state.waitToShowLabel = p.waitToShowLabel;
       if (Array.isArray(p.players)) state.players = p.players;
       if (p.roundSummary !== undefined) state.roundSummary = p.roundSummary;
       if (p.displaySettings && typeof p.displaySettings === 'object') {
         state.displaySettings = Object.assign({}, state.displaySettings, p.displaySettings);
+        if (typeof p.displaySettings.showLabel === 'boolean') state.showLabel = p.displaySettings.showLabel;
+        if (typeof p.displaySettings.waitToShowLabel === 'boolean') state.waitToShowLabel = p.displaySettings.waitToShowLabel;
       }
       if (p.overlayState !== undefined) {
         state.overlayState = p.overlayState;
@@ -760,12 +859,12 @@
       } else {
         state.pauseState = { paused: false, showOverlay: false };
       }
-      renderAll();
       if (p.autoDrawTimer !== undefined) {
         applyAutoDrawTimer(p.autoDrawTimer);
       } else if (state.roundSummary || state.drawnKeys.length === 0) {
         applyAutoDrawTimer(null);
       }
+      renderAll();
       return;
     }
 
@@ -782,12 +881,14 @@
       if (p.joinUrl !== undefined) state.joinUrl = p.joinUrl;
       if (p.joinUrlShort !== undefined) state.joinUrlShort = p.joinUrlShort;
       if (typeof p.showQrLobby === 'boolean') state.showQrLobby = p.showQrLobby;
+      if (typeof p.showLabel === 'boolean') state.showLabel = p.showLabel;
+      if (typeof p.waitToShowLabel === 'boolean') state.waitToShowLabel = p.waitToShowLabel;
       if (Array.isArray(p.players)) state.players = p.players;
       if (p.clearOverlay !== false) state.overlayState = null;
-      renderAll();
       if (p.autoDrawTimer !== undefined) {
         applyAutoDrawTimer(p.autoDrawTimer);
       }
+      renderAll();
       return;
     }
 
@@ -882,14 +983,20 @@
       const prevInclude = state.displaySettings.includeCurrentInHistory;
       const prevFit = state.displaySettings.imageFit;
       const prevShowNum = state.displaySettings.showNumberOnOverlay;
+      const prevShowLabel = state.showLabel;
+      const prevWaitLabel = state.waitToShowLabel;
       state.displaySettings = Object.assign({}, state.displaySettings, p);
+      if (typeof p.showLabel === 'boolean') state.showLabel = p.showLabel;
+      if (typeof p.waitToShowLabel === 'boolean') state.waitToShowLabel = p.waitToShowLabel;
       applyTheme(state.displaySettings.theme || 'dark');
       fitBoardText();
       renderResultOverlay();
       if (
         state.displaySettings.includeCurrentInHistory !== prevInclude ||
         state.displaySettings.imageFit !== prevFit ||
-        state.displaySettings.showNumberOnOverlay !== prevShowNum
+        state.displaySettings.showNumberOnOverlay !== prevShowNum ||
+        state.showLabel !== prevShowLabel ||
+        state.waitToShowLabel !== prevWaitLabel
       ) {
         renderAll();
       }

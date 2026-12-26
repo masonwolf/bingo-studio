@@ -180,7 +180,9 @@ class BingoCastManager(
         roundSummary: RoundSummaryState? = null,
         autoDrawTimer: AutoDrawTimerPayload? = null,
         pauseState: PauseStatePayload? = null,
-        hasFreeSpace: Boolean = library.hasFreeSpace
+        hasFreeSpace: Boolean = library.hasFreeSpace,
+        showLabel: Boolean = true,
+        waitToShowLabel: Boolean = false
     ) {
         val part = BingoPrng.partitionLibraryIntoColumns(library.items)
         val byKey = library.items.associateBy { BingoPrng.getItemKey(it) }
@@ -217,13 +219,15 @@ class BingoCastManager(
                 put("joinUrlShort", joinUrlShort)
             }
             put("showQrLobby", showQrLobby)
+            put("showLabel", showLabel)
+            put("waitToShowLabel", waitToShowLabel)
             put("players", buildPlayersJson(players))
             if (roundSummary != null) {
                 put("roundSummary", buildRoundSummaryJson(roundSummary.roundNumber, roundSummary.winners))
             } else {
                 put("roundSummary", kotlinx.serialization.json.JsonNull)
             }
-            put("displaySettings", buildDisplaySettingsJson(displaySettings))
+            put("displaySettings", buildDisplaySettingsJson(displaySettings, showLabel, waitToShowLabel))
             if (overlay != null) {
                 put("overlayState", buildJsonObject {
                     put("status", if (overlay.hasBingo) "bingo" else "no-bingo")
@@ -256,7 +260,9 @@ class BingoCastManager(
         gameCode: String?,
         showQrLobby: Boolean? = null,
         players: List<LobbyPlayer>? = null,
-        autoDrawTimer: AutoDrawTimerPayload? = null
+        autoDrawTimer: AutoDrawTimerPayload? = null,
+        showLabel: Boolean? = null,
+        waitToShowLabel: Boolean? = null
     ) {
         val byKey = library.items.associateBy { BingoPrng.getItemKey(it) }
         val currentKey = drawnKeys.lastOrNull()
@@ -272,6 +278,8 @@ class BingoCastManager(
                 put("joinUrlShort", playBase.removePrefix("https://").removePrefix("http://"))
             }
             if (showQrLobby != null) put("showQrLobby", showQrLobby)
+            if (showLabel != null) put("showLabel", showLabel)
+            if (waitToShowLabel != null) put("waitToShowLabel", waitToShowLabel)
             if (players != null) put("players", buildPlayersJson(players))
             if (autoDrawTimer != null) put("autoDrawTimer", buildAutoDrawTimerJson(autoDrawTimer))
             put("clearOverlay", true)
@@ -402,8 +410,12 @@ class BingoCastManager(
         })
     }
 
-    fun sendDisplaySettings(settings: DisplaySettings) {
-        sendEnvelope("DISPLAY_SETTINGS", buildDisplaySettingsJson(settings))
+    fun sendDisplaySettings(
+        settings: DisplaySettings,
+        showLabel: Boolean? = null,
+        waitToShowLabel: Boolean? = null
+    ) {
+        sendEnvelope("DISPLAY_SETTINGS", buildDisplaySettingsJson(settings, showLabel, waitToShowLabel))
     }
 
     fun sendStandby() {
@@ -414,7 +426,11 @@ class BingoCastManager(
         })
     }
 
-    private fun buildDisplaySettingsJson(s: DisplaySettings): JsonObject = buildJsonObject {
+    private fun buildDisplaySettingsJson(
+        s: DisplaySettings,
+        showLabel: Boolean? = null,
+        waitToShowLabel: Boolean? = null
+    ): JsonObject = buildJsonObject {
         put("theme", s.theme)
         put("imageFit", s.imageFit)
         put("boardFontScale", s.boardFontScale)
@@ -426,6 +442,8 @@ class BingoCastManager(
         put("bingoFlashSpeed", s.bingoFlashSpeed)
         put("noBingoMessage", s.noBingoMessage)
         put("noBingoColor", s.noBingoColor)
+        put("showLabel", showLabel ?: s.showCallLabel)
+        put("waitToShowLabel", waitToShowLabel ?: s.waitToShowCallLabel)
     }
 
     fun disconnect() {

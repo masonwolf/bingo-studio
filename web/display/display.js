@@ -73,6 +73,10 @@
   };
 
   let lastRenderedDrawKey = null;
+  let lastSeenCallKey = null;
+  let currentCallShownAtMs = 0;
+  let labelRevealCheckTimer = null;
+  let autoDrawTimerMeta = { active: false, paused: false, durationMs: 0, remainingMs: 0, startPerfMs: 0, nextAtMs: 0 };
   let lastRenderedQrUrl = null;
   let lastState = null;
   const preloadedImageUrls = new Set();
@@ -131,10 +135,68 @@
     }
   }
 
+  function stopLabelRevealTimer() {
+    if (labelRevealCheckTimer !== null) {
+      clearInterval(labelRevealCheckTimer);
+      labelRevealCheckTimer = null;
+    }
+  }
+
+  function resolveLabelRevealFlags(st) {
+    const cfg = (st && st.displayConfig) || localDisplayConfig || {};
+    const showLabel = (st && typeof st.showLabel === 'boolean')
+      ? st.showLabel
+      : (typeof cfg.showLabel === 'boolean' ? cfg.showLabel : true);
+    const waitToShowLabel = (st && typeof st.waitToShowLabel === 'boolean')
+      ? st.waitToShowLabel
+      : (typeof cfg.waitToShowLabel === 'boolean' ? cfg.waitToShowLabel : false);
+    return { showLabel: showLabel, waitToShowLabel: waitToShowLabel };
+  }
+
+  function shouldHideCurrentLabel(st, currentItem) {
+    if (!currentItem) return false;
+    const hasImage = Boolean(currentItem.imageDataUrl && String(currentItem.imageDataUrl).trim() !== '');
+    if (!hasImage) return false; // Text-only items always show their label
+    const flags = resolveLabelRevealFlags(st);
+    if (!flags.showLabel) return true;
+    if (!flags.waitToShowLabel) return false;
+
+    const explicitNextAt = Number((st && st.autoDrawNextAtMs) || autoDrawTimerMeta.nextAtMs || 0);
+    if (autoDrawTimerMeta.active || explicitNextAt > 0) {
+      if (autoDrawTimerMeta.paused || (currentPauseState && currentPauseState.paused)) return true;
+      const remainingMs = explicitNextAt > 0
+        ? (explicitNextAt - Date.now())
+        : (autoDrawTimerMeta.remainingMs - (performance.now() - autoDrawTimerMeta.startPerfMs));
+      return remainingMs > 3000;
+    }
+    if (currentPauseState && currentPauseState.paused) return true;
+    if (currentCallShownAtMs <= 0) return false;
+    return (Date.now() - currentCallShownAtMs) < 5000;
+  }
+
+  function ensureLabelRevealTimer(shouldWait) {
+    if (!shouldWait) {
+      stopLabelRevealTimer();
+      return;
+    }
+    if (labelRevealCheckTimer !== null) return;
+    labelRevealCheckTimer = setInterval(function () {
+      if (!lastState || !lastState.currentItem) {
+        stopLabelRevealTimer();
+        return;
+      }
+      if (!shouldHideCurrentLabel(lastState, lastState.currentItem)) {
+        stopLabelRevealTimer();
+        renderState(lastState, { keepTimer: true });
+      }
+    }, 250);
+  }
+
   function applyAutoDrawTimer(timer) {
     if (!dom.autoDrawTimerWrap || !dom.autoDrawTimerFill) return;
     stopAutoDrawRaf();
     if (!timer || !timer.active || !(Number(timer.durationSec) > 0)) {
+      autoDrawTimerMeta = { active: false, paused: false, durationMs: 0, remainingMs: 0, startPerfMs: 0, nextAtMs: 0 };
       dom.autoDrawTimerWrap.style.display = 'none';
       dom.autoDrawTimerFill.classList.remove('is-paused');
       dom.autoDrawTimerFill.style.width = '0%';
@@ -143,6 +205,15 @@
     const durationMs = Number(timer.durationSec) * 1000;
     const remainingMs = Math.max(0, (Number(timer.remainingSec) || 0) * 1000);
     const startFrac = Math.max(0, Math.min(1, remainingMs / durationMs));
+    const startedAt = performance.now();
+    autoDrawTimerMeta = {
+      active: true,
+      paused: Boolean(timer.paused),
+      durationMs: durationMs,
+      remainingMs: remainingMs,
+      startPerfMs: startedAt,
+      nextAtMs: Number(timer.nextAtMs) || 0
+    };
     dom.autoDrawTimerWrap.style.display = 'block';
     dom.autoDrawTimerFill.style.width = (startFrac * 100).toFixed(3) + '%';
 
@@ -152,7 +223,6 @@
     }
 
     dom.autoDrawTimerFill.classList.remove('is-paused');
-    const startedAt = performance.now();
     function tick(now) {
       const elapsed = now - startedAt;
       const leftMs = Math.max(0, remainingMs - elapsed);
@@ -667,8 +737,9 @@
     renderLobbyPlayers(players);
   }
 
-  function renderState(state) {
+  function renderState(state, opts) {
     if (!state) return;
+    const keepTimer = Boolean(opts && opts.keepTimer);
     lastState = state;
     const cfg = state.displayConfig || {};
     localDisplayConfig = Object.assign({}, localDisplayConfig, cfg);
@@ -712,10 +783,15 @@
     const colFullNames = resolveColumnFullNames(state.columnFullNames);
 
     // Left Stage: Current drawn picture with label overlaid on top (or column gradient for text-only, or pre-game QR)
+    let hideCurrentLabel = false;
     if (!current) {
       lastRenderedDrawKey = null;
+      lastSeenCallKey = null;
+      currentCallShownAtMs = 0;
+      stopLabelRevealTimer();
       dom.stageBox.classList.remove('text-only-draw');
       dom.stageBox.style.background = '';
+      dom.stageLabel.style.display = '';
       dom.stageLabel.style.color = '';
       dom.stageLabel.style.textShadow = '';
       dom.stageWaiting.style.display = 'flex';
@@ -728,12 +804,23 @@
       dom.stageOverlay.style.display = 'flex';
 
       const drawKey = itemKey(current) + ':' + drawnItems.length;
+      if (drawKey !== lastSeenCallKey) {
+        lastSeenCallKey = drawKey;
+        currentCallShownAtMs = Date.now();
+      }
       if (drawKey !== lastRenderedDrawKey) {
         lastRenderedDrawKey = drawKey;
         dom.stageBox.classList.remove('animate-draw');
         void dom.stageBox.offsetWidth;
         dom.stageBox.classList.add('animate-draw');
       }
+
+      if (!keepTimer && state.autoDrawTimer !== undefined) {
+        applyAutoDrawTimer(state.autoDrawTimer);
+      }
+      hideCurrentLabel = shouldHideCurrentLabel(state, current);
+      const revealFlags = resolveLabelRevealFlags(state);
+      ensureLabelRevealTimer(hideCurrentLabel && revealFlags.showLabel && revealFlags.waitToShowLabel);
 
       const colIdx = (current.column >= 1 && current.column <= 5) ? (current.column - 1) : 0;
 
@@ -784,14 +871,21 @@
         dom.stageNumberBadge.textContent = '#' + current.number;
       }
 
-      dom.stageLabel.textContent = current.label || '';
+      if (hideCurrentLabel) {
+        dom.stageLabel.textContent = '';
+        dom.stageLabel.style.display = 'none';
+      } else {
+        dom.stageLabel.textContent = current.label || '';
+        dom.stageLabel.style.display = '';
+      }
     }
 
     const calledKeySet = new Set();
-    for (let i = 0; i < drawnItems.length; i++) {
-      calledKeySet.add(itemKey(drawnItems[i]));
+    const visibleDrawnItems = hideCurrentLabel ? drawnItems.slice(0, -1) : drawnItems;
+    for (let i = 0; i < visibleDrawnItems.length; i++) {
+      calledKeySet.add(itemKey(visibleDrawnItems[i]));
     }
-    const currentKey = current ? itemKey(current) : null;
+    const currentKey = (!hideCurrentLabel && current) ? itemKey(current) : null;
 
     if (state.roundSummary !== undefined) {
       currentRoundSummary = state.roundSummary;
@@ -814,14 +908,16 @@
       if (dom.boardColumns) dom.boardColumns.style.display = '';
       renderBoard(allItems, calledKeySet, currentKey, colNames, colFullNames);
     }
-    renderRecentCallsBar(drawnItems, cfg.includeCurrentInHistory !== false, colNames);
+    renderRecentCallsBar(visibleDrawnItems, cfg.includeCurrentInHistory !== false, colNames);
     renderRoundSummaryOverlay(currentRoundSummary);
     renderResultOverlay(currentCustomOverlay || state.overlayState || null, cfg);
     renderPauseOverlay();
-    if (state.autoDrawTimer !== undefined) {
-      applyAutoDrawTimer(state.autoDrawTimer);
-    } else if (currentRoundSummary || drawnItems.length === 0) {
-      applyAutoDrawTimer(null);
+    if (!keepTimer) {
+      if (state.autoDrawTimer !== undefined) {
+        applyAutoDrawTimer(state.autoDrawTimer);
+      } else if (currentRoundSummary || drawnItems.length === 0) {
+        applyAutoDrawTimer(null);
+      }
     }
   }
 
@@ -1299,6 +1395,8 @@
     joinUrl: null,
     joinUrlShort: null,
     showQrLobby: true,
+    showLabel: true,
+    waitToShowLabel: false,
     players: [],
     roundSummary: null,
     overlayState: null,
@@ -1393,6 +1491,8 @@
       joinUrlFull: remoteState.joinUrl || buildFallbackJoinUrl(remoteState.gameCode || activeRemoteCode),
       joinUrlShort: remoteState.joinUrlShort || 'ultimatebingo.party',
       showQrLobby: remoteState.showQrLobby !== false,
+      showLabel: remoteState.showLabel !== false,
+      waitToShowLabel: Boolean(remoteState.waitToShowLabel),
       players: Array.isArray(remoteState.players) ? remoteState.players : [],
       currentItem: currentItem,
       allItems: remoteState.items,
@@ -1430,9 +1530,13 @@
     if (p.joinUrl !== undefined) remoteState.joinUrl = p.joinUrl ? String(p.joinUrl) : null;
     if (p.joinUrlShort !== undefined) remoteState.joinUrlShort = p.joinUrlShort ? String(p.joinUrlShort) : null;
     if (typeof p.showQrLobby === 'boolean') remoteState.showQrLobby = p.showQrLobby;
+    if (typeof p.showLabel === 'boolean') remoteState.showLabel = p.showLabel;
+    if (typeof p.waitToShowLabel === 'boolean') remoteState.waitToShowLabel = p.waitToShowLabel;
     if (Array.isArray(p.players)) remoteState.players = p.players;
     if (p.displaySettings && typeof p.displaySettings === 'object') {
       remoteState.displaySettings = Object.assign({}, remoteState.displaySettings, p.displaySettings);
+      if (typeof p.displaySettings.showLabel === 'boolean') remoteState.showLabel = p.displaySettings.showLabel;
+      if (typeof p.displaySettings.waitToShowLabel === 'boolean') remoteState.waitToShowLabel = p.displaySettings.waitToShowLabel;
     }
     if (p.roundSummary !== undefined) {
       remoteState.roundSummary = p.roundSummary || null;
@@ -1486,6 +1590,8 @@
         if (p.joinUrl !== undefined) remoteState.joinUrl = p.joinUrl ? String(p.joinUrl) : null;
         if (p.joinUrlShort !== undefined) remoteState.joinUrlShort = p.joinUrlShort ? String(p.joinUrlShort) : null;
         if (typeof p.showQrLobby === 'boolean') remoteState.showQrLobby = p.showQrLobby;
+        if (typeof p.showLabel === 'boolean') remoteState.showLabel = p.showLabel;
+        if (typeof p.waitToShowLabel === 'boolean') remoteState.waitToShowLabel = p.waitToShowLabel;
         if (Array.isArray(p.players)) remoteState.players = p.players;
         if (p.autoDrawTimer !== undefined) remoteState.autoDrawTimer = p.autoDrawTimer || null;
         remoteState.roundSummary = null;
@@ -1524,6 +1630,8 @@
         break;
       case 'DISPLAY_SETTINGS':
         remoteState.displaySettings = Object.assign({}, remoteState.displaySettings, p);
+        if (typeof p.showLabel === 'boolean') remoteState.showLabel = p.showLabel;
+        if (typeof p.waitToShowLabel === 'boolean') remoteState.waitToShowLabel = p.waitToShowLabel;
         renderState(buildRenderStateFromRemote());
         break;
       case 'STANDBY':
