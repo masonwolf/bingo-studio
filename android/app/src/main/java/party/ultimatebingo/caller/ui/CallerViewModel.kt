@@ -59,6 +59,7 @@ data class CallerUiState(
     val activeSession: GameSession? = null,
     val sessionIssuedSeeds: Map<String, IssuedSeedEntry> = emptyMap(),
     val sessionSeedCounts: SeedCounts = SeedCounts(),
+    val sessionHasFreeSpace: Boolean = true,
     val drawnKeys: List<String> = emptyList(),
     val verifyResult: VerificationResult? = null,
     val showFlashboard: Boolean = true,
@@ -415,6 +416,7 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                 drawnKeys = initialDraws,
                 sessionIssuedSeeds = emptyMap(),
                 sessionSeedCounts = matchingSession?.seedCounts ?: SeedCounts(paper = library.paperSeeds.size),
+                sessionHasFreeSpace = if (library.items.size < 25) true else (matchingSession?.hasFreeSpace ?: library.hasFreeSpace),
                 verifyResult = null,
                 showFlashboard = !casting,
                 showHistory = false,
@@ -614,7 +616,8 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                         drawnKeys = _ui.value.drawnKeys,
                         showQrLobby = _ui.value.showQrLobby,
                         playAlongEnabled = if (disablePlayAlong) false else _ui.value.playAlongEnabled,
-                        autoDrawSeconds = _ui.value.autoDrawSeconds
+                        autoDrawSeconds = _ui.value.autoDrawSeconds,
+                        hasFreeSpace = _ui.value.sessionHasFreeSpace
                     )
                 }.onSuccess { updated ->
                     _ui.update { it.copy(activeSession = updated) }
@@ -860,7 +863,8 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                     drawnKeys = _ui.value.drawnKeys,
                     showQrLobby = _ui.value.showQrLobby,
                     playAlongEnabled = playAlong,
-                    autoDrawSeconds = autoDraw
+                    autoDrawSeconds = autoDraw,
+                    hasFreeSpace = _ui.value.sessionHasFreeSpace
                 )
             }.onSuccess { updated ->
                 _ui.update { if (it.activeSession?.code == code) it.copy(activeSession = updated) else it }
@@ -922,7 +926,7 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
 
         val currentSess = s.activeSession
         if (currentSess == null) {
-            val needed = if (lib.hasFreeSpace) 24 else 25
+            val needed = if (s.sessionHasFreeSpace) 24 else 25
             if (lib.items.size < needed) {
                 showToast("Library needs at least $needed items to start Play-Along.")
                 return
@@ -940,7 +944,8 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                         drawnKeys = s.drawnKeys,
                         showQrLobby = s.showQrLobby,
                         playAlongEnabled = true,
-                        autoDrawSeconds = s.autoDrawSeconds
+                        autoDrawSeconds = s.autoDrawSeconds,
+                        hasFreeSpace = s.sessionHasFreeSpace
                     )
                 }.onSuccess { sess ->
                     // Join host BEFORE drawing card #1 so session isn't marked started yet
@@ -1207,7 +1212,7 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
             showToast("Host play-along card not ready yet.")
             return
         }
-        val minDraws = if (lib.hasFreeSpace) 4 else 5
+        val minDraws = if (_ui.value.sessionHasFreeSpace) 4 else 5
         val drawnCount = s.drawnKeys.size
         if (s.hostSeeds.isNotEmpty() && s.hostSeeds.all { it in s.hostWonSeeds }) {
             showToast("All of your cards have already won this round!")
@@ -1335,7 +1340,7 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                                 items = lib.items,
                                 rawSeed = seed.toString(),
                                 drawnKeys = drawnSet,
-                                freeSpace = lib.hasFreeSpace,
+                                freeSpace = _ui.value.sessionHasFreeSpace,
                                 paperSeeds = emptySet(),
                                 sessionSeeds = registeredMap
                             )
@@ -1547,14 +1552,62 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
     // ==================== MANUAL PAPER-CARD VERIFICATION ====================
     fun togglePaperVerifier() = _ui.update { it.copy(showPaperVerifier = !it.showPaperVerifier) }
 
+    fun setSessionHasFreeSpace(enabled: Boolean) {
+        val s = _ui.value
+        val lib = s.selectedLibrary ?: return
+        if (lib.items.size < 25) {
+            showToast("Add at least 25 items to play without a FREE space.")
+            return
+        }
+        if (s.drawnKeys.isNotEmpty() || s.sessionSeedCounts.mobile > 0) {
+            showToast("Locked once players join or the round starts.")
+            return
+        }
+        _ui.update { it.copy(sessionHasFreeSpace = enabled) }
+        val sess = s.activeSession
+        if (sess != null && sess.libraryId == lib.id) {
+            val ds = s.displaySettings
+            viewModelScope.launch {
+                runCatching {
+                    api.publishSession(
+                        libraryId = lib.id,
+                        code = sess.code,
+                        oldCode = null,
+                        forceNewCode = false,
+                        cardPriceCents = ds.cardPriceCents,
+                        maxCardsPerPlayer = ds.maxCardsPerPlayer,
+                        drawnKeys = emptyList(),
+                        showQrLobby = s.showQrLobby,
+                        playAlongEnabled = s.playAlongEnabled,
+                        autoDrawSeconds = s.autoDrawSeconds,
+                        hasFreeSpace = enabled
+                    )
+                }.onSuccess { updated ->
+                    _ui.update { if (it.activeSession?.code == sess.code) it.copy(activeSession = updated, sessionHasFreeSpace = updated.hasFreeSpace) else it }
+                    pushFullCastSync()
+                }
+            }
+        } else {
+            pushFullCastSync()
+        }
+    }
+
     fun verifyCard(rawSeed: String) {
         val lib = _ui.value.selectedLibrary ?: return
+        val parsedSeed = rawSeed.filter { it.isDigit() }.toLongOrNull()
+        val isPaperSeed = parsedSeed != null && parsedSeed in lib.paperSeeds.toSet() &&
+            _ui.value.sessionIssuedSeeds[parsedSeed.toString()]?.source != "mobile"
+        val effectiveFreeSpace = if (isPaperSeed && parsedSeed != null) {
+            lib.paperSeedHasFreeSpace(parsedSeed) ?: _ui.value.sessionHasFreeSpace
+        } else {
+            _ui.value.sessionHasFreeSpace
+        }
         runCatching {
             BingoPrng.verifyCardBingo(
                 items = lib.items,
                 rawSeed = rawSeed,
                 drawnKeys = _ui.value.drawnKeys.toSet(),
-                freeSpace = lib.hasFreeSpace,
+                freeSpace = effectiveFreeSpace,
                 paperSeeds = lib.paperSeeds.toSet(),
                 sessionSeeds = _ui.value.sessionIssuedSeeds
             )
@@ -1574,7 +1627,7 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
     // ==================== PHONE GAME CODE & QR ====================
     fun publishGameCode(forceNewCode: Boolean) {
         val lib = _ui.value.selectedLibrary ?: return
-        val needed = if (lib.hasFreeSpace) 24 else 25
+        val needed = if (_ui.value.sessionHasFreeSpace) 24 else 25
         if (lib.items.size < needed) {
             showToast("Library needs at least $needed items before publishing a Game Code.")
             return
@@ -1596,7 +1649,8 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                     drawnKeys = if (forceNewCode) emptyList() else _ui.value.drawnKeys,
                     showQrLobby = _ui.value.showQrLobby,
                     playAlongEnabled = playAlong,
-                    autoDrawSeconds = _ui.value.autoDrawSeconds
+                    autoDrawSeconds = _ui.value.autoDrawSeconds,
+                    hasFreeSpace = _ui.value.sessionHasFreeSpace
                 )
             }.onSuccess { session ->
                 if (forceNewCode) {
@@ -1739,7 +1793,8 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                 showQrLobby = s.showQrLobby,
                 roundSummary = summary,
                 autoDrawTimer = currentAutoDrawTimerPayload(),
-                pauseState = PauseStatePayload(paused = s.gamePaused, showOverlay = s.pauseOverlayVisible)
+                pauseState = PauseStatePayload(paused = s.gamePaused, showOverlay = s.pauseOverlayVisible),
+                hasFreeSpace = s.sessionHasFreeSpace
             )
         } else {
             castManager.sendStandby()

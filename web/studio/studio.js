@@ -87,6 +87,8 @@
     activeSession: null,
     sessionIssuedSeeds: {},
     sessionSeedCounts: { paper: 0, mobile: 0, total: 0 },
+    sessionHasFreeSpace: true,
+    pdfIncludeFreeSpace: true,
     showQrLobby: true,
     lobbyPlayers: [],
     lastLobbyPlayersSig: '',
@@ -406,6 +408,19 @@
     if (state.user) sync.send('PING', { ts: Date.now() });
   }, 3000);
 
+  function getEffectiveSessionFreeSpace(lib) {
+    if (!lib) return true;
+    const itemCount = (lib.items || []).length;
+    if (itemCount < 25) return true;
+    if (state.activeSession && Number(state.activeSession.libraryId) === Number(lib.id) && typeof state.activeSession.hasFreeSpace === 'boolean') {
+      return state.activeSession.hasFreeSpace;
+    }
+    if (typeof state.sessionHasFreeSpace === 'boolean') {
+      return state.sessionHasFreeSpace;
+    }
+    return Boolean(lib.hasFreeSpace);
+  }
+
   function buildDisplayPayload() {
     const lib = getActiveLib();
     const items = lib ? (lib.items || []) : [];
@@ -435,7 +450,7 @@
       joinUrlShort: activeCode ? buildJoinUrlShort() : null,
       showQrLobby: effectiveShowQrLobby(),
       players: Array.isArray(state.lobbyPlayers) ? state.lobbyPlayers : [],
-      freeSpace: lib ? Boolean(lib.hasFreeSpace) : true,
+      freeSpace: getEffectiveSessionFreeSpace(lib),
       currentItem: current ? {
         key: currentKey,
         number: current.number,
@@ -489,7 +504,7 @@
 
     return {
       libraryName: lib ? lib.name : 'BINGO STUDIO',
-      hasFreeSpace: lib ? Boolean(lib.hasFreeSpace) : true,
+      hasFreeSpace: getEffectiveSessionFreeSpace(lib),
       columnLabels: getResolvedColLabels(lib),
       columnFullNames: getResolvedColFullNames(lib),
       columnColors: getResolvedColColors(lib),
@@ -1006,6 +1021,7 @@
     $('btnPerPage1').classList.toggle('active', cpp === 1);
     $('btnPerPage2').classList.toggle('active', cpp === 2);
     updatePaperSeedIndicators();
+    renderPdfFreeSpaceControls(lib);
   }
 
   async function renderDesignerPreview() {
@@ -1053,6 +1069,29 @@
     await Renderer.renderCard(ctx, card, t, 0, 0, canvas.width, canvas.height, { showDesignGuides: false });
   }
 
+  function renderPdfFreeSpaceControls(lib) {
+    const chk = $('pdfIncludeFreeSpace');
+    const note = $('pdfFreeSpaceNote');
+    if (!chk) return;
+    const itemCount = lib ? (lib.items || []).length : 0;
+    if (itemCount < 25) {
+      state.pdfIncludeFreeSpace = true;
+      chk.checked = true;
+      chk.disabled = true;
+      if (note) {
+        note.style.display = 'block';
+        note.textContent = 'Add at least 25 items to print without a FREE space.';
+      }
+    } else {
+      chk.disabled = false;
+      chk.checked = Boolean(state.pdfIncludeFreeSpace);
+      if (note) {
+        note.style.display = 'none';
+        note.textContent = '';
+      }
+    }
+  }
+
   async function handleGeneratePdf() {
     if (!isProUser()) {
       openProUpgradeModal();
@@ -1066,30 +1105,33 @@
       column: it.column,
       imageDataUrl: resolveAssetUrl(it.imageRef || '')
     }));
-    const needed = lib.hasFreeSpace ? 24 : 25;
+    const includeFreeSpace = items.length < 25 ? true : Boolean($('pdfIncludeFreeSpace') ? $('pdfIncludeFreeSpace').checked : state.pdfIncludeFreeSpace);
+    const needed = includeFreeSpace ? 24 : 25;
     if (items.length < needed) {
       toast('Library needs at least ' + needed + ' items before generating a PDF.', 'err');
       return;
     }
-    const val = Core.validateColumnCounts(items, lib.hasFreeSpace);
+    const val = Core.validateColumnCounts(items, includeFreeSpace);
     if (!val.valid) {
       toast('Column minimum not met — ensure at least 5 items per column (4 in middle column with FREE space).', 'err');
       return;
     }
 
     const t = getEffectiveTemplate(lib);
+    t.freeSpace = includeFreeSpace;
     const cardCount = Math.max(1, Math.min(500, parseInt($('pdfCardCount').value, 10) || 20));
     t.cardCount = cardCount;
+    const freeLabel = includeFreeSpace ? 'With FREE Space' : 'No FREE Space';
 
     const btn = $('btnGeneratePdf');
     btn.disabled = true;
     $('pdfProgressWrap').style.display = 'block';
     $('pdfProgressFill').style.width = '5%';
-    $('pdfProgressText').textContent = 'Generating ' + cardCount + ' unique cards…';
+    $('pdfProgressText').textContent = 'Generating ' + cardCount + ' unique cards (' + freeLabel + ')…';
 
     try {
       const cards = Core.generateUniqueCardBatch(items, cardCount, {
-        freeSpace: Boolean(lib.hasFreeSpace),
+        freeSpace: includeFreeSpace,
         freeText: t.freeText || 'FREE'
       });
       const seeds = cards.map((c) => c.seed);
@@ -1100,7 +1142,8 @@
         $('pdfProgressText').textContent = msg || ('Rendering page ' + done + ' of ' + total + '…');
       });
 
-      const filename = (lib.slug || 'bingo') + '-' + cardCount + 'cards.pdf';
+      const freeSlug = includeFreeSpace ? 'with-free-space' : 'no-free-space';
+      const filename = (lib.slug || 'bingo') + '-' + freeSlug + '-' + cardCount + '-cards.pdf';
       const url = URL.createObjectURL(res.blob);
       const a = document.createElement('a');
       a.href = url;
@@ -1113,17 +1156,18 @@
       state.lastGeneratedSeeds = seeds;
       $('btnDownloadSeeds').style.display = 'inline-flex';
       $('pdfProgressFill').style.width = '100%';
-      $('pdfProgressText').textContent = 'Registering ' + seeds.length + ' paper seeds…';
+      $('pdfProgressText').textContent = 'Registering ' + seeds.length + ' paper seeds (' + freeLabel + ')…';
 
       const regRes = await Api.request('/libraries/paper-seeds/register', {
         method: 'POST',
-        body: { libraryId: lib.id, seeds: seeds, batchLabel: filename }
+        body: { libraryId: lib.id, seeds: seeds, batchLabel: filename, hasFreeSpace: includeFreeSpace }
       });
       lib.paperSeeds = regRes.paperSeeds || [];
+      lib.paperSeedMeta = regRes.paperSeedMeta || lib.paperSeedMeta || {};
       lib.paperSeedCount = lib.paperSeeds.length;
       updatePaperSeedIndicators();
-      $('pdfProgressText').textContent = 'Done! Downloaded ' + filename + ' & registered ' + seeds.length + ' paper seeds.';
-      toast('Generated ' + cardCount + ' cards (' + res.pageCount + ' pages) & registered paper seeds!', 'ok');
+      $('pdfProgressText').textContent = 'Done! Downloaded ' + filename + ' (' + freeLabel + ') & registered ' + seeds.length + ' paper seeds.';
+      toast('Generated ' + cardCount + ' cards (' + freeLabel + ', ' + res.pageCount + ' pages) & registered paper seeds!', 'ok');
     } catch (err) {
       toast('PDF generation failed: ' + err.message, 'err');
     } finally {
@@ -1147,7 +1191,25 @@
     const current = drawnCount > 0 ? drawnItems[drawnCount - 1] : null;
     const currentKey = current ? Core.getItemKey(current) : null;
 
-    $('callerFreeBadge').textContent = lib && !lib.hasFreeSpace ? 'No FREE Space' : 'FREE Space On';
+    const effectiveFree = getEffectiveSessionFreeSpace(lib);
+    $('callerFreeBadge').textContent = effectiveFree ? 'FREE Space On' : 'No FREE Space';
+    const chkCallerFree = $('chkCallerFreeSpace');
+    const noteCallerFree = $('callerFreeSpaceNote');
+    const mobileCount = Number((state.sessionSeedCounts && state.sessionSeedCounts.mobile) || 0);
+    if (chkCallerFree) {
+      chkCallerFree.checked = effectiveFree;
+      if (total < 25) {
+        chkCallerFree.disabled = true;
+        if (noteCallerFree) noteCallerFree.textContent = 'Add at least 25 items to play without a FREE space.';
+      } else if (drawnCount > 0 || mobileCount > 0) {
+        chkCallerFree.disabled = true;
+        if (noteCallerFree) noteCallerFree.textContent = 'Locked once players join or the round starts.';
+      } else {
+        chkCallerFree.disabled = false;
+        if (noteCallerFree) noteCallerFree.textContent = '';
+      }
+    }
+    renderPdfFreeSpaceControls(lib);
     $('statDrawn').textContent = String(drawnCount);
     $('statRemaining').textContent = String(remaining);
     $('statTotal').textContent = String(total);
@@ -1455,6 +1517,9 @@
       }
     }
     state.activeSession = sessionObj;
+    state.sessionHasFreeSpace = typeof sessionObj.hasFreeSpace === 'boolean'
+      ? sessionObj.hasFreeSpace
+      : getEffectiveSessionFreeSpace(getActiveLib());
     state.drawnKeys = Array.isArray(sessionObj.drawnKeys) ? sessionObj.drawnKeys.slice() : [];
     state.sessionSeedCounts = sessionObj.seedCounts || { paper: 0, mobile: 0, total: 0 };
     saveLocalStudioState();
@@ -1628,11 +1693,12 @@
     const lib = getActiveLib();
     if (!lib) return toast('Select or create a library first.', 'err');
     const items = lib.items || [];
-    const needed = lib.hasFreeSpace ? 24 : 25;
+    const sessionFree = getEffectiveSessionFreeSpace(lib);
+    const needed = sessionFree ? 24 : 25;
     if (items.length < needed) {
       return toast('Library needs at least ' + needed + ' items before publishing a Game Code.', 'err');
     }
-    const val = Core.validateColumnCounts(items, Boolean(lib.hasFreeSpace));
+    const val = Core.validateColumnCounts(items, sessionFree);
     if (!val.valid) {
       return toast('Each column needs at least 5 items (4 in middle with FREE space) before publishing.', 'err');
     }
@@ -1663,6 +1729,7 @@
           code: (!o.forceNewCode && prevSession) ? prevSession.code : null,
           oldCode: (o.forceNewCode && prevSession) ? prevSession.code : null,
           forceNewCode: Boolean(o.forceNewCode),
+          hasFreeSpace: sessionFree,
           cardPriceCents: pricing.cardPriceCents,
           maxCardsPerPlayer: pricing.maxCardsPerPlayer,
           drawnKeys: o.forceNewCode ? [] : state.drawnKeys,
@@ -1825,8 +1892,13 @@
       ? (sessionSeedsMap[String(seed)].source === 'mobile' ? 'Phone Card' : 'Paper Card')
       : (paperSet.has(seed) ? 'Paper Card' : null);
 
+    const paperMeta = (lib && lib.paperSeedMeta) || {};
+    const seedMetaEntry = paperMeta[String(seed)];
+    const verifyFreeSpace = (seedSource === 'Paper Card' && seedMetaEntry && typeof seedMetaEntry.hasFreeSpace === 'boolean')
+      ? seedMetaEntry.hasFreeSpace
+      : getEffectiveSessionFreeSpace(lib);
     const check = Core.verifyCardBingo(items, seed, new Set(state.drawnKeys), {
-      freeSpace: Boolean(lib.hasFreeSpace),
+      freeSpace: verifyFreeSpace,
       freeText: (lib.template && lib.template.freeText) || 'FREE'
     });
     const card = check.card;
@@ -1948,7 +2020,6 @@
     const isDraft = packSummary.isPublished === false;
     $('importPackTitle').textContent = 'Import "' + packSummary.name + '"' + (isDraft ? ' (Unpublished)' : '');
     $('importPackName').value = packSummary.name;
-    $('importPackFree').checked = true;
     const thSel = $('importPackTheme');
     thSel.innerHTML = '';
     Themes.getThemes().forEach((th) => {
@@ -2675,6 +2746,9 @@
     state.drawnKeys = (state.activeLibId && savedLocal.drawsByLib && Array.isArray(savedLocal.drawsByLib[String(state.activeLibId)]))
       ? savedLocal.drawsByLib[String(state.activeLibId)].slice()
       : [];
+    const nextLib = getActiveLib();
+    state.sessionHasFreeSpace = nextLib ? Boolean(nextLib.hasFreeSpace) : true;
+    state.pdfIncludeFreeSpace = nextLib ? Boolean(nextLib.hasFreeSpace) : true;
     saveLocalStudioState();
     renderLibraryTab();
     syncDesignerControls();
@@ -2776,7 +2850,7 @@
         body: {
           packId: parseInt($('importPackId').value, 10),
           name: $('importPackName').value.trim(),
-          hasFreeSpace: $('importPackFree').checked,
+          hasFreeSpace: true,
           themeId: $('importPackTheme').value
         }
       });
@@ -3433,6 +3507,59 @@
     renderDesignerPreview();
   });
   $('btnGeneratePdf').addEventListener('click', handleGeneratePdf);
+  if ($('pdfIncludeFreeSpace')) {
+    $('pdfIncludeFreeSpace').addEventListener('change', () => {
+      const lib = getActiveLib();
+      const itemCount = lib ? (lib.items || []).length : 0;
+      if (itemCount < 25) {
+        $('pdfIncludeFreeSpace').checked = true;
+        state.pdfIncludeFreeSpace = true;
+        return;
+      }
+      state.pdfIncludeFreeSpace = Boolean($('pdfIncludeFreeSpace').checked);
+      renderPdfFreeSpaceControls(lib);
+    });
+  }
+  if ($('chkCallerFreeSpace')) {
+    $('chkCallerFreeSpace').addEventListener('change', async () => {
+      const lib = getActiveLib();
+      if (!lib) return;
+      const itemCount = (lib.items || []).length;
+      const mobileCount = Number((state.sessionSeedCounts && state.sessionSeedCounts.mobile) || 0);
+      if (itemCount < 25 || state.drawnKeys.length > 0 || mobileCount > 0) {
+        renderCallerTab();
+        return;
+      }
+      const next = Boolean($('chkCallerFreeSpace').checked);
+      state.sessionHasFreeSpace = next;
+      if (state.activeSession && Number(state.activeSession.libraryId) === Number(lib.id)) {
+        state.activeSession.hasFreeSpace = next;
+        try {
+          const pricing = readPricingInputs(true);
+          const res = await Api.request('/sessions/publish', {
+            method: 'POST',
+            body: {
+              libraryId: lib.id,
+              code: state.activeSession.code,
+              forceNewCode: false,
+              hasFreeSpace: next,
+              cardPriceCents: pricing.cardPriceCents,
+              maxCardsPerPlayer: pricing.maxCardsPerPlayer,
+              drawnKeys: [],
+              started: false
+            }
+          });
+          if (res && res.session) {
+            state.activeSession = res.session;
+          }
+        } catch (err) {
+          toast('Could not update FREE space setting: ' + err.message, 'err');
+        }
+      }
+      renderCallerTab();
+      broadcastDisplayState();
+    });
+  }
   $('btnDownloadSeeds').addEventListener('click', () => {
     const lib = getActiveLib();
     const seeds = state.lastGeneratedSeeds.length ? state.lastGeneratedSeeds : ((lib && lib.paperSeeds) || []);

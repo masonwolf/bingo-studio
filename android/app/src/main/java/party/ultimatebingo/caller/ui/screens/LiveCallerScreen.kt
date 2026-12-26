@@ -133,6 +133,7 @@ fun LiveCallerScreen(
     onUpdateDisplaySettings: ((DisplaySettings) -> DisplaySettings) -> Unit,
     onUpdateGamePricing: (Int, Int) -> Unit,
     onSetPlayAlongEnabled: (Boolean) -> Unit,
+    onSetSessionHasFreeSpace: (Boolean) -> Unit = {},
     onSetTimedDrawsEnabled: (Boolean) -> Unit,
     onSetHostPlayerName: (String) -> Unit,
     onSetAutoDrawSeconds: (Int) -> Unit,
@@ -176,7 +177,7 @@ fun LiveCallerScreen(
     val currentKey = currentItem?.let { BingoPrng.getItemKey(it) }
     val calledSet = remember(ui.drawnKeys) { ui.drawnKeys.toSet() }
     val remaining = (lib.items.size - drawnItems.size).coerceAtLeast(0)
-    val minDrawsForBingo = if (lib.hasFreeSpace) 4 else 5
+    val minDrawsForBingo = if (ui.sessionHasFreeSpace) 4 else 5
 
     if (ui.isPlayAlongPlaying) {
         PlayAlongPlayerView(
@@ -184,7 +185,7 @@ fun LiveCallerScreen(
             cast = cast,
             libName = lib.name,
             libItems = lib.items,
-            hasFreeSpace = lib.hasFreeSpace,
+            hasFreeSpace = ui.sessionHasFreeSpace,
             colShort = colShort,
             colColors = colColors,
             drawnCount = drawnItems.size,
@@ -475,7 +476,7 @@ fun LiveCallerScreen(
                                 .padding(horizontal = 10.dp, vertical = 3.dp)
                         ) {
                             Text(
-                                if (lib.hasFreeSpace) "FREE Space On" else "No FREE Space",
+                                if (ui.sessionHasFreeSpace) "FREE Space On" else "No FREE Space",
                                 fontSize = 11.5.sp,
                                 color = BingoColors.Muted,
                                 fontWeight = FontWeight.Bold
@@ -1652,6 +1653,32 @@ fun LiveCallerScreen(
                         checked = ui.playAlongEnabled,
                         onCheckedChange = onSetPlayAlongEnabled,
                         enabled = (playAlongEligible && (ui.hostPlayerName.isNotBlank() || alreadySeatedAsHost)) || ui.playAlongEnabled
+                    )
+                }
+
+                val hasEnoughForNoFree = lib.items.size >= 25
+                val freeSpaceLocked = !hasEnoughForNoFree || drawnItems.isNotEmpty() || ui.sessionSeedCounts.mobile > 0
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "Include FREE Space",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp
+                        )
+                        if (!hasEnoughForNoFree) {
+                            Text("Add at least 25 items to play without a FREE space.", fontSize = 12.sp, color = BingoColors.Muted)
+                        } else if (drawnItems.isNotEmpty() || ui.sessionSeedCounts.mobile > 0) {
+                            Text("Locked once players join or the round starts.", fontSize = 12.sp, color = BingoColors.Muted)
+                        }
+                    }
+                    Switch(
+                        checked = ui.sessionHasFreeSpace,
+                        onCheckedChange = onSetSessionHasFreeSpace,
+                        enabled = !freeSpaceLocked
                     )
                 }
 

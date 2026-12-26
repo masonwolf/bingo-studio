@@ -384,10 +384,9 @@ fun LibraryPickerScreen(
         }
     }
 
-    // Import Pack Dialog (User chooses hasFreeSpace!)
+    // Import Pack Dialog (Creates one clean library; FREE space is toggled per game/PDF)
     pendingImportPack?.let { pack ->
         var customName by remember(pack.id) { mutableStateOf(pack.name) }
-        var hasFree by remember(pack.id) { mutableStateOf(true) }
         AlertDialog(
             onDismissRequest = { pendingImportPack = null },
             title = { Text("Import \"${pack.name}\"") },
@@ -400,18 +399,16 @@ fun LibraryPickerScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.clickable { hasFree = !hasFree }
-                    ) {
-                        Checkbox(checked = hasFree, onCheckedChange = { hasFree = it })
-                        Text("Include FREE Center Space (24 labels + FREE)", fontSize = 13.sp)
-                    }
+                    Text(
+                        "You can toggle FREE Space on or off before each game or PDF print.",
+                        fontSize = 12.sp,
+                        color = BingoColors.Muted
+                    )
                 }
             },
             confirmButton = {
                 Button(onClick = {
-                    onImportPack(pack, customName, hasFree)
+                    onImportPack(pack, customName, true)
                     pendingImportPack = null
                 }) { Text("Import") }
             },

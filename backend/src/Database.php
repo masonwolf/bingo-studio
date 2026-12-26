@@ -303,6 +303,42 @@ final class Database
     }
 
     /**
+     * Idempotently applies Migration 007 (per-session game_sessions.has_free_space nullable override
+     * and per-paper-seed library_paper_seeds.has_free_space) and ensures schema_version = '7'.
+     */
+    public static function ensureFreeSpaceToggleSchema(PDO $pdo): bool
+    {
+        $sessCols = [];
+        foreach ($pdo->query('SHOW COLUMNS FROM game_sessions')->fetchAll() as $c) {
+            if (isset($c['Field'])) {
+                $sessCols[(string)$c['Field']] = true;
+            }
+        }
+        if (!isset($sessCols['has_free_space'])) {
+            $pdo->exec('ALTER TABLE game_sessions ADD COLUMN has_free_space TINYINT(1) NULL DEFAULT NULL AFTER play_along_enabled');
+        }
+
+        $seedCols = [];
+        foreach ($pdo->query('SHOW COLUMNS FROM library_paper_seeds')->fetchAll() as $c) {
+            if (isset($c['Field'])) {
+                $seedCols[(string)$c['Field']] = true;
+            }
+        }
+        if (!isset($seedCols['has_free_space'])) {
+            $pdo->exec('ALTER TABLE library_paper_seeds ADD COLUMN has_free_space TINYINT(1) NOT NULL DEFAULT 1 AFTER batch_label');
+        }
+
+        $stmt = $pdo->prepare(
+            "INSERT INTO site_settings (setting_key, setting_value, is_secret)
+             VALUES ('schema_version', '7', 0)
+             ON DUPLICATE KEY UPDATE setting_value = '7'"
+        );
+        $stmt->execute();
+
+        return true;
+    }
+
+    /**
      * Fast-path idempotent schema bootstrapper.
      * Normal requests do at most 1 tiny PK lookup on site_settings('schema_version').
      */
@@ -314,7 +350,7 @@ final class Database
 
         try {
             $ver = $pdo->query("SELECT setting_value FROM site_settings WHERE setting_key = 'schema_version' LIMIT 1")->fetchColumn();
-            if ($ver === '6') {
+            if ($ver === '7') {
                 self::$schemaEnsured = true;
                 return true;
             }
@@ -327,6 +363,7 @@ final class Database
         self::ensureAdminAndSettingsSchema($pdo);
         self::ensureCatalogTiersSchema($pdo);
         self::ensureTotpSchema($pdo);
+        self::ensureFreeSpaceToggleSchema($pdo);
         self::$schemaEnsured = true;
         return true;
     }

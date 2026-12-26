@@ -240,7 +240,8 @@ class BingoApiClient(private val tokenStore: TokenStore) {
         drawnKeys: List<String>,
         showQrLobby: Boolean = true,
         playAlongEnabled: Boolean = false,
-        autoDrawSeconds: Int? = null
+        autoDrawSeconds: Int? = null,
+        hasFreeSpace: Boolean? = null
     ): GameSession {
         val body = buildJsonObject {
             put("libraryId", libraryId)
@@ -252,6 +253,7 @@ class BingoApiClient(private val tokenStore: TokenStore) {
             put("showQrLobby", showQrLobby)
             put("playAlongEnabled", playAlongEnabled)
             if (autoDrawSeconds != null) put("autoDrawSeconds", autoDrawSeconds)
+            if (hasFreeSpace != null) put("hasFreeSpace", hasFreeSpace)
             put("started", !forceNewCode && drawnKeys.isNotEmpty())
             put("drawnKeys", buildJsonArray {
                 if (!forceNewCode) drawnKeys.forEach { add(JsonPrimitive(it)) }

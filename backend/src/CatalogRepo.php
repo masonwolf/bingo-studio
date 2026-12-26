@@ -662,7 +662,7 @@ final class CatalogRepo
      * @param array<string, mixed> $user
      * @return array<string, mixed>
      */
-    public static function importToUserLibrary(PDO $pdo, array $user, int $packId, bool $hasFreeSpace, ?string $customName = null, ?string $themeId = null): array
+    public static function importToUserLibrary(PDO $pdo, array $user, int $packId, bool $hasFreeSpace = true, ?string $customName = null, ?string $themeId = null): array
     {
         $userId = (int)$user['id'];
         $isAdmin = Auth::isAdmin($user);

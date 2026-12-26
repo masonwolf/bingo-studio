@@ -507,12 +507,14 @@ try {
         if ($libId <= 0) {
             Http::json(400, ['ok' => false, 'error' => 'Valid libraryId is required.']);
         }
+        $hasFreeSpace = array_key_exists('hasFreeSpace', $body) ? (bool)$body['hasFreeSpace'] : true;
         $res = LibraryRepo::registerPaperSeeds(
             $pdo,
             (int)$user['id'],
             $libId,
             $seeds,
-            isset($body['batchLabel']) ? (string)$body['batchLabel'] : null
+            isset($body['batchLabel']) ? (string)$body['batchLabel'] : null,
+            $hasFreeSpace
         );
         SessionRepo::syncPaperSeedsToActiveSessions($pdo, (int)$user['id'], $libId, $res['paperSeeds']);
         Http::json(200, array_merge(['ok' => true], $res));

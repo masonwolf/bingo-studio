@@ -79,6 +79,27 @@ final class SessionRepo
         return $hasFreeSpace ? 4 : 5;
     }
 
+    /**
+     * Resolves effective hasFreeSpace for a game session row:
+     * uses game_sessions.has_free_space when explicitly set (non-null),
+     * otherwise falls back to libraries.has_free_space for backwards compatibility.
+     *
+     * @param array<string, mixed> $row
+     */
+    private static function resolveHasFreeSpace(array $row): bool
+    {
+        if (array_key_exists('session_has_free_space', $row) && $row['session_has_free_space'] !== null) {
+            return !empty($row['session_has_free_space']);
+        }
+        if (array_key_exists('library_has_free_space', $row) && $row['library_has_free_space'] !== null) {
+            return !empty($row['library_has_free_space']);
+        }
+        if (array_key_exists('has_free_space', $row) && $row['has_free_space'] !== null) {
+            return !empty($row['has_free_space']);
+        }
+        return true;
+    }
+
     private static function countDrawnKeys(?string $drawnJson): int
     {
         if (empty($drawnJson)) {
@@ -476,12 +497,13 @@ final class SessionRepo
             }
         }
         $counts = self::getSeedCounts($pdo, (int)$row['id']);
-        $hasFreeSpace = array_key_exists('has_free_space', $row) ? !empty($row['has_free_space']) : true;
+        $hasFreeSpace = self::resolveHasFreeSpace($row);
         return [
             'id' => (int)$row['id'],
             'code' => (string)$row['code'],
             'libraryId' => (int)$row['library_id'],
             'libraryName' => (string)($row['library_name'] ?? 'Custom Bingo'),
+            'hasFreeSpace' => $hasFreeSpace,
             'started' => !empty($row['started']) || count($drawn) > 0,
             'roundNumber' => max(1, (int)($row['round_number'] ?? 1)),
             'drawnKeys' => $drawn,
@@ -508,7 +530,7 @@ final class SessionRepo
     {
         self::pruneExpired($pdo);
         $sql = "
-            SELECT gs.*, l.name AS library_name, l.has_free_space
+            SELECT gs.*, l.name AS library_name, gs.has_free_space AS session_has_free_space, l.has_free_space AS library_has_free_space
             FROM game_sessions gs
             INNER JOIN libraries l ON l.id = gs.library_id
             WHERE gs.host_user_id = :uid AND gs.status = 'active' AND gs.expires_at > UTC_TIMESTAMP()
@@ -549,8 +571,15 @@ final class SessionRepo
         if ($lib === null) {
             Http::json(404, ['ok' => false, 'error' => 'Library not found.']);
         }
-        $needed = $lib['hasFreeSpace'] ? 24 : 25;
-        if (count($lib['items']) < $needed) {
+        $itemCount = count($lib['items']);
+        $hasFreeSpace = array_key_exists('hasFreeSpace', $body)
+            ? (bool)$body['hasFreeSpace']
+            : !empty($lib['hasFreeSpace']);
+        if ($itemCount < 25) {
+            $hasFreeSpace = true;
+        }
+        $needed = $hasFreeSpace ? 24 : 25;
+        if ($itemCount < $needed) {
             Http::json(400, ['ok' => false, 'error' => 'Library needs at least ' . $needed . ' items before publishing a Game Code.']);
         }
 
@@ -601,6 +630,14 @@ final class SessionRepo
             if ($existing !== null) {
                 $sessionId = (int)$existing['id'];
                 $code = (string)$existing['code'];
+                $existingDrawnCount = self::countDrawnKeys(is_string($existing['drawn_keys_json'] ?? null) ? $existing['drawn_keys_json'] : null);
+                $existingSeedCounts = self::getSeedCounts($pdo, $sessionId);
+                $effectiveFreeSpace = $hasFreeSpace;
+                if ($existingDrawnCount > 0 || $existingSeedCounts['mobile'] > 0) {
+                    $effectiveFreeSpace = ($existing['has_free_space'] !== null)
+                        ? !empty($existing['has_free_space'])
+                        : !empty($lib['hasFreeSpace']);
+                }
                 $upd = $pdo->prepare(
                     "UPDATE game_sessions
                      SET library_id = :lid,
@@ -609,6 +646,7 @@ final class SessionRepo
                          drawn_keys_json = :dk,
                          card_price_cents = :price,
                          max_cards_per_player = :maxc,
+                         has_free_space = :free,
                          status = 'active',
                          expires_at = UTC_TIMESTAMP() + INTERVAL " . self::SESSION_TTL_HOURS . " HOUR
                      WHERE id = :id"
@@ -620,15 +658,16 @@ final class SessionRepo
                     ':dk' => $drawnJson,
                     ':price' => $priceCents,
                     ':maxc' => $maxCards,
+                    ':free' => $effectiveFreeSpace ? 1 : 0,
                     ':id' => $sessionId,
                 ]);
             } else {
                 $code = self::generateUniqueCode($pdo);
                 $ins = $pdo->prepare(
                     "INSERT INTO game_sessions
-                        (code, host_user_id, library_id, started, started_at, drawn_keys_json, card_price_cents, max_cards_per_player, status, expires_at)
+                        (code, host_user_id, library_id, started, started_at, drawn_keys_json, card_price_cents, max_cards_per_player, has_free_space, status, expires_at)
                      VALUES
-                        (:code, :uid, :lid, :st, CASE WHEN :st2 = 1 THEN UTC_TIMESTAMP() ELSE NULL END, :dk, :price, :maxc, 'active', UTC_TIMESTAMP() + INTERVAL " . self::SESSION_TTL_HOURS . " HOUR)"
+                        (:code, :uid, :lid, :st, CASE WHEN :st2 = 1 THEN UTC_TIMESTAMP() ELSE NULL END, :dk, :price, :maxc, :free, 'active', UTC_TIMESTAMP() + INTERVAL " . self::SESSION_TTL_HOURS . " HOUR)"
                 );
                 $ins->execute([
                     ':code' => $code,
@@ -639,6 +678,7 @@ final class SessionRepo
                     ':dk' => $drawnJson,
                     ':price' => $priceCents,
                     ':maxc' => $maxCards,
+                    ':free' => $hasFreeSpace ? 1 : 0,
                 ]);
                 $sessionId = (int)$pdo->lastInsertId();
             }
@@ -665,7 +705,7 @@ final class SessionRepo
         }
 
         $selFinal = $pdo->prepare(
-            'SELECT gs.*, l.name AS library_name, l.has_free_space FROM game_sessions gs INNER JOIN libraries l ON l.id = gs.library_id WHERE gs.id = :id LIMIT 1'
+            'SELECT gs.*, l.name AS library_name, gs.has_free_space AS session_has_free_space, l.has_free_space AS library_has_free_space FROM game_sessions gs INNER JOIN libraries l ON l.id = gs.library_id WHERE gs.id = :id LIMIT 1'
         );
         $selFinal->execute([':id' => $sessionId]);
         $finalRow = $selFinal->fetch();
@@ -711,7 +751,7 @@ final class SessionRepo
             ':uid' => $hostUserId,
         ]);
         $selMeta = $pdo->prepare(
-            "SELECT gs.round_number, gs.card_price_cents, l.has_free_space
+            "SELECT gs.round_number, gs.card_price_cents, gs.has_free_space AS session_has_free_space, l.has_free_space AS library_has_free_space
              FROM game_sessions gs
              INNER JOIN libraries l ON l.id = gs.library_id
              WHERE gs.code = :c AND gs.host_user_id = :uid AND gs.status = 'active'
@@ -723,7 +763,7 @@ final class SessionRepo
             Http::json(404, ['ok' => false, 'error' => 'Active game session not found.']);
         }
         $roundNumber = max(1, (int)($meta['round_number'] ?? 1));
-        $minDraws = self::minDrawsForFreeSpace(!empty($meta['has_free_space']));
+        $minDraws = self::minDrawsForFreeSpace(self::resolveHasFreeSpace($meta));
         $priceCents = max(0, (int)($meta['card_price_cents'] ?? 0));
         self::writeLiveHeartbeat($code, count($cleanKeys), $minDraws, $roundNumber, $priceCents, 'active');
         return [
@@ -842,7 +882,7 @@ final class SessionRepo
         }
         $stmt = $pdo->prepare(
             "SELECT gs.code, gs.started, gs.drawn_keys_json, gs.round_number, gs.card_price_cents, gs.max_cards_per_player,
-                    l.name AS library_name, l.has_free_space
+                    gs.has_free_space AS session_has_free_space, l.name AS library_name, l.has_free_space AS library_has_free_space
              FROM game_sessions gs
              INNER JOIN libraries l ON l.id = gs.library_id
              WHERE gs.code = :c AND gs.status = 'active' AND gs.expires_at > UTC_TIMESTAMP()
@@ -854,11 +894,13 @@ final class SessionRepo
             Http::json(404, ['ok' => false, 'error' => 'Game code "' . $code . '" was not found. Double-check the code with the caller.']);
         }
         $drawnCount = self::countDrawnKeys(is_string($row['drawn_keys_json'] ?? null) ? $row['drawn_keys_json'] : null);
-        $minDraws = self::minDrawsForFreeSpace(!empty($row['has_free_space']));
+        $effectiveFreeSpace = self::resolveHasFreeSpace($row);
+        $minDraws = self::minDrawsForFreeSpace($effectiveFreeSpace);
         return [
             'code' => (string)$row['code'],
             'libraryName' => (string)$row['library_name'],
             'gameTitle' => (string)$row['library_name'],
+            'hasFreeSpace' => $effectiveFreeSpace,
             'started' => !empty($row['started']) || $drawnCount > 0,
             'roundNumber' => max(1, (int)($row['round_number'] ?? 1)),
             'drawnCount' => $drawnCount,
@@ -893,7 +935,7 @@ final class SessionRepo
         $pdo->beginTransaction();
         try {
             $stmt = $pdo->prepare(
-                "SELECT gs.*, l.name AS library_name, l.has_free_space, l.columns_json, l.template_json
+                "SELECT gs.*, l.name AS library_name, gs.has_free_space AS session_has_free_space, l.has_free_space AS library_has_free_space, l.columns_json, l.template_json
                  FROM game_sessions gs
                  INNER JOIN libraries l ON l.id = gs.library_id
                  WHERE gs.code = :c AND gs.status = 'active' AND gs.expires_at > UTC_TIMESTAMP()
@@ -912,7 +954,8 @@ final class SessionRepo
             $maxCards = max(1, min(20, (int)$row['max_cards_per_player']));
             $roundNumber = max(1, (int)($row['round_number'] ?? 1));
             $drawnCount = self::countDrawnKeys(is_string($row['drawn_keys_json'] ?? null) ? $row['drawn_keys_json'] : null);
-            $minDraws = self::minDrawsForFreeSpace(!empty($row['has_free_space']));
+            $effectiveFreeSpace = self::resolveHasFreeSpace($row);
+            $minDraws = self::minDrawsForFreeSpace($effectiveFreeSpace);
             $started = !empty($row['started']) || $drawnCount > 0;
 
             // Look up existing player row (if token matches)
@@ -1112,7 +1155,7 @@ final class SessionRepo
             $cols = LibraryValidation::normalizeColumns(is_array($colsRaw) ? $colsRaw : null);
             $tplRaw = !empty($row['template_json']) && is_string($row['template_json']) ? json_decode($row['template_json'], true) : [];
             $tpl = is_array($tplRaw) ? $tplRaw : [];
-            $tpl['freeSpace'] = !empty($row['has_free_space']);
+            $tpl['freeSpace'] = $effectiveFreeSpace;
             $tpl['columnLabels'] = array_map(
                 static fn (string $v, int $i): string => $v !== '' ? $v : LibraryValidation::DEFAULT_COL_CODES[$i],
                 $cols['labels'],
@@ -1144,7 +1187,7 @@ final class SessionRepo
                     'code' => (string)$row['code'],
                     'libraryName' => (string)$row['library_name'],
                     'gameTitle' => (string)$row['library_name'],
-                    'hasFreeSpace' => !empty($row['has_free_space']),
+                    'hasFreeSpace' => $effectiveFreeSpace,
                     'started' => $started,
                     'roundNumber' => $roundNumber,
                     'drawnCount' => $drawnCount,
@@ -1237,7 +1280,7 @@ final class SessionRepo
         }
 
         $sel = $pdo->prepare(
-            "SELECT gs.id, gs.round_number, gs.drawn_keys_json, l.has_free_space
+            "SELECT gs.id, gs.round_number, gs.drawn_keys_json, gs.has_free_space AS session_has_free_space, l.has_free_space AS library_has_free_space
              FROM game_sessions gs
              INNER JOIN libraries l ON l.id = gs.library_id
              WHERE gs.code = :c AND gs.status = 'active' AND gs.expires_at > UTC_TIMESTAMP()
@@ -1252,7 +1295,7 @@ final class SessionRepo
         $sid = (int)$sess['id'];
         $roundNumber = max(1, (int)($sess['round_number'] ?? 1));
         $drawnCount = self::countDrawnKeys(is_string($sess['drawn_keys_json'] ?? null) ? $sess['drawn_keys_json'] : null);
-        $minDraws = self::minDrawsForFreeSpace(!empty($sess['has_free_space']));
+        $minDraws = self::minDrawsForFreeSpace(self::resolveHasFreeSpace($sess));
 
         if ($drawnCount < $minDraws) {
             Http::json(400, [
@@ -1411,7 +1454,7 @@ final class SessionRepo
             Http::json(400, ['ok' => false, 'error' => 'Invalid game code.']);
         }
         $stmt = $pdo->prepare(
-            "SELECT gs.*, l.has_free_space
+            "SELECT gs.*, gs.has_free_space AS session_has_free_space, l.has_free_space AS library_has_free_space
              FROM game_sessions gs
              INNER JOIN libraries l ON l.id = gs.library_id
              WHERE gs.code = :c AND gs.host_user_id = :uid AND gs.status = 'active' AND gs.expires_at > UTC_TIMESTAMP()
@@ -1426,7 +1469,8 @@ final class SessionRepo
         $sid = (int)$sess['id'];
         $roundNumber = max(1, (int)($sess['round_number'] ?? 1));
         $drawnCount = self::countDrawnKeys(is_string($sess['drawn_keys_json'] ?? null) ? $sess['drawn_keys_json'] : null);
-        $minDraws = self::minDrawsForFreeSpace(!empty($sess['has_free_space']));
+        $effectiveFreeSpace = self::resolveHasFreeSpace($sess);
+        $minDraws = self::minDrawsForFreeSpace($effectiveFreeSpace);
 
         // Active players ordered strictly by joined_at ASC.
         // Free games ($0.00) BETWEEN rounds (not started & 0 drawn): exclude players away > 90s.
@@ -1566,6 +1610,7 @@ final class SessionRepo
 
         return [
             'ok' => true,
+            'hasFreeSpace' => $effectiveFreeSpace,
             'roundNumber' => $roundNumber,
             'drawnCount' => $drawnCount,
             'minDrawsForBingo' => $minDraws,
@@ -1883,7 +1928,7 @@ final class SessionRepo
         $pdo->beginTransaction();
         try {
             $sel = $pdo->prepare(
-                "SELECT gs.*, l.name AS library_name, l.has_free_space
+                "SELECT gs.*, l.name AS library_name, gs.has_free_space AS session_has_free_space, l.has_free_space AS library_has_free_space
                  FROM game_sessions gs
                  INNER JOIN libraries l ON l.id = gs.library_id
                  WHERE gs.code = :c AND gs.host_user_id = :uid AND gs.status = 'active'
@@ -1953,7 +1998,7 @@ final class SessionRepo
         }
 
         $selFinal = $pdo->prepare(
-            'SELECT gs.*, l.name AS library_name, l.has_free_space FROM game_sessions gs INNER JOIN libraries l ON l.id = gs.library_id WHERE gs.id = :id LIMIT 1'
+            'SELECT gs.*, l.name AS library_name, gs.has_free_space AS session_has_free_space, l.has_free_space AS library_has_free_space FROM game_sessions gs INNER JOIN libraries l ON l.id = gs.library_id WHERE gs.id = :id LIMIT 1'
         );
         $selFinal->execute([':id' => $sid]);
         $finalRow = $selFinal->fetch();

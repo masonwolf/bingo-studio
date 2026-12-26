@@ -158,6 +158,7 @@ class MainActivity : AppCompatActivity() {
                         onUpdateDisplaySettings = vm::updateDisplaySettings,
                         onUpdateGamePricing = vm::updateGamePricing,
                         onSetPlayAlongEnabled = vm::setPlayAlongEnabled,
+                        onSetSessionHasFreeSpace = vm::setSessionHasFreeSpace,
                         onSetTimedDrawsEnabled = vm::setTimedDrawsEnabled,
                         onSetHostPlayerName = vm::setHostPlayerName,
                         onSetAutoDrawSeconds = vm::setAutoDrawSeconds,

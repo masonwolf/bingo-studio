@@ -179,7 +179,8 @@ class BingoCastManager(
         showQrLobby: Boolean = true,
         roundSummary: RoundSummaryState? = null,
         autoDrawTimer: AutoDrawTimerPayload? = null,
-        pauseState: PauseStatePayload? = null
+        pauseState: PauseStatePayload? = null,
+        hasFreeSpace: Boolean = library.hasFreeSpace
     ) {
         val part = BingoPrng.partitionLibraryIntoColumns(library.items)
         val byKey = library.items.associateBy { BingoPrng.getItemKey(it) }
@@ -193,7 +194,7 @@ class BingoCastManager(
 
         val payload = buildJsonObject {
             put("libraryName", library.name)
-            put("hasFreeSpace", library.hasFreeSpace)
+            put("hasFreeSpace", hasFreeSpace)
             put("columnLabels", buildJsonArray { shortCodes.forEach { add(JsonPrimitive(it)) } })
             put("columnFullNames", buildJsonArray { fullNames.forEach { add(JsonPrimitive(it)) } })
             put("columnColors", buildJsonArray { colors.forEach { add(JsonPrimitive(it)) } })
