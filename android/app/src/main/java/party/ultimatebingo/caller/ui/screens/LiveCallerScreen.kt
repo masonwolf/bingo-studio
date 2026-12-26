@@ -434,69 +434,6 @@ fun LiveCallerScreen(
                             )
                         }
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .clickable { onSetShowCallLabel(!ui.showCallLabel) }
-                                    .padding(end = 4.dp)
-                            ) {
-                                Checkbox(
-                                    checked = ui.showCallLabel,
-                                    onCheckedChange = onSetShowCallLabel
-                                )
-                                Text(
-                                    "Show label",
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 13.sp,
-                                    color = BingoColors.Text
-                                )
-                            }
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .alpha(if (ui.showCallLabel) 1f else 0.5f)
-                                    .clickable(enabled = ui.showCallLabel) {
-                                        onSetWaitToShowCallLabel(!ui.waitToShowCallLabel)
-                                    }
-                                    .padding(end = 4.dp)
-                            ) {
-                                Checkbox(
-                                    checked = ui.waitToShowCallLabel,
-                                    onCheckedChange = onSetWaitToShowCallLabel,
-                                    enabled = ui.showCallLabel
-                                )
-                                Text(
-                                    "Wait to show label",
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 13.sp,
-                                    color = BingoColors.Text
-                                )
-                            }
-                        }
-
-                        val textOnlyCount = remember(lib.items) {
-                            lib.items.count { it.imageRef.isBlank() }
-                        }
-                        if ((!ui.showCallLabel || ui.waitToShowCallLabel) && textOnlyCount > 0) {
-                            val noun = if (textOnlyCount == 1) "item in this library is" else "items in this library are"
-                            Text(
-                                text = "⚠️ $textOnlyCount $noun text-only (no image) — their labels will still show immediately.",
-                                fontSize = 11.5.sp,
-                                color = Color(0xFFFCD34D),
-                                lineHeight = 15.sp,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(Color(0x1FFBBF24))
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
-                            )
-                        }
-
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Button(
                                 onClick = onStartNewRound,
@@ -754,6 +691,69 @@ fun LiveCallerScreen(
                         StatTile("Drawn", drawnItems.size.toString(), Modifier.weight(1f))
                         StatTile("Remaining", remaining.toString(), Modifier.weight(1f))
                         StatTile("Total", lib.items.size.toString(), Modifier.weight(1f))
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .clickable { onSetShowCallLabel(!ui.showCallLabel) }
+                                .padding(end = 4.dp)
+                        ) {
+                            Checkbox(
+                                checked = ui.showCallLabel,
+                                onCheckedChange = onSetShowCallLabel
+                            )
+                            Text(
+                                "Show label",
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp,
+                                color = BingoColors.Text
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .alpha(if (ui.showCallLabel) 1f else 0.5f)
+                                .clickable(enabled = ui.showCallLabel) {
+                                    onSetWaitToShowCallLabel(!ui.waitToShowCallLabel)
+                                }
+                                .padding(end = 4.dp)
+                        ) {
+                            Checkbox(
+                                checked = ui.waitToShowCallLabel,
+                                onCheckedChange = onSetWaitToShowCallLabel,
+                                enabled = ui.showCallLabel
+                            )
+                            Text(
+                                "Wait to show label",
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp,
+                                color = BingoColors.Text
+                            )
+                        }
+                    }
+
+                    val textOnlyCount = remember(lib.items) {
+                        lib.items.count { it.imageRef.isBlank() }
+                    }
+                    if ((!ui.showCallLabel || ui.waitToShowCallLabel) && textOnlyCount > 0) {
+                        val noun = if (textOnlyCount == 1) "item in this library is" else "items in this library are"
+                        Text(
+                            text = "⚠️ $textOnlyCount $noun text-only (no image) — their labels will still show immediately.",
+                            fontSize = 11.5.sp,
+                            color = Color(0xFFFCD34D),
+                            lineHeight = 15.sp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color(0x1FFBBF24))
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
                     }
 
                     // Current Call Preview (Image OR Column Gradient)
