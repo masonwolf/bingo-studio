@@ -99,6 +99,7 @@ final class AdminRepo
                 u.plan_purchased_at,
                 u.status,
                 u.max_libraries,
+                u.can_sell_cards,
                 u.stripe_onboarding_complete,
                 u.last_login_at,
                 u.created_at,
@@ -159,6 +160,7 @@ final class AdminRepo
                 'username' => (string)$r['username'],
                 'role' => $role,
                 'isAdmin' => in_array($role, ['owner', 'admin'], true),
+                'canSellCards' => in_array($role, ['owner', 'admin'], true) || !empty($r['can_sell_cards']),
                 'plan' => ($role === 'owner') ? 'pro' : ((($r['plan'] ?? 'free') === 'pro') ? 'pro' : 'free'),
                 'planPurchasedAt' => $r['plan_purchased_at'] ?? null,
                 'status' => (string)$r['status'],
@@ -375,6 +377,16 @@ final class AdminRepo
             $updates[] = ($newPlan === 'pro') ? 'plan_purchased_at = COALESCE(plan_purchased_at, UTC_TIMESTAMP())' : 'plan_purchased_at = NULL';
             $params[':plan'] = $newPlan;
             $audit['plan'] = $newPlan;
+        }
+
+        if (array_key_exists('canSellCards', $body)) {
+            $newCanSell = !empty($body['canSellCards']);
+            if (in_array((string)$target['role'], ['owner', 'admin'], true) && !$newCanSell) {
+                Http::json(400, ['ok' => false, 'error' => 'Admin and Owner accounts are always authorized card sellers.']);
+            }
+            $updates[] = 'can_sell_cards = :can_sell_cards';
+            $params[':can_sell_cards'] = $newCanSell ? 1 : 0;
+            $audit['canSellCards'] = $newCanSell;
         }
 
         if (isset($body['maxLibraries'])) {

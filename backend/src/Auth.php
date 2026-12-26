@@ -399,6 +399,21 @@ final class Auth
     }
 
     /**
+     * Returns true if the user is authorized to charge for digital bingo cards
+     * (always true for owner/admin accounts; otherwise requires users.can_sell_cards = 1).
+     * Independent of Free/Pro tiers.
+     *
+     * @param array<string, mixed>|null $user
+     */
+    public static function canSellCards(?array $user): bool
+    {
+        if (!is_array($user)) {
+            return false;
+        }
+        return self::isAdmin($user) || !empty($user['can_sell_cards']) || !empty($user['canSellCards']);
+    }
+
+    /**
      * @param array<string, mixed> $row
      * @return array<string, mixed>
      */
@@ -408,6 +423,7 @@ final class Auth
         $role = (string)($row['role'] ?? 'user');
         $plan = ($role === 'owner') ? 'pro' : ((($row['plan'] ?? 'free') === 'pro') ? 'pro' : 'free');
         $isPro = !$proTiersEnabled || ($plan === 'pro');
+        $canSellCards = self::canSellCards($row);
 
         $disp = null;
         if (!empty($row['display_settings_json']) && is_string($row['display_settings_json'])) {
@@ -422,6 +438,7 @@ final class Auth
             'username' => (string)$row['username'],
             'role' => $role,
             'isAdmin' => self::isAdmin($row),
+            'canSellCards' => $canSellCards,
             'totpEnabled' => !empty($row['totp_enabled']),
             'requires2faSetup' => self::isAdmin($row) && empty($row['totp_enabled']),
             'plan' => $plan,
@@ -432,11 +449,11 @@ final class Auth
                 'isPro' => $isPro,
                 'showStudioAds' => $proTiersEnabled && !$isPro,
                 'canPrintPaperCards' => $isPro,
-                'canSellDigitalCards' => $isPro,
+                'canSellDigitalCards' => $canSellCards,
             ],
             'status' => (string)$row['status'],
             'maxLibraries' => (int)$row['max_libraries'],
-            'displaySettings' => self::normalizeDisplaySettings($disp, $isPro),
+            'displaySettings' => self::normalizeDisplaySettings($disp, $canSellCards),
             'stripeOnboardingComplete' => !empty($row['stripe_onboarding_complete']),
             'emailVerifiedAt' => $row['email_verified_at'] ?? null,
             'lastLoginAt' => $row['last_login_at'] ?? null,

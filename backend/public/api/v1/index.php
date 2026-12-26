@@ -357,7 +357,7 @@ try {
     if ($route === '/settings/display' && ($method === 'PUT' || $method === 'POST')) {
         $user = Auth::requireUser($pdo, true);
         $body = Http::readJsonBody();
-        $normalized = Auth::normalizeDisplaySettings($body, Auth::isProUser($user));
+        $normalized = Auth::normalizeDisplaySettings($body, Auth::canSellCards($user));
         $upd = $pdo->prepare('UPDATE users SET display_settings_json = :json WHERE id = :id');
         $upd->execute([
             ':json' => json_encode($normalized, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
@@ -847,6 +847,13 @@ try {
         $admin = Auth::requireAdmin($pdo, true);
         $body = Http::readJsonBody();
         $updated = AdminRepo::updateUser($pdo, $admin, (int)$m[1], $body);
+        Http::json(200, ['ok' => true, 'user' => $updated]);
+    }
+
+    if (preg_match('#^/admin/users/(\d+)/seller$#', $route, $m) && $method === 'POST') {
+        $admin = Auth::requireAdmin($pdo, true);
+        $body = Http::readJsonBody();
+        $updated = AdminRepo::updateUser($pdo, $admin, (int)$m[1], ['canSellCards' => !empty($body['canSellCards'])]);
         Http::json(200, ['ok' => true, 'user' => $updated]);
     }
 

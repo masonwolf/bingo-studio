@@ -205,7 +205,7 @@
     document.querySelectorAll('.chip[data-filter="pro"], .chip[data-filter="free"]').forEach((el) => {
       el.style.display = enabled ? '' : 'none';
     });
-    const planTh = document.querySelector('#usersListView table thead th:nth-child(3)');
+    const planTh = document.querySelector('#usersListView table thead th[data-col="plan"]');
     if (planTh) planTh.style.display = enabled ? '' : 'none';
     const detailPlanWrap = $('detailPlanToggle') ? $('detailPlanToggle').closest('.switch-wrap') : null;
     if (detailPlanWrap) detailPlanWrap.style.display = enabled ? '' : 'none';
@@ -256,7 +256,7 @@
 
     const tbody = $('usersTableBody');
     if (list.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="' + (showProCol ? '7' : '6') + '" class="empty-cell">No matching users.</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="' + (showProCol ? '8' : '7') + '" class="empty-cell">No matching users.</td></tr>';
       return;
     }
 
@@ -265,6 +265,7 @@
       const isOwner = u.role === 'owner';
       const isAdmin = u.role === 'admin';
       const isPro = isOwner || u.plan === 'pro';
+      const canSell = isOwner || isAdmin || Boolean(u.canSellCards);
       const roleClass = isOwner ? 'pill-owner' : (isAdmin ? 'pill-admin' : 'pill-user');
       const liveHtml = u.activeSession
         ? '<span class="pill pill-live">🟢 LIVE · ' + esc(u.activeSession.code) + '</span>'
@@ -278,12 +279,19 @@
           '<span class="switch-lbl">Pro</span></label></td>')
         : '';
 
+      const sellerCellHtml =
+        '<td><label class="switch-wrap" title="' + ((isOwner || isAdmin) ? 'Admins and Owners are always authorized card sellers' : 'Authorize or revoke card selling') + '">' +
+        '<input type="checkbox" class="toggle-input seller-toggle"' + (canSell ? ' checked' : '') + ((isOwner || isAdmin) ? ' disabled' : '') + ' />' +
+        '<span class="toggle-slider"></span>' +
+        '<span class="switch-lbl">' + ((isOwner || isAdmin) ? 'Always' : (canSell ? 'Yes' : 'No')) + '</span></label></td>';
+
       const tr = document.createElement('tr');
       tr.innerHTML =
         '<td><button class="user-link" type="button">' + esc(u.username) + '</button>' +
           '<div class="muted" style="font-size:12px;">' + esc(u.email) + '</div></td>' +
         '<td><span class="pill ' + roleClass + '">' + esc(u.role) + '</span></td>' +
         planCellHtml +
+        sellerCellHtml +
         '<td><span class="pill ' + (u.status === 'active' ? 'pill-active' : 'pill-suspended') + '">' + esc(u.status) + '</span></td>' +
         '<td>' + liveHtml + '</td>' +
         '<td>' + String(u.gamesPlayed || 0) + '</td>' +
@@ -326,6 +334,25 @@
         });
       }
 
+      const sellerToggle = tr.querySelector('.seller-toggle');
+      if (sellerToggle && !isOwner && !isAdmin) {
+        sellerToggle.addEventListener('change', async () => {
+          const nextSell = Boolean(sellerToggle.checked);
+          sellerToggle.disabled = true;
+          try {
+            await api('/admin/users/' + u.id + '/seller', { method: 'POST', body: { canSellCards: nextSell } });
+            u.canSellCards = nextSell;
+            toast(u.username + (nextSell ? ' authorized as a Card Seller' : ' removed from Card Sellers'), 'ok');
+            await loadOverviewAndUsers();
+          } catch (err) {
+            sellerToggle.checked = !nextSell;
+            toast(err.message, 'err');
+          } finally {
+            sellerToggle.disabled = false;
+          }
+        });
+      }
+
       tbody.appendChild(tr);
     });
   }
@@ -360,6 +387,17 @@
     const pt = $('detailPlanToggle');
     pt.checked = isPro;
     pt.disabled = isOwner;
+
+    const st = $('detailSellerToggle');
+    const stLbl = $('detailSellerLabel');
+    if (st) {
+      const canSell = isOwner || isAdmin || Boolean(u.canSellCards);
+      st.checked = canSell;
+      st.disabled = isOwner || isAdmin;
+      if (stLbl) {
+        stLbl.textContent = (isOwner || isAdmin) ? 'Seller: Always' : 'Card Seller';
+      }
+    }
 
     const roleBtn = $('btnDetailRoleToggle');
     if (isOwner || isSelf) {
@@ -443,6 +481,22 @@
       toast(err.message, 'err');
     }
   });
+
+  if ($('detailSellerToggle')) {
+    $('detailSellerToggle').addEventListener('change', async () => {
+      const d = state.selectedUserDetail;
+      if (!d) return;
+      const nextSell = Boolean($('detailSellerToggle').checked);
+      try {
+        await api('/admin/users/' + d.user.id + '/seller', { method: 'POST', body: { canSellCards: nextSell } });
+        toast(d.user.username + (nextSell ? ' authorized as a Card Seller' : ' removed from Card Sellers'), 'ok');
+        await openUserDetail(d.user.id);
+      } catch (err) {
+        $('detailSellerToggle').checked = !nextSell;
+        toast(err.message, 'err');
+      }
+    });
+  }
 
   $('btnDetailRoleToggle').addEventListener('click', () => {
     const d = state.selectedUserDetail;

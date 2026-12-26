@@ -7,6 +7,10 @@ A multi-user custom bingo platform for in-person events—combining a web-based 
 Licensed under the **[PolyForm Shield License 1.0.0](LICENSE.md)** (`PolyForm-Shield-1.0.0`).
 Single organizations, hobbyists, charities, and venues running their own events may read, modify, and self-host this software with no warranty. Providing a competing product or paid service built around this software is prohibited.
 
+### Attribution
+
+See [`NOTICE`](NOTICE). Deployments and distributions must keep the `"Powered by UltimateBingo.party"` footer on printed cards and the `"Powered by UltimateBingo.party"` link on electronic player cards intact.
+
 ## Key Features
 
 - **Web Studio (`/studio/`):** Multi-user library builder, custom column headers/colors, printable PDF card generator, live caller, and display settings.

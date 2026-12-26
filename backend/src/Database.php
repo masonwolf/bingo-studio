@@ -417,6 +417,31 @@ final class Database
     }
 
     /**
+     * Idempotently applies Migration 009 (users.can_sell_cards) and ensures schema_version = '9'.
+     */
+    public static function ensureAuthorizedCardSellersSchema(PDO $pdo): bool
+    {
+        $userCols = [];
+        foreach ($pdo->query('SHOW COLUMNS FROM users')->fetchAll() as $c) {
+            if (isset($c['Field'])) {
+                $userCols[(string)$c['Field']] = true;
+            }
+        }
+        if (!isset($userCols['can_sell_cards'])) {
+            $pdo->exec('ALTER TABLE users ADD COLUMN can_sell_cards TINYINT(1) NOT NULL DEFAULT 0 AFTER max_libraries');
+        }
+
+        $stmt = $pdo->prepare(
+            "INSERT INTO site_settings (setting_key, setting_value, is_secret)
+             VALUES ('schema_version', '9', 0)
+             ON DUPLICATE KEY UPDATE setting_value = '9'"
+        );
+        $stmt->execute();
+
+        return true;
+    }
+
+    /**
      * Fast-path idempotent schema bootstrapper.
      * Normal requests do at most 1 tiny PK lookup on site_settings('schema_version').
      */
@@ -428,7 +453,7 @@ final class Database
 
         try {
             $ver = $pdo->query("SELECT setting_value FROM site_settings WHERE setting_key = 'schema_version' LIMIT 1")->fetchColumn();
-            if ($ver === '8') {
+            if ($ver === '9') {
                 self::$schemaEnsured = true;
                 return true;
             }
@@ -443,6 +468,7 @@ final class Database
         self::ensureTotpSchema($pdo);
         self::ensureFreeSpaceToggleSchema($pdo);
         self::ensureEmailTokensAndStripeOrdersSchema($pdo);
+        self::ensureAuthorizedCardSellersSchema($pdo);
         self::$schemaEnsured = true;
         return true;
     }

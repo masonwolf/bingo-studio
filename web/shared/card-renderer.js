@@ -679,6 +679,21 @@
     ctx.fillText(seedLabel, cardW / 2, seedY);
     ctx.restore();
 
+    // 7b. Hardcoded attribution footer (independent of siteName branding)
+    if (!renderOpts.hideAttribution) {
+      const attrFontPx = Math.max(5.5, scaleUnit * 0.0155);
+      const attrY = Math.min(cardH - attrFontPx * 0.65, seedY + seedFontPx * 1.15);
+      if (attrY > seedY + seedFontPx * 0.55) {
+        ctx.save();
+        ctx.font = '500 ' + attrFontPx + 'px "Segoe UI", system-ui, -apple-system, sans-serif';
+        ctx.fillStyle = 'rgba(71, 85, 105, 0.72)';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('Powered by UltimateBingo.party', cardW / 2, attrY);
+        ctx.restore();
+      }
+    }
+
     // 8. Optional outer card border
     if (tpl.showCardBorder && Number(tpl.cardBorderWidth) > 0) {
       const outerPx = Math.max(1, Number(tpl.cardBorderWidth) * (scaleUnit / 600));

@@ -161,6 +161,11 @@
     return state.user.plan === 'pro';
   }
 
+  function canSellCards() {
+    if (!state.user) return false;
+    return Boolean(state.user.canSellCards || state.user.role === 'owner' || state.user.role === 'admin');
+  }
+
   function openProUpgradeModal() {
     if (!proTiersEnabled()) return;
     $('proUpgradeModal').style.display = 'flex';
@@ -214,10 +219,11 @@
       : 'Free plan for personal parties & events — ad-supported in Studio (zero ads in Player View, Audience Display, or Cast TV).';
     $('settingsUpgradeRow').style.display = (!tiersOn || pro) ? 'none' : 'flex';
 
-    $('pricingProGateBanner').style.display = (!tiersOn || pro) ? 'none' : 'flex';
-    $('gameCardPrice').disabled = !pro;
-    $('btnSetCardFree').disabled = !pro;
-    if (!pro) {
+    const canSell = canSellCards();
+    $('pricingProGateBanner').style.display = canSell ? 'none' : 'flex';
+    $('gameCardPrice').disabled = !canSell;
+    $('btnSetCardFree').disabled = !canSell;
+    if (!canSell) {
       state.displayConfig.cardPriceCents = 0;
       $('gameCardPrice').value = '0.00';
     }
@@ -1344,7 +1350,7 @@
   function readPricingInputs(enforceMin) {
     let priceCents = 0;
     let belowMin = false;
-    if (isProUser()) {
+    if (canSellCards()) {
       const rawPrice = parseFloat($('gameCardPrice').value);
       priceCents = Number.isFinite(rawPrice) ? Math.max(0, Math.min(50000, Math.round(rawPrice * 100))) : 0;
       if (priceCents > 0 && priceCents < MIN_PAID_PRICE_CENTS) {
@@ -1370,11 +1376,11 @@
     }
 
     if (el) {
-      if (!isProUser()) {
+      if (!canSellCards()) {
         el.className = 'status-banner ok';
         el.textContent = p.maxCardsPerPlayer === 1
-          ? 'Free Plan ($0.00) — each phone receives 1 free digital card. Upgrade to Lifetime Pro to sell digital cards.'
-          : ('Free Plan ($0.00) — each phone receives ' + p.maxCardsPerPlayer + ' free digital cards. Upgrade to Lifetime Pro to sell digital cards.');
+          ? 'Free ($0.00) — each phone receives 1 free digital card. Only authorized card sellers can charge for digital cards.'
+          : ('Free ($0.00) — each phone receives ' + p.maxCardsPerPlayer + ' free digital cards. Only authorized card sellers can charge for digital cards.');
       } else if (p.belowMin) {
         el.className = 'status-banner warn';
         el.textContent = 'Minimum paid card price is $1.00 — this will be adjusted to $1.00 (or click Free for $0.00).';
@@ -1400,7 +1406,7 @@
     }
 
     if (callerSummaryEl) {
-      const effectivePrice = !isProUser()
+      const effectivePrice = !canSellCards()
         ? 0
         : ((state.activeSession && typeof state.activeSession.cardPriceCents === 'number')
             ? state.activeSession.cardPriceCents
@@ -3579,7 +3585,7 @@
   });
   $('btnDesignerUpgradePro').addEventListener('click', openProUpgradeModal);
   $('btnSettingsUpgradePro').addEventListener('click', openProUpgradeModal);
-  $('btnPricingUpgradePro').addEventListener('click', openProUpgradeModal);
+  if ($('btnPricingUpgradePro')) $('btnPricingUpgradePro').addEventListener('click', openProUpgradeModal);
   $('btnAdUpgradePro').addEventListener('click', openProUpgradeModal);
   $('btnCloseProModal').addEventListener('click', () => { $('proUpgradeModal').style.display = 'none'; });
   $('btnProModalDone').addEventListener('click', () => { $('proUpgradeModal').style.display = 'none'; });

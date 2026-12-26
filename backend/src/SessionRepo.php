@@ -587,10 +587,10 @@ final class SessionRepo
         $oldCode = isset($body['oldCode']) ? self::sanitizeCode((string)$body['oldCode']) : null;
         $requestedCode = (!$forceNew && isset($body['code'])) ? self::sanitizeCode((string)$body['code']) : null;
         $priceCents = max(0, min(50000, (int)($body['cardPriceCents'] ?? 0)));
-        if ($priceCents > 0 && !Auth::isProUser($hostUser)) {
+        if ($priceCents > 0 && !Auth::canSellCards($hostUser)) {
             Http::json(403, [
                 'ok' => false,
-                'error' => 'Selling digital cards requires a one-time Pro license. Free accounts can host unlimited free digital games.',
+                'error' => 'Only authorized card sellers can charge for digital cards.',
             ]);
         }
         if ($priceCents > 0) {

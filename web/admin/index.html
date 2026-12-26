@@ -181,7 +181,8 @@
                   <tr>
                     <th>User</th>
                     <th>Role</th>
-                    <th>Plan</th>
+                    <th data-col="plan">Plan</th>
+                    <th>Card Seller</th>
                     <th>Status</th>
                     <th>Live Session</th>
                     <th>Games Played</th>
@@ -189,7 +190,7 @@
                   </tr>
                 </thead>
                 <tbody id="usersTableBody">
-                  <tr><td colspan="7" class="empty-cell">Loading users…</td></tr>
+                  <tr><td colspan="8" class="empty-cell">Loading users…</td></tr>
                 </tbody>
               </table>
             </div>
@@ -218,6 +219,11 @@
                   <input id="detailPlanToggle" type="checkbox" class="toggle-input" />
                   <span class="toggle-slider"></span>
                   <span class="switch-lbl">Pro</span>
+                </label>
+                <label class="switch-wrap" title="Authorize or revoke paid digital card selling">
+                  <span class="switch-lbl" id="detailSellerLabel">Card Seller</span>
+                  <input id="detailSellerToggle" type="checkbox" class="toggle-input" />
+                  <span class="toggle-slider"></span>
                 </label>
                 <button id="btnDetailRoleToggle" class="btn btn-sm" type="button">Promote to Admin</button>
                 <button id="btnDetailSuspendToggle" class="btn btn-sm btn-danger" type="button">Suspend</button>
@@ -816,6 +822,6 @@
   <div id="toastStack" class="toast-stack" aria-live="polite"></div>
 
   <script src="../shared/qr.js?v=1"></script>
-  <script src="admin.js?v=10"></script>
+  <script src="admin.js?v=11"></script>
 </body>
 </html>
