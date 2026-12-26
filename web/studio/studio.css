@@ -545,3 +545,63 @@ input[type="color"] {
   border: 1px solid rgba(59, 130, 246, 0.45);
   color: #bfdbfe;
 }
+
+.timed-draws-box {
+  padding: 8px 10px;
+  margin-bottom: 10px;
+  border-radius: 10px;
+  background: var(--elev);
+  border: 1px solid var(--border);
+}
+.timed-draws-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.timed-draws-slider-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.timed-draws-slider-row input[type="range"] {
+  flex: 1;
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+.timed-draws-presets {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+.timed-preset-chip {
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 800;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+.timed-preset-chip.active {
+  background: rgba(59, 130, 246, 0.22);
+  border-color: var(--primary);
+  color: #bfdbfe;
+}
+.caller-timer-status {
+  margin-top: 6px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--elev);
+  border: 1px solid var(--border);
+  text-align: center;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #93c5fd;
+}
+.caller-timer-status.is-paused {
+  color: #fde68a;
+  border-color: rgba(245, 158, 11, 0.45);
+  background: rgba(245, 158, 11, 0.1);
+}

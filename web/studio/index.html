@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Ultimate Bingo Party</title>
   <link rel="icon" type="image/svg+xml" href="../favicon.svg?v=1" />
-  <link rel="stylesheet" href="studio.css?v=6" />
+  <link rel="stylesheet" href="studio.css?v=7" />
   <script src="../shared/branding.js?v=3"></script>
 </head>
 <body class="auth-locked">
@@ -532,7 +532,50 @@
                 </label>
               </div>
               <div id="callerTextOnlyWarning" style="display:none; font-size:12px; color:#fcd34d; background:rgba(251,191,36,0.12); border:1px solid rgba(251,191,36,0.35); border-radius:8px; padding:6px 10px; margin-bottom:10px; line-height:1.35;"></div>
+
+              <!-- Timed Draws Controls (matches Android CallerViewModel / LiveCallerScreen) -->
+              <div class="timed-draws-box">
+                <div class="timed-draws-row">
+                  <label class="checkbox-row" style="margin:0;">
+                    <input id="chkTimedDraws" type="checkbox" />
+                    <span style="font-weight:700;">Timed Draws</span>
+                  </label>
+                  <span id="timedDrawsIntervalLabel" class="card-desc" style="margin:0; font-size:12px; font-weight:700; display:none;">15s</span>
+                </div>
+                <div id="timedDrawsConfig" style="display:none; margin-top:8px;">
+                  <div class="timed-draws-slider-row">
+                    <input id="rngTimedDrawsSeconds" type="range" min="5" max="60" step="5" value="15" aria-label="Auto-Draw interval in seconds" />
+                    <select id="selTimedDrawsSeconds" class="input" style="width:82px; padding:4px 6px; font-size:12.5px;" aria-label="Auto-Draw interval preset">
+                      <option value="5">5s</option>
+                      <option value="10">10s</option>
+                      <option value="15" selected>15s</option>
+                      <option value="20">20s</option>
+                      <option value="25">25s</option>
+                      <option value="30">30s</option>
+                      <option value="35">35s</option>
+                      <option value="40">40s</option>
+                      <option value="45">45s</option>
+                      <option value="50">50s</option>
+                      <option value="55">55s</option>
+                      <option value="60">60s</option>
+                    </select>
+                  </div>
+                  <div class="timed-draws-presets" id="timedDrawsPresets">
+                    <button type="button" class="btn btn-sm timed-preset-chip" data-seconds="5">5s</button>
+                    <button type="button" class="btn btn-sm timed-preset-chip active" data-seconds="15">15s</button>
+                    <button type="button" class="btn btn-sm timed-preset-chip" data-seconds="30">30s</button>
+                    <button type="button" class="btn btn-sm timed-preset-chip" data-seconds="60">60s</button>
+                  </div>
+                </div>
+              </div>
+
               <button id="btnDrawNext" class="btn btn-draw-next" type="button">Draw Next</button>
+
+              <div id="callerTimerActions" style="display:none; margin-top:8px;">
+                <button id="btnPauseResume" class="btn btn-sm btn-warn btn-full" type="button">⏸ Pause</button>
+                <div id="callerTimerStatus" class="caller-timer-status" style="display:none;"></div>
+                <button id="btnDismissPauseOverlay" class="btn btn-sm btn-full" type="button" style="display:none; margin-top:6px; color:#fde68a; border-color:rgba(245,158,11,0.5);">👁 Dismiss Pause Overlay (Show Board)</button>
+              </div>
 
               <div class="caller-stats">
                 <div class="stat-box"><div id="statDrawn" class="stat-val">0</div><div class="stat-lbl">Drawn</div></div>
@@ -969,6 +1012,6 @@
   <script src="../shared/qr.js?v=1"></script>
   <script src="../shared/sync.js?v=2"></script>
   <script src="../shared/cast-sender.js?v=2"></script>
-  <script src="studio.js?v=39"></script>
+  <script src="studio.js?v=40"></script>
 </body>
 </html>

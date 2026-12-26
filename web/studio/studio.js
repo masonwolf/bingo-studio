@@ -96,6 +96,28 @@
     waitToShowLabel: (function () {
       try { return localStorage.getItem('bingo_wait_show_call_label') === 'true'; } catch (e) { return false; }
     })(),
+    timedDrawsEnabled: (function () {
+      try { return localStorage.getItem('bingo_timed_draws_enabled') === 'true'; } catch (e) { return false; }
+    })(),
+    autoDrawSeconds: (function () {
+      try {
+        const v = parseInt(localStorage.getItem('bingo_auto_draw_seconds'), 10);
+        if (Number.isFinite(v) && v >= 5 && v <= 60) return v;
+      } catch (e) {}
+      return 15;
+    })(),
+    autoDrawRunning: false,
+    autoDrawNextAtMs: 0,
+    isPaused: false,
+    pauseOverlayVisible: false,
+    timerRemainingMs: (function () {
+      try {
+        const v = parseInt(localStorage.getItem('bingo_auto_draw_seconds'), 10);
+        if (Number.isFinite(v) && v >= 5 && v <= 60) return v * 1000;
+      } catch (e) {}
+      return 15000;
+    })(),
+    autoDrawWasRunningBeforeOverlay: false,
     lobbyPlayers: [],
     lastLobbyPlayersSig: '',
     pricingRepublishTimer: null,
@@ -514,6 +536,13 @@
       showQrLobby: effectiveShowQrLobby(),
       showLabel: state.showLabel !== false,
       waitToShowLabel: Boolean(state.waitToShowLabel),
+      autoDrawEnabled: Boolean(state.timedDrawsEnabled),
+      autoDrawSeconds: getAutoDrawIntervalSec(),
+      autoDrawNextAtMs: (state.autoDrawRunning && !state.isPaused) ? Number(state.autoDrawNextAtMs || 0) : 0,
+      isPaused: Boolean(state.isPaused),
+      timerRemainingMs: Math.round(getCurrentTimerRemainingMs()),
+      autoDrawTimer: buildAutoDrawTimerPayload(),
+      pauseState: buildPauseStatePayload(),
       players: Array.isArray(state.lobbyPlayers) ? state.lobbyPlayers : [],
       freeSpace: getEffectiveSessionFreeSpace(lib),
       currentItem: current ? {
@@ -591,6 +620,13 @@
       showQrLobby: effectiveShowQrLobby(),
       showLabel: state.showLabel !== false,
       waitToShowLabel: Boolean(state.waitToShowLabel),
+      autoDrawEnabled: Boolean(state.timedDrawsEnabled),
+      autoDrawSeconds: getAutoDrawIntervalSec(),
+      autoDrawNextAtMs: (state.autoDrawRunning && !state.isPaused) ? Number(state.autoDrawNextAtMs || 0) : 0,
+      isPaused: Boolean(state.isPaused),
+      timerRemainingMs: Math.round(getCurrentTimerRemainingMs()),
+      autoDrawTimer: buildAutoDrawTimerPayload(),
+      pauseState: buildPauseStatePayload(),
       players: Array.isArray(state.lobbyPlayers) ? state.lobbyPlayers : [],
       displaySettings: Object.assign({}, state.displayConfig, {
         includeCurrentInHistory: (state.displayConfig.includeCurrentInHistory !== false) && !isLabelRevealRestricted(),
@@ -631,6 +667,245 @@
       },
       onError: (msg) => toast(msg, 'err')
     });
+  }
+
+  let autoDrawIntervalId = null;
+
+  function getAutoDrawIntervalSec() {
+    const v = parseInt(state.autoDrawSeconds, 10);
+    if (!Number.isFinite(v)) return 15;
+    return Math.max(5, Math.min(60, v));
+  }
+
+  function getCurrentRemainingItemsCount() {
+    const lib = getActiveLib();
+    const total = lib && Array.isArray(lib.items) ? lib.items.length : 0;
+    return Math.max(0, total - state.drawnKeys.length);
+  }
+
+  function getCurrentTimerRemainingMs() {
+    const intervalMs = getAutoDrawIntervalSec() * 1000;
+    if (state.autoDrawRunning && !state.isPaused && state.autoDrawNextAtMs > 0) {
+      return Math.max(0, state.autoDrawNextAtMs - Date.now());
+    }
+    const rem = Number(state.timerRemainingMs);
+    if (!Number.isFinite(rem) || rem < 0) return intervalMs;
+    return Math.min(intervalMs, rem);
+  }
+
+  function buildAutoDrawTimerPayload() {
+    const durationSec = getAutoDrawIntervalSec();
+    const remainingItems = getCurrentRemainingItemsCount();
+    const hasDrawn = state.drawnKeys.length > 0;
+    const active = Boolean(
+      state.timedDrawsEnabled &&
+      hasDrawn &&
+      remainingItems > 0 &&
+      (state.autoDrawRunning || state.isPaused || state.autoDrawWasRunningBeforeOverlay)
+    );
+    const remainingMs = getCurrentTimerRemainingMs();
+    const paused = Boolean(active && (!state.autoDrawRunning || state.isPaused || state.overlayState));
+    return {
+      active: active,
+      paused: paused,
+      durationSec: durationSec,
+      remainingSec: Math.ceil(remainingMs / 1000),
+      nextAtMs: (active && !paused) ? Number(state.autoDrawNextAtMs || 0) : 0
+    };
+  }
+
+  function buildPauseStatePayload() {
+    return {
+      paused: Boolean(state.isPaused),
+      showOverlay: Boolean(state.isPaused && state.pauseOverlayVisible)
+    };
+  }
+
+  function clearAutoDrawTick() {
+    if (autoDrawIntervalId !== null) {
+      clearInterval(autoDrawIntervalId);
+      autoDrawIntervalId = null;
+    }
+  }
+
+  function stopAutoDrawTimer(opts) {
+    const o = opts || {};
+    clearAutoDrawTick();
+    state.autoDrawRunning = false;
+    state.autoDrawNextAtMs = 0;
+    if (o.clearPause) {
+      state.isPaused = false;
+      state.pauseOverlayVisible = false;
+      state.autoDrawWasRunningBeforeOverlay = false;
+    }
+    if (o.resetRemaining) {
+      state.timerRemainingMs = getAutoDrawIntervalSec() * 1000;
+    }
+  }
+
+  function startAutoDrawTimer(opts) {
+    const o = opts || {};
+    if (!state.timedDrawsEnabled) return;
+    if (getCurrentRemainingItemsCount() <= 0) {
+      stopAutoDrawTimer({ clearPause: false, resetRemaining: true });
+      syncTimedDrawsUi();
+      return;
+    }
+    if (state.overlayState) {
+      state.autoDrawWasRunningBeforeOverlay = true;
+      syncTimedDrawsUi();
+      return;
+    }
+    clearAutoDrawTick();
+    const intervalMs = getAutoDrawIntervalSec() * 1000;
+    if (o.resetFull || !Number.isFinite(state.timerRemainingMs) || state.timerRemainingMs <= 0) {
+      state.timerRemainingMs = intervalMs;
+    } else {
+      state.timerRemainingMs = Math.min(intervalMs, state.timerRemainingMs);
+    }
+    state.autoDrawRunning = true;
+    state.isPaused = false;
+    state.pauseOverlayVisible = false;
+    state.autoDrawNextAtMs = Date.now() + state.timerRemainingMs;
+
+    autoDrawIntervalId = setInterval(() => {
+      if (!state.autoDrawRunning || state.isPaused || state.overlayState || !state.timedDrawsEnabled) {
+        return;
+      }
+      const leftMs = Math.max(0, state.autoDrawNextAtMs - Date.now());
+      state.timerRemainingMs = leftMs;
+      if (leftMs <= 0) {
+        if (getCurrentRemainingItemsCount() <= 0) {
+          stopAutoDrawTimer({ clearPause: false, resetRemaining: true });
+          syncTimedDrawsUi();
+          broadcastDisplayState();
+          return;
+        }
+        handleDrawNext({ fromTimer: true });
+        return;
+      }
+      syncTimedDrawsUi();
+    }, 200);
+
+    syncTimedDrawsUi();
+    if (!o.skipBroadcast) {
+      broadcastDisplayState();
+    }
+  }
+
+  function pauseHostGame() {
+    if (state.drawnKeys.length === 0) return;
+    if (!state.isPaused) {
+      state.timerRemainingMs = getCurrentTimerRemainingMs();
+      clearAutoDrawTick();
+      state.autoDrawRunning = false;
+      state.autoDrawNextAtMs = 0;
+      state.isPaused = true;
+      state.pauseOverlayVisible = true;
+      state.autoDrawWasRunningBeforeOverlay = false;
+      syncTimedDrawsUi();
+      broadcastDisplayState();
+    }
+  }
+
+  function resumeHostGame() {
+    if (!state.isPaused && state.autoDrawRunning) return;
+    state.isPaused = false;
+    state.pauseOverlayVisible = false;
+    if (state.timedDrawsEnabled && getCurrentRemainingItemsCount() > 0 && !state.overlayState) {
+      startAutoDrawTimer({ resetFull: state.timerRemainingMs <= 0 });
+    } else {
+      syncTimedDrawsUi();
+      broadcastDisplayState();
+    }
+  }
+
+  function dismissPauseOverlay() {
+    if (!state.isPaused) return;
+    state.pauseOverlayVisible = false;
+    syncTimedDrawsUi();
+    broadcastDisplayState();
+  }
+
+  function syncTimedDrawsUi() {
+    const chk = $('chkTimedDraws');
+    const cfg = $('timedDrawsConfig');
+    const lbl = $('timedDrawsIntervalLabel');
+    const rng = $('rngTimedDrawsSeconds');
+    const sel = $('selTimedDrawsSeconds');
+    const presetsWrap = $('timedDrawsPresets');
+    const actionsWrap = $('callerTimerActions');
+    const btnPause = $('btnPauseResume');
+    const statusEl = $('callerTimerStatus');
+    const btnDismissPause = $('btnDismissPauseOverlay');
+    const btnDraw = $('btnDrawNext');
+
+    const intervalSec = getAutoDrawIntervalSec();
+    const enabled = Boolean(state.timedDrawsEnabled);
+    const remaining = getCurrentRemainingItemsCount();
+    const drawnCount = state.drawnKeys.length;
+    const total = remaining + drawnCount;
+
+    if (chk) chk.checked = enabled;
+    if (cfg) cfg.style.display = enabled ? 'block' : 'none';
+    if (lbl) {
+      lbl.style.display = enabled ? 'inline' : 'none';
+      lbl.textContent = intervalSec + 's';
+    }
+    if (rng && document.activeElement !== rng) rng.value = String(intervalSec);
+    if (sel && document.activeElement !== sel) sel.value = String(intervalSec);
+    if (presetsWrap) {
+      presetsWrap.querySelectorAll('.timed-preset-chip').forEach((chip) => {
+        chip.classList.toggle('active', parseInt(chip.dataset.seconds, 10) === intervalSec);
+      });
+    }
+
+    if (btnDraw) {
+      if (state.isPaused) {
+        btnDraw.disabled = true;
+        btnDraw.textContent = 'Game Paused';
+      } else if (remaining === 0 && total > 0) {
+        btnDraw.disabled = true;
+        btnDraw.textContent = 'All Labels Drawn';
+      } else {
+        btnDraw.disabled = false;
+        btnDraw.textContent = 'Draw Next';
+      }
+    }
+
+    const showActions = drawnCount > 0 && (enabled || state.isPaused);
+    if (actionsWrap) actionsWrap.style.display = showActions ? 'block' : 'none';
+    if (btnPause) {
+      const showResume = state.isPaused || (enabled && !state.autoDrawRunning);
+      btnPause.textContent = (remaining === 0 && !state.isPaused)
+        ? 'All Drawn'
+        : (showResume ? '▶ Resume' : '⏸ Pause');
+      btnPause.disabled = remaining === 0 && !state.isPaused;
+      btnPause.className = 'btn btn-sm btn-full ' + (showResume ? 'btn-success' : 'btn-warn');
+    }
+    if (statusEl) {
+      if (showActions) {
+        statusEl.style.display = 'block';
+        statusEl.classList.toggle('is-paused', Boolean(state.isPaused || (enabled && !state.autoDrawRunning && remaining > 0)));
+        if (state.isPaused && !state.pauseOverlayVisible) {
+          statusEl.textContent = '⏸ Paused · Board visible to players';
+        } else if (state.isPaused) {
+          statusEl.textContent = '⏸ Paused';
+        } else if (state.autoDrawRunning && enabled) {
+          const leftSec = Math.max(0, Math.ceil(getCurrentTimerRemainingMs() / 1000));
+          statusEl.textContent = '⏱ Next draw in ' + leftSec + 's';
+        } else if (remaining === 0) {
+          statusEl.textContent = 'All labels drawn';
+        } else {
+          statusEl.textContent = '⏸ Timer paused';
+        }
+      } else {
+        statusEl.style.display = 'none';
+      }
+    }
+    if (btnDismissPause) {
+      btnDismissPause.style.display = (state.isPaused && state.pauseOverlayVisible) ? 'inline-flex' : 'none';
+    }
   }
 
   function broadcastDisplayState() {
@@ -1286,10 +1561,11 @@
     $('statDrawn').textContent = String(drawnCount);
     $('statRemaining').textContent = String(remaining);
     $('statTotal').textContent = String(total);
-    $('btnDrawNext').disabled = remaining === 0;
-    $('btnDrawNext').textContent = remaining === 0 && total > 0 ? 'All Labels Drawn' : 'Draw Next';
+    $('btnDrawNext').disabled = remaining === 0 || state.isPaused;
+    $('btnDrawNext').textContent = state.isPaused ? 'Game Paused' : (remaining === 0 && total > 0 ? 'All Labels Drawn' : 'Draw Next');
     $('btnUndoDraw').disabled = drawnCount === 0;
     $('btnDismissOverlay').style.display = state.overlayState ? 'inline-flex' : 'none';
+    syncTimedDrawsUi();
 
     const colLabels = getResolvedColLabels(lib);
     const colFull = getResolvedColFullNames(lib);
@@ -1882,14 +2158,31 @@
     }
   }, 2500);
 
-  function handleDrawNext() {
+  function handleDrawNext(opts) {
+    const o = opts || {};
+    if (!o.fromTimer && state.isPaused) return;
     const lib = getActiveLib();
     const items = lib ? (lib.items || []) : [];
-    if (items.length === 0) return toast('Add items to your library first!', 'err');
+    if (items.length === 0) {
+      stopAutoDrawTimer({ clearPause: false, resetRemaining: true });
+      return toast('Add items to your library first!', 'err');
+    }
     state.overlayState = null;
+    state.autoDrawWasRunningBeforeOverlay = false;
     const next = Core.drawRandomUnselected(items, new Set(state.drawnKeys));
-    if (!next) return toast('All labels have been drawn!', 'ok');
+    if (!next) {
+      stopAutoDrawTimer({ clearPause: false, resetRemaining: true });
+      renderCallerTab();
+      broadcastDisplayState();
+      return toast('All labels have been drawn!', 'ok');
+    }
     state.drawnKeys.push(Core.getItemKey(next));
+    const remainingAfter = Math.max(0, items.length - state.drawnKeys.length);
+    if (remainingAfter === 0) {
+      stopAutoDrawTimer({ clearPause: false, resetRemaining: true });
+    } else if (state.timedDrawsEnabled) {
+      startAutoDrawTimer({ resetFull: true, skipBroadcast: true });
+    }
     renderCallerTab();
     broadcastDisplayState();
     syncSessionProgress();
@@ -1898,7 +2191,11 @@
   function handleUndoDraw() {
     if (state.drawnKeys.length === 0) return;
     state.overlayState = null;
+    state.autoDrawWasRunningBeforeOverlay = false;
     state.drawnKeys.pop();
+    if (state.drawnKeys.length === 0) {
+      stopAutoDrawTimer({ clearPause: true, resetRemaining: true });
+    }
     renderCallerTab();
     broadcastDisplayState();
     syncSessionProgress();
@@ -1908,6 +2205,7 @@
     if (!skipConfirm && state.drawnKeys.length > 0 && !window.confirm('Start a new game and clear all drawn labels?')) {
       return;
     }
+    stopAutoDrawTimer({ clearPause: true, resetRemaining: true });
     const lib = getActiveLib();
     const activeSess = (!skipConfirm && state.activeSession && lib && Number(state.activeSession.libraryId) === Number(lib.id))
       ? state.activeSession
@@ -1957,6 +2255,10 @@
     if (state.overlayState) {
       state.overlayState = null;
       $('btnDismissOverlay').style.display = 'none';
+      if (state.autoDrawWasRunningBeforeOverlay && state.timedDrawsEnabled && !state.isPaused && getCurrentRemainingItemsCount() > 0) {
+        state.autoDrawWasRunningBeforeOverlay = false;
+        startAutoDrawTimer({ resetFull: false, skipBroadcast: true });
+      }
       if (Cast && Cast.isConnected()) {
         Cast.sendMessage('VERIFY_OVERLAY', { status: 'clear' });
       }
@@ -2043,6 +2345,13 @@
     $('verifyGridWrap').style.display = 'block';
 
     if (o.triggerOverlay) {
+      if (state.autoDrawRunning) {
+        state.timerRemainingMs = getCurrentTimerRemainingMs();
+        state.autoDrawWasRunningBeforeOverlay = true;
+        clearAutoDrawTick();
+        state.autoDrawRunning = false;
+        state.autoDrawNextAtMs = 0;
+      }
       state.overlayState = {
         type: validWin ? 'bingo' : 'no-bingo',
         seed: seed,
@@ -2051,6 +2360,7 @@
         ts: Date.now()
       };
       $('btnDismissOverlay').style.display = 'inline-flex';
+      syncTimedDrawsUi();
       broadcastDisplayState();
     }
     return { ok: true, hasBingo: validWin, seed: seed };
@@ -2925,6 +3235,7 @@
 
   $('librarySelect').addEventListener('change', async (e) => {
     state.activeLibId = parseInt(e.target.value, 10) || null;
+    stopAutoDrawTimer({ clearPause: true, resetRemaining: true });
     state.overlayState = null;
     state.activeSession = null;
     state.sessionIssuedSeeds = {};
@@ -3873,6 +4184,79 @@
       broadcastDisplayState();
     });
   }
+
+  // Timed Draws controls (matches Android CallerViewModel / LiveCallerScreen)
+  function applyAutoDrawSeconds(rawSec) {
+    const clamped = Math.max(5, Math.min(60, parseInt(rawSec, 10) || 15));
+    state.autoDrawSeconds = clamped;
+    try { localStorage.setItem('bingo_auto_draw_seconds', String(clamped)); } catch (e) {}
+    if (state.autoDrawRunning && !state.isPaused) {
+      const maxMs = clamped * 1000;
+      const leftMs = Math.min(maxMs, getCurrentTimerRemainingMs());
+      state.timerRemainingMs = leftMs;
+      state.autoDrawNextAtMs = Date.now() + leftMs;
+    } else {
+      state.timerRemainingMs = clamped * 1000;
+    }
+    syncTimedDrawsUi();
+    broadcastDisplayState();
+  }
+  const chkTimedDraws = $('chkTimedDraws');
+  const rngTimedDrawsSeconds = $('rngTimedDrawsSeconds');
+  const selTimedDrawsSeconds = $('selTimedDrawsSeconds');
+  const timedDrawsPresets = $('timedDrawsPresets');
+  const btnPauseResume = $('btnPauseResume');
+  const btnDismissPauseOverlay = $('btnDismissPauseOverlay');
+  if (chkTimedDraws) {
+    chkTimedDraws.addEventListener('change', () => {
+      state.timedDrawsEnabled = Boolean(chkTimedDraws.checked);
+      try { localStorage.setItem('bingo_timed_draws_enabled', String(state.timedDrawsEnabled)); } catch (e) {}
+      if (!state.timedDrawsEnabled) {
+        stopAutoDrawTimer({ clearPause: false, resetRemaining: true });
+      } else {
+        state.timerRemainingMs = getAutoDrawIntervalSec() * 1000;
+        if (state.drawnKeys.length > 0 && !state.isPaused && !state.overlayState && getCurrentRemainingItemsCount() > 0) {
+          startAutoDrawTimer({ resetFull: true, skipBroadcast: true });
+        }
+      }
+      syncTimedDrawsUi();
+      broadcastDisplayState();
+    });
+  }
+  if (rngTimedDrawsSeconds) {
+    rngTimedDrawsSeconds.addEventListener('input', () => {
+      const v = Math.max(5, Math.min(60, parseInt(rngTimedDrawsSeconds.value, 10) || 15));
+      if (selTimedDrawsSeconds) selTimedDrawsSeconds.value = String(v);
+      const lbl = $('timedDrawsIntervalLabel');
+      if (lbl) lbl.textContent = v + 's';
+    });
+    rngTimedDrawsSeconds.addEventListener('change', () => applyAutoDrawSeconds(rngTimedDrawsSeconds.value));
+  }
+  if (selTimedDrawsSeconds) {
+    selTimedDrawsSeconds.addEventListener('change', () => applyAutoDrawSeconds(selTimedDrawsSeconds.value));
+  }
+  if (timedDrawsPresets) {
+    timedDrawsPresets.addEventListener('click', (e) => {
+      const chip = e.target.closest('.timed-preset-chip');
+      if (!chip) return;
+      applyAutoDrawSeconds(chip.dataset.seconds);
+    });
+  }
+  if (btnPauseResume) {
+    btnPauseResume.addEventListener('click', () => {
+      if (state.isPaused) {
+        resumeHostGame();
+      } else if (state.timedDrawsEnabled && !state.autoDrawRunning) {
+        resumeHostGame();
+      } else {
+        pauseHostGame();
+      }
+    });
+  }
+  if (btnDismissPauseOverlay) {
+    btnDismissPauseOverlay.addEventListener('click', dismissPauseOverlay);
+  }
+  syncTimedDrawsUi();
   $('btnLaunchDisplay').addEventListener('click', async () => {
     const w = window.open('../display/', 'BingoStudioDisplay', 'width=1280,height=760');
     if (w) sync.registerPeerWindow(w);
@@ -3894,9 +4278,14 @@
   $('btnDismissOverlay').addEventListener('click', () => {
     state.overlayState = null;
     $('btnDismissOverlay').style.display = 'none';
+    if (state.autoDrawWasRunningBeforeOverlay && state.timedDrawsEnabled && !state.isPaused && getCurrentRemainingItemsCount() > 0) {
+      state.autoDrawWasRunningBeforeOverlay = false;
+      startAutoDrawTimer({ resetFull: false, skipBroadcast: true });
+    }
     if (Cast && Cast.isConnected()) {
       Cast.sendMessage('VERIFY_OVERLAY', { status: 'clear' });
     }
+    syncTimedDrawsUi();
     broadcastDisplayState();
   });
   $('btnVerifyCard').addEventListener('click', () => runCardVerification($('verifySeedInput').value, false, { triggerOverlay: true }));
