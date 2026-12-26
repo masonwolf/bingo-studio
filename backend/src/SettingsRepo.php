@@ -295,6 +295,7 @@ final class SettingsRepo
             'sessionExpiryHours' => Constants::SESSION_EXPIRY_HOURS,
             'minCardPriceCents' => $h['minCardPriceCents'],
             'priceIncrementCents' => $h['priceIncrementCents'],
+            'proTiersEnabled' => Auth::proTiersEnabled(),
         ];
     }
 
@@ -367,6 +368,7 @@ final class SettingsRepo
         $h['stripeWebhookSecretConfigured'] = !empty($raw['stripeWebhookSecret']['value']);
         $h['emailConfigured'] = Mailer::isConfigured($pdo);
         $h['stripeConfigured'] = StripeClient::isConfigured($pdo);
+        $h['proTiersEnabled'] = Auth::proTiersEnabled();
         return $h;
     }
 

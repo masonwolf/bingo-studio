@@ -372,12 +372,26 @@ final class Auth
     }
 
     /**
-     * Returns true if the user has Pro entitlements (Owner accounts are always Pro).
+     * Returns true when the private bingo-studio-pro plugin is installed.
+     * In production, backend/src deploys to src/, so dirname(__DIR__) resolves to
+     * public_html/website_ac9e75bb/ (and bingo-studio/backend/ locally).
+     */
+    public static function proTiersEnabled(): bool
+    {
+        return is_file(dirname(__DIR__) . '/plugins/pro/bootstrap.php');
+    }
+
+    /**
+     * Returns true if the user has Pro entitlements (always true when Pro plugin is absent;
+     * Owner accounts are always Pro).
      *
      * @param array<string, mixed> $user
      */
     public static function isProUser(array $user): bool
     {
+        if (!self::proTiersEnabled()) {
+            return true;
+        }
         if (($user['role'] ?? 'user') === 'owner') {
             return true;
         }
@@ -390,9 +404,10 @@ final class Auth
      */
     public static function publicUser(array $row): array
     {
+        $proTiersEnabled = self::proTiersEnabled();
         $role = (string)($row['role'] ?? 'user');
         $plan = ($role === 'owner') ? 'pro' : ((($row['plan'] ?? 'free') === 'pro') ? 'pro' : 'free');
-        $isPro = ($plan === 'pro');
+        $isPro = !$proTiersEnabled || ($plan === 'pro');
 
         $disp = null;
         if (!empty($row['display_settings_json']) && is_string($row['display_settings_json'])) {
@@ -411,9 +426,11 @@ final class Auth
             'requires2faSetup' => self::isAdmin($row) && empty($row['totp_enabled']),
             'plan' => $plan,
             'planPurchasedAt' => $row['plan_purchased_at'] ?? null,
+            'proTiersEnabled' => $proTiersEnabled,
+            'isPro' => $isPro,
             'entitlements' => [
                 'isPro' => $isPro,
-                'showStudioAds' => !$isPro,
+                'showStudioAds' => $proTiersEnabled && !$isPro,
                 'canPrintPaperCards' => $isPro,
                 'canSellDigitalCards' => $isPro,
             ],

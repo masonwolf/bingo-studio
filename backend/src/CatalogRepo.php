@@ -203,9 +203,9 @@ final class CatalogRepo
         $isAdmin = is_array($userOrIncludeDrafts)
             ? Auth::isAdmin($userOrIncludeDrafts)
             : $userOrIncludeDrafts;
-        $isPro = is_array($userOrIncludeDrafts)
+        $isPro = !Auth::proTiersEnabled() || (is_array($userOrIncludeDrafts)
             ? Auth::isProUser($userOrIncludeDrafts)
-            : $isAdmin;
+            : $isAdmin);
 
         $where = $isAdmin ? '' : "WHERE cp.access_tier IN ('published', 'pro')";
         $sql = "
@@ -296,7 +296,7 @@ final class CatalogRepo
 
         $tier = self::normalizeTier((string)($row['access_tier'] ?? ''), !empty($row['is_published']));
         $isAdmin = $includeDrafts || ($user !== null && Auth::isAdmin($user));
-        $isPro = $user !== null && Auth::isProUser($user);
+        $isPro = !Auth::proTiersEnabled() || ($user !== null && Auth::isProUser($user));
 
         return [
             'id' => (int)$row['id'],
@@ -666,7 +666,7 @@ final class CatalogRepo
     {
         $userId = (int)$user['id'];
         $isAdmin = Auth::isAdmin($user);
-        $isPro = Auth::isProUser($user);
+        $isPro = !Auth::proTiersEnabled() || Auth::isProUser($user);
         LibraryRepo::assertQuota($pdo, $user);
 
         $pack = self::getPack($pdo, $packId, true, $user);

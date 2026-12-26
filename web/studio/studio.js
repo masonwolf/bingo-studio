@@ -147,8 +147,13 @@
     card.style.display = 'block';
   }
 
+  function proTiersEnabled() {
+    return Boolean(state.user && state.user.proTiersEnabled);
+  }
+
   function isProUser() {
     if (!state.user) return false;
+    if (!proTiersEnabled()) return true;
     if (state.user.role === 'owner') return true;
     if (state.user.entitlements && typeof state.user.entitlements.isPro === 'boolean') {
       return state.user.entitlements.isPro;
@@ -157,6 +162,7 @@
   }
 
   function openProUpgradeModal() {
+    if (!proTiersEnabled()) return;
     $('proUpgradeModal').style.display = 'flex';
   }
 
@@ -167,6 +173,7 @@
   }
 
   function syncPlanUi() {
+    const tiersOn = proTiersEnabled();
     const pro = isProUser();
     const owner = isOwnerUser();
 
@@ -183,26 +190,31 @@
 
     // Topbar plan badge
     const pill = $('planPill');
-    pill.className = 'btn btn-sm ' + (pro ? 'plan-pill-pro' : 'plan-pill-free');
-    pill.textContent = owner ? '⭐ Pro (Owner)' : (pro ? '⭐ Pro' : 'Free · Upgrade');
-    pill.title = pro ? 'Lifetime Pro license active (zero ads, paper PDFs & digital card sales unlocked)' : 'Free plan — click to see Lifetime Pro benefits';
+    if (pill) {
+      pill.style.display = tiersOn ? '' : 'none';
+      pill.className = 'btn btn-sm ' + (pro ? 'plan-pill-pro' : 'plan-pill-free');
+      pill.textContent = owner ? '⭐ Pro (Owner)' : (pro ? '⭐ Pro' : 'Free · Upgrade');
+      pill.title = pro ? 'Lifetime Pro license active (zero ads, paper PDFs & digital card sales unlocked)' : 'Free plan — click to see Lifetime Pro benefits';
+    }
 
     // Tab 2 Designer Pro badge & PDF gate
-    $('tabDesignerProLock').style.display = pro ? 'none' : 'inline-block';
-    $('designerProGateBanner').style.display = pro ? 'none' : 'flex';
+    $('tabDesignerProLock').style.display = (!tiersOn || pro) ? 'none' : 'inline-block';
+    $('designerProGateBanner').style.display = (!tiersOn || pro) ? 'none' : 'flex';
     const pdfBtn = $('btnGeneratePdf');
     pdfBtn.textContent = pro ? '📄 Generate PDF' : '🔒 Pro Required — Generate PDF';
     pdfBtn.className = pro ? 'btn btn-primary' : 'btn btn-warn';
     $('pdfCardCount').disabled = !pro;
 
     // Tab 4 Settings Plan Card & Pricing gate
+    const planCard = $('settingsPlanCard');
+    if (planCard) planCard.style.display = tiersOn ? '' : 'none';
     $('settingsPlanBadge').textContent = owner ? '⭐ Pro (Owner)' : (pro ? '⭐ Lifetime Pro' : 'Free Plan');
     $('settingsPlanDesc').textContent = pro
       ? 'Lifetime Pro license active — zero ads, unlimited printable paper card PDFs, and digital card sales ($0.00 fee up to $4.99; 10% at $5.00+).'
       : 'Free plan for personal parties & events — ad-supported in Studio (zero ads in Player View, Audience Display, or Cast TV).';
-    $('settingsUpgradeRow').style.display = pro ? 'none' : 'flex';
+    $('settingsUpgradeRow').style.display = (!tiersOn || pro) ? 'none' : 'flex';
 
-    $('pricingProGateBanner').style.display = pro ? 'none' : 'flex';
+    $('pricingProGateBanner').style.display = (!tiersOn || pro) ? 'none' : 'flex';
     $('gameCardPrice').disabled = !pro;
     $('btnSetCardFree').disabled = !pro;
     if (!pro) {
@@ -210,10 +222,10 @@
       $('gameCardPrice').value = '0.00';
     }
 
-    // Studio-only Ad Banner (ONLY for Free accounts; NEVER shown in Player View, Audience Display, or Cast TV)
+    // Studio-only Ad Banner (ONLY when Pro tiers enabled AND Free account)
     const adWrap = $('studioAdBanner');
     const adSlot = $('studioAdSlot');
-    if (pro) {
+    if (!tiersOn || pro) {
       adWrap.style.display = 'none';
       adSlot.innerHTML = '';
       state.adSlotMounted = false;
@@ -1984,11 +1996,12 @@
         const colors = (p.defaultColumns && p.defaultColumns.colors) || Core.DEFAULT_COLUMN_COLORS;
         const pills = colors.map((c, i) => '<span class="col-badge" style="background:' + c + '; color:' + Core.getContrastTextColor(c) + ';">' + esc(cols[i] || Core.DEFAULT_COLUMN_CODES[i]) + '</span>').join(' ');
         const tier = p.accessTier || (p.isPublished ? 'published' : 'draft');
-        const isLockedPro = tier === 'pro' && p.canImport === false;
+        const tiersOn = proTiersEnabled();
+        const isLockedPro = tiersOn && tier === 'pro' && p.canImport === false;
         let tierBadge = '';
         if (tier === 'draft' || !p.isPublished) {
           tierBadge = ' <span class="catalog-badge-draft">Unpublished (Admin)</span>';
-        } else if (tier === 'pro') {
+        } else if (tiersOn && tier === 'pro') {
           tierBadge = isLockedPro
             ? ' <span class="catalog-badge-pro">🔒 Pro</span>'
             : ' <span class="catalog-badge-pro-unlocked">🔓 Pro</span>';

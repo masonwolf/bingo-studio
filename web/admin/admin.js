@@ -192,12 +192,43 @@
     }
   }
 
+  function proTiersEnabled() {
+    return Boolean((state.actor && state.actor.proTiersEnabled) || (state.settings && state.settings.proTiersEnabled));
+  }
+
+  function syncProTiersUi() {
+    const enabled = proTiersEnabled();
+    const statProEl = $('statPro');
+    if (statProEl && statProEl.closest('.stat-card')) {
+      statProEl.closest('.stat-card').style.display = enabled ? '' : 'none';
+    }
+    document.querySelectorAll('.chip[data-filter="pro"], .chip[data-filter="free"]').forEach((el) => {
+      el.style.display = enabled ? '' : 'none';
+    });
+    const planTh = document.querySelector('#usersListView table thead th:nth-child(3)');
+    if (planTh) planTh.style.display = enabled ? '' : 'none';
+    const detailPlanWrap = $('detailPlanToggle') ? $('detailPlanToggle').closest('.switch-wrap') : null;
+    if (detailPlanWrap) detailPlanWrap.style.display = enabled ? '' : 'none';
+    document.querySelectorAll('.cat-filter-chip[data-cat-filter="pro"]').forEach((el) => {
+      el.style.display = enabled ? '' : 'none';
+    });
+    const proOpt = document.querySelector('#catPackTier option[value="pro"]');
+    if (proOpt) {
+      proOpt.style.display = enabled ? '' : 'none';
+      proOpt.disabled = !enabled;
+    }
+    if (!enabled && (state.userFilter === 'pro' || state.userFilter === 'free')) {
+      state.userFilter = 'all';
+    }
+  }
+
   // ==================== TAB 1: USERS ====================
   async function loadOverviewAndUsers() {
     const [ov, us] = await Promise.all([
       api('/admin/overview'),
       api('/admin/users')
     ]);
+    syncProTiersUi();
     const o = ov.overview || {};
     $('statUsers').textContent = String(o.usersTotal || 0);
     $('statUsersSub').textContent = (o.usersActive || 0) + ' active · ' + (o.usersSuspended || 0) + ' suspended';
@@ -212,11 +243,12 @@
   }
 
   function renderUsersTable() {
+    const showProCol = proTiersEnabled();
     const q = ($('userSearchInput').value || '').trim().toLowerCase();
     const list = state.users.filter((u) => {
       const isPro = u.role === 'owner' || u.plan === 'pro';
-      if (state.userFilter === 'pro' && !isPro) return false;
-      if (state.userFilter === 'free' && isPro) return false;
+      if (showProCol && state.userFilter === 'pro' && !isPro) return false;
+      if (showProCol && state.userFilter === 'free' && isPro) return false;
       if (state.userFilter === 'live' && !u.activeSession) return false;
       if (q && !u.username.toLowerCase().includes(q) && !u.email.toLowerCase().includes(q)) return false;
       return true;
@@ -224,7 +256,7 @@
 
     const tbody = $('usersTableBody');
     if (list.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="7" class="empty-cell">No matching users.</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="' + (showProCol ? '7' : '6') + '" class="empty-cell">No matching users.</td></tr>';
       return;
     }
 
@@ -238,16 +270,20 @@
         ? '<span class="pill pill-live">🟢 LIVE · ' + esc(u.activeSession.code) + '</span>'
         : '<span class="muted">—</span>';
 
+      const planCellHtml = showProCol
+        ? ('<td><label class="switch-wrap" title="Toggle Free ↔ Pro">' +
+          '<span class="switch-lbl">Free</span>' +
+          '<input type="checkbox" class="toggle-input plan-toggle"' + (isPro ? ' checked' : '') + (isOwner ? ' disabled' : '') + ' />' +
+          '<span class="toggle-slider"></span>' +
+          '<span class="switch-lbl">Pro</span></label></td>')
+        : '';
+
       const tr = document.createElement('tr');
       tr.innerHTML =
         '<td><button class="user-link" type="button">' + esc(u.username) + '</button>' +
           '<div class="muted" style="font-size:12px;">' + esc(u.email) + '</div></td>' +
         '<td><span class="pill ' + roleClass + '">' + esc(u.role) + '</span></td>' +
-        '<td><label class="switch-wrap" title="Toggle Free ↔ Pro">' +
-          '<span class="switch-lbl">Free</span>' +
-          '<input type="checkbox" class="toggle-input plan-toggle"' + (isPro ? ' checked' : '') + (isOwner ? ' disabled' : '') + ' />' +
-          '<span class="toggle-slider"></span>' +
-          '<span class="switch-lbl">Pro</span></label></td>' +
+        planCellHtml +
         '<td><span class="pill ' + (u.status === 'active' ? 'pill-active' : 'pill-suspended') + '">' + esc(u.status) + '</span></td>' +
         '<td>' + liveHtml + '</td>' +
         '<td>' + String(u.gamesPlayed || 0) + '</td>' +
@@ -272,21 +308,23 @@
         );
       });
       const toggle = tr.querySelector('.plan-toggle');
-      toggle.addEventListener('change', async () => {
-        const nextPlan = toggle.checked ? 'pro' : 'free';
-        toggle.disabled = true;
-        try {
-          await api('/admin/users/' + u.id, { method: 'PATCH', body: { plan: nextPlan } });
-          u.plan = nextPlan;
-          toast(u.username + ' switched to ' + nextPlan.toUpperCase(), 'ok');
-          await loadOverviewAndUsers();
-        } catch (err) {
-          toggle.checked = !toggle.checked;
-          toast(err.message, 'err');
-        } finally {
-          if (!isOwner) toggle.disabled = false;
-        }
-      });
+      if (toggle) {
+        toggle.addEventListener('change', async () => {
+          const nextPlan = toggle.checked ? 'pro' : 'free';
+          toggle.disabled = true;
+          try {
+            await api('/admin/users/' + u.id, { method: 'PATCH', body: { plan: nextPlan } });
+            u.plan = nextPlan;
+            toast(u.username + ' switched to ' + nextPlan.toUpperCase(), 'ok');
+            await loadOverviewAndUsers();
+          } catch (err) {
+            toggle.checked = !toggle.checked;
+            toast(err.message, 'err');
+          } finally {
+            if (!isOwner) toggle.disabled = false;
+          }
+        });
+      }
 
       tbody.appendChild(tr);
     });
