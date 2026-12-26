@@ -435,15 +435,17 @@ class BingoCastManager(
         put("imageFit", s.imageFit)
         put("boardFontScale", s.boardFontScale)
         put("showNumberOnOverlay", s.showNumberOnOverlay)
-        put("includeCurrentInHistory", s.includeCurrentInHistory)
+        val effectiveShow = showLabel ?: s.showCallLabel
+        val effectiveWait = waitToShowLabel ?: s.waitToShowCallLabel
+        put("includeCurrentInHistory", s.includeCurrentInHistory && effectiveShow && !effectiveWait)
         put("enableBingoFlash", s.enableBingoFlash)
         put("bingoMessage", s.bingoMessage)
         put("bingoColor", s.bingoColor)
         put("bingoFlashSpeed", s.bingoFlashSpeed)
         put("noBingoMessage", s.noBingoMessage)
         put("noBingoColor", s.noBingoColor)
-        put("showLabel", showLabel ?: s.showCallLabel)
-        put("waitToShowLabel", waitToShowLabel ?: s.waitToShowCallLabel)
+        put("showLabel", effectiveShow)
+        put("waitToShowLabel", effectiveWait)
     }
 
     fun disconnect() {

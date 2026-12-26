@@ -187,7 +187,7 @@
     }
     if (state.pauseState && state.pauseState.paused) return true;
     if (currentCallShownAtMs <= 0) return false;
-    return (Date.now() - currentCallShownAtMs) < 5000;
+    return (Date.now() - currentCallShownAtMs) < 3000;
   }
 
   function ensureLabelRevealTimer(shouldWait) {
@@ -758,7 +758,12 @@
       if (dom.boardColumns) dom.boardColumns.style.display = '';
       renderBoard(state.items, new Set(visibleDrawnKeys), visibleCurrentKey, colNames);
     }
-    renderRecentCallsBar(visibleDrawnItems, cfg.includeCurrentInHistory !== false, colNames);
+    const effectiveRevealFlags = resolveLabelRevealFlags();
+    const effectiveIncludeCurrent = (cfg.includeCurrentInHistory !== false)
+      && effectiveRevealFlags.showLabel
+      && !effectiveRevealFlags.waitToShowLabel
+      && !hideCurrentLabel;
+    renderRecentCallsBar(visibleDrawnItems, effectiveIncludeCurrent, colNames);
     renderRoundSummaryOverlay();
     renderResultOverlay();
     renderPauseOverlay();

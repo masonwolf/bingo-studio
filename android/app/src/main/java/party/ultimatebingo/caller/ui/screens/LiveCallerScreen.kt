@@ -479,6 +479,24 @@ fun LiveCallerScreen(
                             }
                         }
 
+                        val textOnlyCount = remember(lib.items) {
+                            lib.items.count { it.imageRef.isBlank() }
+                        }
+                        if ((!ui.showCallLabel || ui.waitToShowCallLabel) && textOnlyCount > 0) {
+                            val noun = if (textOnlyCount == 1) "item in this library is" else "items in this library are"
+                            Text(
+                                text = "⚠️ $textOnlyCount $noun text-only (no image) — their labels will still show immediately.",
+                                fontSize = 11.5.sp,
+                                color = Color(0xFFFCD34D),
+                                lineHeight = 15.sp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Color(0x1FFBBF24))
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Button(
                                 onClick = onStartNewRound,

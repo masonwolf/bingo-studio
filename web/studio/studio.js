@@ -500,6 +500,7 @@
       // Title ALWAYS equals active library name!
       displayConfig: Object.assign({}, state.displayConfig, {
         title: lib ? lib.name : 'ULTIMATE BINGO PARTY',
+        includeCurrentInHistory: (state.displayConfig.includeCurrentInHistory !== false) && !isLabelRevealRestricted(),
         showLabel: state.showLabel !== false,
         waitToShowLabel: Boolean(state.waitToShowLabel)
       }),
@@ -592,6 +593,7 @@
       waitToShowLabel: Boolean(state.waitToShowLabel),
       players: Array.isArray(state.lobbyPlayers) ? state.lobbyPlayers : [],
       displaySettings: Object.assign({}, state.displayConfig, {
+        includeCurrentInHistory: (state.displayConfig.includeCurrentInHistory !== false) && !isLabelRevealRestricted(),
         showLabel: state.showLabel !== false,
         waitToShowLabel: Boolean(state.waitToShowLabel)
       }),
@@ -1280,6 +1282,7 @@
       }
     }
     renderPdfFreeSpaceControls(lib);
+    syncLabelRevealControls();
     $('statDrawn').textContent = String(drawnCount);
     $('statRemaining').textContent = String(remaining);
     $('statTotal').textContent = String(total);
@@ -2559,6 +2562,7 @@
     $('valDispBoardFontScale').textContent = Math.round(bfs * 100) + '%';
     $('dispShowNum').checked = d.showNumberOnOverlay !== false;
     $('dispIncludeCurrent').checked = d.includeCurrentInHistory !== false;
+    syncLabelRevealControls();
     $('dispEnableBingoFlash').checked = d.enableBingoFlash !== false;
     $('dispBingoMsg').value = d.bingoMessage || 'BINGO';
     $('dispFlashSpeed').value = String(d.bingoFlashSpeed || 0.65);
@@ -3819,12 +3823,55 @@
   }
   const chkShowCallLabel = $('chkShowCallLabel');
   const chkWaitShowCallLabel = $('chkWaitShowCallLabel');
+  const chkDispIncludeCurrent = $('dispIncludeCurrent');
+  const lblDispIncludeCurrent = $('lblDispIncludeCurrent');
+  const callerTextOnlyWarning = $('callerTextOnlyWarning');
+  function isLabelRevealRestricted() {
+    return state.showLabel === false || Boolean(state.waitToShowLabel);
+  }
+  function countTextOnlyItems(lib) {
+    const items = lib && Array.isArray(lib.items) ? lib.items : [];
+    let count = 0;
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      const img = it && (it.imageRef || it.imageUrl || it.img || it.image);
+      if (!String(img || '').trim()) count++;
+    }
+    return count;
+  }
   function syncLabelRevealControls() {
     const show = state.showLabel !== false;
+    const restricted = isLabelRevealRestricted();
     if (chkShowCallLabel) chkShowCallLabel.checked = show;
     if (chkWaitShowCallLabel) {
       chkWaitShowCallLabel.checked = Boolean(state.waitToShowLabel);
       chkWaitShowCallLabel.disabled = !show;
+    }
+    if (chkDispIncludeCurrent) {
+      chkDispIncludeCurrent.disabled = restricted;
+      chkDispIncludeCurrent.checked = restricted
+        ? false
+        : (state.displayConfig.includeCurrentInHistory !== false);
+    }
+    if (lblDispIncludeCurrent) {
+      lblDispIncludeCurrent.style.opacity = restricted ? '0.5' : '';
+      lblDispIncludeCurrent.title = restricted
+        ? 'Disabled while "Show label" is off or "Wait to show label" is enabled.'
+        : '';
+    }
+    if (callerTextOnlyWarning) {
+      const lib = getActiveLib();
+      const textOnlyCount = countTextOnlyItems(lib);
+      if (restricted && textOnlyCount > 0) {
+        const noun = textOnlyCount === 1
+          ? 'item in this library is'
+          : 'items in this library are';
+        callerTextOnlyWarning.textContent = '⚠️ ' + textOnlyCount + ' ' + noun + ' text-only (no image) — their labels will still show immediately.';
+        callerTextOnlyWarning.style.display = 'block';
+      } else {
+        callerTextOnlyWarning.textContent = '';
+        callerTextOnlyWarning.style.display = 'none';
+      }
     }
   }
   syncLabelRevealControls();

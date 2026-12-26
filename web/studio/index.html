@@ -526,11 +526,12 @@
                   <input id="chkShowCallLabel" type="checkbox" checked />
                   <span>Show label</span>
                 </label>
-                <label class="checkbox-row" style="margin:0;" title="With Timed Draws active, reveals the label and flashboard tile in the last 3 seconds. For manual draws, reveals after 5 seconds.">
+                <label class="checkbox-row" style="margin:0;" title="With Timed Draws active, reveals the label and flashboard tile in the last 3 seconds. For manual draws, reveals after 3 seconds.">
                   <input id="chkWaitShowCallLabel" type="checkbox" />
                   <span>Wait to show label</span>
                 </label>
               </div>
+              <div id="callerTextOnlyWarning" style="display:none; font-size:12px; color:#fcd34d; background:rgba(251,191,36,0.12); border:1px solid rgba(251,191,36,0.35); border-radius:8px; padding:6px 10px; margin-bottom:10px; line-height:1.35;"></div>
               <button id="btnDrawNext" class="btn btn-draw-next" type="button">Draw Next</button>
 
               <div class="caller-stats">
@@ -731,7 +732,7 @@
                 <input id="dispShowNum" type="checkbox" checked />
                 <span>Show #number badge on overlay</span>
               </label>
-              <label class="checkbox-row">
+              <label id="lblDispIncludeCurrent" class="checkbox-row">
                 <input id="dispIncludeCurrent" type="checkbox" checked />
                 <span>Include current draw in recent calls bar</span>
               </label>
@@ -968,6 +969,6 @@
   <script src="../shared/qr.js?v=1"></script>
   <script src="../shared/sync.js?v=2"></script>
   <script src="../shared/cast-sender.js?v=2"></script>
-  <script src="studio.js?v=37"></script>
+  <script src="studio.js?v=38"></script>
 </body>
 </html>
