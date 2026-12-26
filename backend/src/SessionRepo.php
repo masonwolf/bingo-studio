@@ -748,12 +748,19 @@ final class SessionRepo
                 $sessionId = (int)$existing['id'];
                 $code = (string)$existing['code'];
                 $existingDrawnCount = self::countDrawnKeys(is_string($existing['drawn_keys_json'] ?? null) ? $existing['drawn_keys_json'] : null);
-                $existingSeedCounts = self::getSeedCounts($pdo, $sessionId);
+                $activePlayerStmt = $pdo->prepare('SELECT COUNT(*) FROM session_players WHERE session_id = :sid AND left_at IS NULL');
+                $activePlayerStmt->execute([':sid' => $sessionId]);
+                $activePlayerCount = (int)$activePlayerStmt->fetchColumn();
                 $effectiveFreeSpace = $hasFreeSpace;
-                if ($existingDrawnCount > 0 || $existingSeedCounts['mobile'] > 0) {
+                if ($existingDrawnCount > 0 || $activePlayerCount > 0) {
                     $effectiveFreeSpace = ($existing['has_free_space'] !== null)
                         ? !empty($existing['has_free_space'])
                         : !empty($lib['hasFreeSpace']);
+                } else {
+                    // Clean up any orphaned unplayed mobile seeds for this empty unstarted round
+                    $roundNum = max(1, (int)($existing['round_number'] ?? 1));
+                    $delOrphan = $pdo->prepare("DELETE FROM session_issued_seeds WHERE session_id = :sid AND round_number = :rnd AND source = 'mobile'");
+                    $delOrphan->execute([':sid' => $sessionId, ':rnd' => $roundNum]);
                 }
                 $upd = $pdo->prepare(
                     "UPDATE game_sessions
@@ -1692,7 +1699,7 @@ final class SessionRepo
         if ($code === null || $tok === '') {
             return ['ok' => true];
         }
-        $sel = $pdo->prepare("SELECT id, card_price_cents FROM game_sessions WHERE code = :c AND status = 'active' LIMIT 1");
+        $sel = $pdo->prepare("SELECT id, card_price_cents, round_number, started, drawn_keys_json FROM game_sessions WHERE code = :c AND status = 'active' LIMIT 1");
         $sel->execute([':c' => $code]);
         $row = $sel->fetch();
         if (!is_array($row)) {
@@ -1733,6 +1740,15 @@ final class SessionRepo
                      WHERE session_id = :sid AND player_id = :pid AND status IN ('pending', 'verifying')"
                 );
                 $sup->execute([':sid' => $sid, ':pid' => $pid]);
+                $roundNumber = max(1, (int)($row['round_number'] ?? 1));
+                $drawnCount = self::countDrawnKeys(is_string($row['drawn_keys_json'] ?? null) ? $row['drawn_keys_json'] : null);
+                if ($priceCents === 0 && $drawnCount === 0 && empty($row['started'])) {
+                    $delSeeds = $pdo->prepare(
+                        "DELETE FROM session_issued_seeds
+                         WHERE session_id = :sid AND player_id = :pid AND round_number = :rnd AND source = 'mobile'"
+                    );
+                    $delSeeds->execute([':sid' => $sid, ':pid' => $pid, ':rnd' => $roundNumber]);
+                }
             }
         }
         return ['ok' => true];

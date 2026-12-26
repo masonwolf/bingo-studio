@@ -1723,7 +1723,7 @@ fun LiveCallerScreen(
                 }
 
                 val hasEnoughForNoFree = lib.items.size >= 25
-                val freeSpaceLocked = !hasEnoughForNoFree || drawnItems.isNotEmpty() || ui.sessionSeedCounts.mobile > 0
+                val freeSpaceLocked = !hasEnoughForNoFree || drawnItems.isNotEmpty() || ui.lobbyPlayers.isNotEmpty()
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -1737,7 +1737,7 @@ fun LiveCallerScreen(
                         )
                         if (!hasEnoughForNoFree) {
                             Text("Add at least 25 items to play without a FREE space.", fontSize = 12.sp, color = BingoColors.Muted)
-                        } else if (drawnItems.isNotEmpty() || ui.sessionSeedCounts.mobile > 0) {
+                        } else if (drawnItems.isNotEmpty() || ui.lobbyPlayers.isNotEmpty()) {
                             Text("Locked once players join or the round starts.", fontSize = 12.sp, color = BingoColors.Muted)
                         }
                     }

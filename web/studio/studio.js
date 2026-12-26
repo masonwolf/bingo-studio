@@ -1542,13 +1542,13 @@
     $('callerFreeBadge').textContent = effectiveFree ? 'FREE Space On' : 'No FREE Space';
     const chkCallerFree = $('chkCallerFreeSpace');
     const noteCallerFree = $('callerFreeSpaceNote');
-    const mobileCount = Number((state.sessionSeedCounts && state.sessionSeedCounts.mobile) || 0);
+    const activePlayerCount = Array.isArray(state.lobbyPlayers) ? state.lobbyPlayers.length : 0;
     if (chkCallerFree) {
       chkCallerFree.checked = effectiveFree;
       if (total < 25) {
         chkCallerFree.disabled = true;
         if (noteCallerFree) noteCallerFree.textContent = 'Add at least 25 items to play without a FREE space.';
-      } else if (drawnCount > 0 || mobileCount > 0) {
+      } else if (drawnCount > 0 || activePlayerCount > 0) {
         chkCallerFree.disabled = true;
         if (noteCallerFree) noteCallerFree.textContent = 'Locked once players join or the round starts.';
       } else {
@@ -4244,8 +4244,8 @@
       const lib = getActiveLib();
       if (!lib) return;
       const itemCount = (lib.items || []).length;
-      const mobileCount = Number((state.sessionSeedCounts && state.sessionSeedCounts.mobile) || 0);
-      if (itemCount < 25 || state.drawnKeys.length > 0 || mobileCount > 0) {
+      const activePlayerCount = Array.isArray(state.lobbyPlayers) ? state.lobbyPlayers.length : 0;
+      if (itemCount < 25 || state.drawnKeys.length > 0 || activePlayerCount > 0) {
         renderCallerTab();
         return;
       }

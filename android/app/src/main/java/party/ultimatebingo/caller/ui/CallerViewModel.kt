@@ -416,6 +416,7 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
         val resumeAutoSec = (matchingSession?.autoDrawSeconds ?: _ui.value.autoDrawSeconds).coerceIn(5, 60)
         hostExitedSessionCode = null
 
+        val matchingForLib = matchingSession?.takeIf { it.libraryId == library.id }
         _ui.update {
             it.copy(
                 screen = AppScreen.CALLER,
@@ -424,7 +425,7 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
                 drawnKeys = initialDraws,
                 sessionIssuedSeeds = emptyMap(),
                 sessionSeedCounts = matchingSession?.seedCounts ?: SeedCounts(paper = library.paperSeeds.size),
-                sessionHasFreeSpace = if (library.items.size < 25) true else (matchingSession?.hasFreeSpace ?: library.hasFreeSpace),
+                sessionHasFreeSpace = if (library.items.size < 25) true else (matchingForLib?.hasFreeSpace ?: library.hasFreeSpace),
                 verifyResult = null,
                 showFlashboard = !casting,
                 showHistory = false,
@@ -1687,7 +1688,7 @@ class CallerViewModel(application: Application) : AndroidViewModel(application) 
             showToast("Add at least 25 items to play without a FREE space.")
             return
         }
-        if (s.drawnKeys.isNotEmpty() || s.sessionSeedCounts.mobile > 0) {
+        if (s.drawnKeys.isNotEmpty() || s.lobbyPlayers.isNotEmpty()) {
             showToast("Locked once players join or the round starts.")
             return
         }
